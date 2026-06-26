@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { expandJsonDataBySources, mergeInferredDataSources, type ReportTemplate } from '@report-designer/core';
+import { expandJsonDataBySources, mergeInferredDataSources, type RenderReportOptions, type ReportTemplate } from '@report-designer/core';
 import { DesignerShell } from './shell/DesignerShell';
 import { useDesignerStore, type DesignerEventNavigationTarget } from '../store/designer-store';
 import { DesignerI18nProvider, type DesignerLocale } from '../i18n';
-import type { ExpressionCatalogExtensions } from '../expression/expression-catalog';
 import type { DesignerSaveHandler } from './template-save';
 
 interface DesignerProps {
@@ -22,12 +21,13 @@ interface DesignerProps {
   /** Called when the built-in quick access close button is clicked. */
   onClose?: () => void;
   locale?: DesignerLocale;
-  expressionExtensions?: ExpressionCatalogExtensions;
+  expressionVariables?: RenderReportOptions['expressionVariables'];
+  expressionFunctions?: RenderReportOptions['expressionFunctions'];
   eventNavigationTarget?: DesignerEventNavigationTarget;
   className?: string;
 }
 
-export const Designer: React.FC<DesignerProps> = ({ template, data, subreports, onTemplateChange, onSave, showClose = true, onClose, locale = 'zh-CN', expressionExtensions, eventNavigationTarget, className }) => {
+export const Designer: React.FC<DesignerProps> = ({ template, data, subreports, onTemplateChange, onSave, showClose = true, onClose, locale = 'zh-CN', expressionVariables, expressionFunctions, eventNavigationTarget, className }) => {
   const loadTemplate = useDesignerStore(s => s.loadTemplate);
   const setDataSources = useDesignerStore(s => s.setDataSources);
   const currentDataSourceDefinitions = useDesignerStore(s => template?.dataSources ?? s.template.dataSources);
@@ -105,7 +105,15 @@ export const Designer: React.FC<DesignerProps> = ({ template, data, subreports, 
 
   return (
     <DesignerI18nProvider locale={locale}>
-      <DesignerShell className={className} subreports={subreports} expressionExtensions={expressionExtensions} onSave={onSave} showClose={showClose} onClose={onClose} />
+      <DesignerShell
+        className={className}
+        subreports={subreports}
+        expressionVariables={expressionVariables}
+        expressionFunctions={expressionFunctions}
+        onSave={onSave}
+        showClose={showClose}
+        onClose={onClose}
+      />
     </DesignerI18nProvider>
   );
 };

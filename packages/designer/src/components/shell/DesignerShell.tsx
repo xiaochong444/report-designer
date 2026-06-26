@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ReportTemplate } from '@report-designer/core';
+import type { RenderReportOptions, ReportTemplate } from '@report-designer/core';
 import {
   CloseOutlined,
   PushpinOutlined,
@@ -17,7 +17,7 @@ import type { LeftPanelTabKey } from '../LeftPanel';
 import { DesignerRibbon } from '../ribbon/DesignerRibbon';
 import { useDesignerStore } from '../../store/designer-store';
 import { useDesignerI18n } from '../../i18n';
-import type { ExpressionCatalogExtensions } from '../../expression/expression-catalog';
+import { createRuntimeExpressionCatalogExtensions } from '../../expression/expression-catalog';
 import { DesignerStatusBar } from './DesignerStatusBar';
 import { saveTemplate, type DesignerSaveHandler } from '../template-save';
 import '../../styles/designer-shell.css';
@@ -34,13 +34,14 @@ const DOCK_TAB_WIDTH = '30px';
 interface DesignerShellProps {
   className?: string;
   subreports?: Record<string, ReportTemplate>;
-  expressionExtensions?: ExpressionCatalogExtensions;
+  expressionVariables?: RenderReportOptions['expressionVariables'];
+  expressionFunctions?: RenderReportOptions['expressionFunctions'];
   onSave?: DesignerSaveHandler;
   showClose?: boolean;
   onClose?: () => void;
 }
 
-export const DesignerShell: React.FC<DesignerShellProps> = ({ className, subreports, expressionExtensions, onSave, showClose = true, onClose }) => {
+export const DesignerShell: React.FC<DesignerShellProps> = ({ className, subreports, expressionVariables, expressionFunctions, onSave, showClose = true, onClose }) => {
   const { t } = useDesignerI18n();
   const templateName = useDesignerStore(s => s.template.name);
   const undo = useDesignerStore(s => s.undo);
@@ -64,6 +65,10 @@ export const DesignerShell: React.FC<DesignerShellProps> = ({ className, subrepo
   const propertyDockTabs: DockPanelTab<'properties'>[] = [
     { key: 'properties', label: t('shell.propertyPanel'), testId: 'designer-property-dock-tab-properties' },
   ];
+  const catalogExpressionExtensions = React.useMemo(
+    () => createRuntimeExpressionCatalogExtensions(expressionVariables, expressionFunctions),
+    [expressionFunctions, expressionVariables],
+  );
 
   return (
     <div className={className ? `rd-designer-shell ${className}` : 'rd-designer-shell'}>
@@ -87,9 +92,14 @@ export const DesignerShell: React.FC<DesignerShellProps> = ({ className, subrepo
           onTabActivate={key => setLeftActiveTab(key as LeftPanelTabKey)}
           onModeChange={setLeftDockMode}
         >
-          <DesignerLeftPanel activeTab={leftActiveTab} expressionExtensions={expressionExtensions} onActiveTabChange={setLeftActiveTab} />
+          <DesignerLeftPanel activeTab={leftActiveTab} expressionExtensions={catalogExpressionExtensions} onActiveTabChange={setLeftActiveTab} />
         </DockablePanel>
-        <DesignerCanvasFrame subreports={subreports} expressionExtensions={expressionExtensions} />
+        <DesignerCanvasFrame
+          subreports={subreports}
+          expressionExtensions={catalogExpressionExtensions}
+          expressionVariables={expressionVariables}
+          expressionFunctions={expressionFunctions}
+        />
         <DockablePanel
           side="right"
           mode={propertyDockMode}
@@ -102,7 +112,7 @@ export const DesignerShell: React.FC<DesignerShellProps> = ({ className, subrepo
           unpinTitle={t('shell.unpinPropertyPanel')}
           onModeChange={setPropertyDockMode}
         >
-          <DesignerPropertyPanel expressionExtensions={expressionExtensions} />
+          <DesignerPropertyPanel expressionExtensions={catalogExpressionExtensions} />
         </DockablePanel>
       </div>
       <DesignerStatusBar />

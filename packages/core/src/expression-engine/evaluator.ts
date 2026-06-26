@@ -366,10 +366,14 @@ export function evaluate(node: ASTNode, ctx: EvalContext): any {
 
     case ASTNodeType.FieldRef: {
       const fr = node as FieldRefNode;
+      const fieldValue = ctx.resolveField(fr.source, fr.field);
+      if (fieldValue !== undefined) {
+        return fieldValue;
+      }
       if (!fr.source && ctx.variables && Object.prototype.hasOwnProperty.call(ctx.variables, fr.field)) {
         return ctx.variables[fr.field];
       }
-      return ctx.resolveField(fr.source, fr.field);
+      return fieldValue;
     }
 
     case ASTNodeType.BinaryOp: {

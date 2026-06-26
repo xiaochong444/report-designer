@@ -1062,14 +1062,27 @@ function resolveFieldForChart(row: Record<string, unknown>, context: RenderConte
   if (!source && context.parameters && field in context.parameters) {
     return context.parameters[field];
   }
+  const scoped = row[source];
+  if (scoped && typeof scoped === 'object' && !Array.isArray(scoped)) {
+    const scopedRow = scoped as Record<string, unknown>;
+    if (Object.prototype.hasOwnProperty.call(scopedRow, field)) {
+      return scopedRow[field];
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(row, field)) {
+    return row[field];
+  }
+  const dottedField = `${source}.${field}`;
+  if (Object.prototype.hasOwnProperty.call(row, dottedField)) {
+    return row[dottedField];
+  }
+  if (Object.prototype.hasOwnProperty.call(context.groupValues, field)) {
+    return context.groupValues[field];
+  }
   if (!source && context.expressionVariables && field in context.expressionVariables) {
     return context.expressionVariables[field];
   }
-  const scoped = row[source];
-  if (scoped && typeof scoped === 'object' && !Array.isArray(scoped)) {
-    return (scoped as Record<string, unknown>)[field];
-  }
-  return row[field] ?? row[`${source}.${field}`] ?? context.groupValues[field];
+  return undefined;
 }
 
 function compareChartValues(left: unknown, right: unknown): number {
@@ -1489,10 +1502,6 @@ function resolveField(context: RenderContext, source: string, field: string): un
     return context.parameters[field];
   }
 
-  if (!source && context.expressionVariables && field in context.expressionVariables) {
-    return context.expressionVariables[field];
-  }
-
   if (source === 'Group' || source === 'Groups') {
     return context.groupValues[field];
   }
@@ -1500,8 +1509,25 @@ function resolveField(context: RenderContext, source: string, field: string): un
   const row = context.row ?? {};
   const scoped = row[source];
   if (scoped && typeof scoped === 'object' && !Array.isArray(scoped)) {
-    return (scoped as Record<string, unknown>)[field];
+    const scopedRow = scoped as Record<string, unknown>;
+    if (Object.prototype.hasOwnProperty.call(scopedRow, field)) {
+      return scopedRow[field];
+    }
   }
 
-  return row[field] ?? row[`${source}.${field}`] ?? context.groupValues[field];
+  if (Object.prototype.hasOwnProperty.call(row, field)) {
+    return row[field];
+  }
+  const dottedField = `${source}.${field}`;
+  if (Object.prototype.hasOwnProperty.call(row, dottedField)) {
+    return row[dottedField];
+  }
+  if (Object.prototype.hasOwnProperty.call(context.groupValues, field)) {
+    return context.groupValues[field];
+  }
+  if (!source && context.expressionVariables && field in context.expressionVariables) {
+    return context.expressionVariables[field];
+  }
+
+  return undefined;
 }

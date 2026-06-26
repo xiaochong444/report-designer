@@ -277,13 +277,22 @@ function resolveRenderField(
   field: string,
   options: RenderTemplateOptions,
 ): unknown {
+  if (source && row?.[source] && typeof row[source] === 'object') {
+    const scopedRow = row[source] as Record<string, unknown>;
+    if (Object.prototype.hasOwnProperty.call(scopedRow, field)) {
+      return scopedRow[field];
+    }
+  }
+  if (row && Object.prototype.hasOwnProperty.call(row, field)) {
+    return row[field];
+  }
+  if (row && Object.prototype.hasOwnProperty.call(row, source)) {
+    return row[source];
+  }
   if (!source && options.expressionVariables && field in options.expressionVariables) {
     return options.expressionVariables[field];
   }
-  if (source && row?.[source] && typeof row[source] === 'object') {
-    return row[source][field];
-  }
-  return row?.[field] ?? row?.[source] ?? null;
+  return undefined;
 }
 
 /** Get a summary of the render tree for debugging */

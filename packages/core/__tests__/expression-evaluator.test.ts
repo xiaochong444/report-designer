@@ -41,6 +41,24 @@ describe('Evaluator - Field References', () => {
     const data = { 'Name': 'Jane' };
     expect(evalExpr('{Name}', data)).toBe('Jane');
   });
+
+  it('prefers print data over same-named expression variables', () => {
+    expect(evalExpression(
+      '{DepartmentName}',
+      (_source, field) => ({ DepartmentName: '信息部' }[field]),
+      undefined,
+      { DepartmentName: null },
+    )).toBe('信息部');
+  });
+
+  it('falls back to expression variables when a field is absent from print data', () => {
+    expect(evalExpression(
+      '{TenantName}',
+      () => undefined,
+      undefined,
+      { TenantName: 'default' },
+    )).toBe('default');
+  });
 });
 
 describe('Evaluator - Arithmetic', () => {

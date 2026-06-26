@@ -68,20 +68,8 @@ describe('phase 46 automatic designer data sources', () => {
             { salesPrice: 5000, qty: 2, salesDiscount: 0.9 },
           ],
         } as any}
-        expressionExtensions={{
-          functions: [{
-            name: 'DISCOUNT',
-            category: 'number',
-            signature: 'DISCOUNT(price, rate)',
-            detail: 'DISCOUNT(price, rate)',
-            insertText: 'DISCOUNT(${1:price}, ${2:rate})',
-            description: {
-              'zh-CN': '按折扣率计算折后金额。',
-              'en-US': 'Calculates a discounted amount by rate.',
-            },
-            examples: ['DISCOUNT({items.salesAmount}, 0.9)'],
-            evaluate: ([price, rate]) => Number(price) * Number(rate),
-          }],
+        expressionFunctions={{
+          DISCOUNT: ([price, rate]) => Number(price) * Number(rate),
         }}
       />,
     );
@@ -93,6 +81,68 @@ describe('phase 46 automatic designer data sources', () => {
         }),
       }));
     });
+  });
+
+  it('passes runtime expression variables into the designer preview viewer and expression catalog', async () => {
+    const template = createDefaultTemplate('Designer Preview Variables');
+    template.dataSources = [];
+    useDesignerStore.getState().setMode('preview');
+
+    render(
+      <Designer
+        template={template}
+        data={{ DepartmentName: '信息部' } as any}
+        expressionVariables={{ DepartmentName: null }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(viewerSpy).toHaveBeenCalledWith(expect.objectContaining({
+        expressionVariables: { DepartmentName: null },
+      }));
+    });
+    fireEvent.click(screen.getByTestId('designer-left-dock-tab-data'));
+    fireEvent.change(screen.getByPlaceholderText('搜索数据源和字段'), { target: { value: 'DepartmentName' } });
+    expect(await screen.findByText('{DepartmentName}')).toBeInTheDocument();
+  });
+
+  it('shows runtime expression variables in the property expression editor dialog', async () => {
+    const template = createDefaultTemplate('Designer Property Variables');
+    const dataBand = template.pages[0].bands.find(band => band.type === 'data')!;
+    dataBand.components = [{
+      id: 'text-runtime-variable',
+      type: 'text',
+      name: 'RuntimeVariableText',
+      x: 10,
+      y: 10,
+      width: 60,
+      height: 10,
+      text: '',
+      font: { family: 'Arial', size: 10, bold: false, italic: false, underline: false, strikethrough: false, color: '#000000' },
+      textAlign: 'left',
+      verticalAlign: 'top',
+    } as ReportComponent];
+    useDesignerStore.getState().setMode('design');
+
+    render(
+      <Designer
+        template={template}
+        data={{ DepartmentName: '信息部' } as any}
+        expressionVariables={{ DepartmentName: null }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(useDesignerStore.getState().template.id).toBe(template.id);
+    });
+    act(() => {
+      useDesignerStore.getState().selectComponents(['text-runtime-variable']);
+    });
+
+    fireEvent.click(await screen.findByLabelText('打开表达式编辑器：文本内容'));
+    fireEvent.change(await screen.findByPlaceholderText('搜索'), { target: { value: 'DepartmentName' } });
+
+    expect(await screen.findByText('{DepartmentName}')).toBeInTheDocument();
   });
 
   it('does not recompute runtime data sources for every property edit', async () => {

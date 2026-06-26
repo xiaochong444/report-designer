@@ -78,6 +78,18 @@ describe('performance contract preview parity', () => {
     expect(textContents(renderReport(template(), printData))).toEqual(['信息部', '信息主管', '张三']);
   });
 
+  it('keeps WebAPI print data ahead of same-named expression variables in the viewer path', () => {
+    const report = renderReport(template(), printData, {
+      expressionVariables: {
+        DepartmentName: null,
+        PositionName: null,
+        EmployeeName: null,
+      },
+    });
+
+    expect(textContents(report)).toEqual(['信息部', '信息主管', '张三']);
+  });
+
   it('resolves the same fields from the designer-expanded data shape', () => {
     const runtimeTemplate = mergeInferredDataSources(template(), printData);
     const designerExpandedData = expandJsonDataBySources(printData, runtimeTemplate.dataSources);

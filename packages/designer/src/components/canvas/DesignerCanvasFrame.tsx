@@ -1,6 +1,6 @@
 import React from 'react';
 import { Viewer } from '@report-designer/viewer';
-import type { ReportTemplate } from '@report-designer/core';
+import type { RenderReportOptions, ReportTemplate } from '@report-designer/core';
 import { Canvas } from '../Canvas';
 import { useDesignerStore } from '../../store/designer-store';
 import { useDesignerI18n } from '../../i18n';
@@ -9,13 +9,22 @@ import { resolveExpressionCatalog, type ExpressionCatalogExtensions } from '../.
 interface DesignerCanvasFrameProps {
   subreports?: Record<string, ReportTemplate>;
   expressionExtensions?: ExpressionCatalogExtensions;
+  expressionVariables?: RenderReportOptions['expressionVariables'];
+  expressionFunctions?: RenderReportOptions['expressionFunctions'];
 }
 
-export const DesignerCanvasFrame: React.FC<DesignerCanvasFrameProps> = ({ subreports, expressionExtensions }) => {
+export const DesignerCanvasFrame: React.FC<DesignerCanvasFrameProps> = ({ subreports, expressionExtensions, expressionVariables, expressionFunctions }) => {
   const mode = useDesignerStore(s => s.mode);
 
   if (mode === 'preview') {
-    return <DesignerPreviewFrame subreports={subreports} expressionExtensions={expressionExtensions} />;
+    return (
+      <DesignerPreviewFrame
+        subreports={subreports}
+        expressionExtensions={expressionExtensions}
+        expressionVariables={expressionVariables}
+        expressionFunctions={expressionFunctions}
+      />
+    );
   }
 
   return (
@@ -27,13 +36,16 @@ export const DesignerCanvasFrame: React.FC<DesignerCanvasFrameProps> = ({ subrep
   );
 };
 
-const DesignerPreviewFrame: React.FC<DesignerCanvasFrameProps> = ({ subreports, expressionExtensions }) => {
+const DesignerPreviewFrame: React.FC<DesignerCanvasFrameProps> = ({ subreports, expressionExtensions, expressionVariables, expressionFunctions }) => {
   const { locale } = useDesignerI18n();
   const template = useDesignerStore(s => s.template);
   const dataSources = useDesignerStore(s => s.dataSources);
-  const expressionFunctions = React.useMemo(
-    () => resolveExpressionCatalog(expressionExtensions).runtimeFunctions,
-    [expressionExtensions],
+  const runtimeFunctions = React.useMemo(
+    () => ({
+      ...resolveExpressionCatalog(expressionExtensions).runtimeFunctions,
+      ...(expressionFunctions ?? {}),
+    }),
+    [expressionExtensions, expressionFunctions],
   );
 
   return (
@@ -44,7 +56,8 @@ const DesignerPreviewFrame: React.FC<DesignerCanvasFrameProps> = ({ subreports, 
           data={dataSources}
           locale={locale}
           subreports={subreports}
-          expressionFunctions={expressionFunctions}
+          expressionVariables={expressionVariables}
+          expressionFunctions={runtimeFunctions}
         />
       </div>
     </main>

@@ -200,6 +200,13 @@ This page provides a reference for the primary public exports of each package.
 | `LeftPanel` | `component` | Left panel (legacy). |
 | `PropertyEditor` | `component` | Property editor (legacy). |
 
+### Designer Runtime Expression Props
+
+| Prop | Type | Description |
+| --- | --- | --- |
+| `expressionVariables` | `Record<string, unknown>` | Runtime variables used by designer preview. They are also listed in the left data dictionary and property expression editor dialogs. |
+| `expressionFunctions` | `Record<string, BuiltinFunction>` | Runtime function implementations used by designer preview. |
+
 ### Store
 
 | Export | Type | Description |
@@ -219,17 +226,6 @@ This page provides a reference for the primary public exports of each package.
 | `useDesignerI18n` | `hook` | i18n hook. |
 | `DesignerLocale` | `type` | Locale identifier (`'en' \| 'zh'`). |
 | `DesignerMessageKey` | `type` | Message key type. |
-
-### Expression Catalog Extensions
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `ExpressionCatalogExtensions` | `interface` | Custom expression function catalog. |
-| `ExpressionRuntimeFunction` | `interface` | Runtime function definition. |
-| `ExpressionFormatMeta` | `interface` | Format metadata for expression editor. |
-| `ExpressionSystemVariableMeta` | `interface` | System variable metadata. |
-
----
 
 ## @report-designer/viewer
 

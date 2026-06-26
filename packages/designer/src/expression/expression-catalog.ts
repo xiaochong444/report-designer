@@ -6,6 +6,7 @@ import {
 } from './function-catalog';
 
 export type ExpressionRuntimeFunction = (args: unknown[], ctx: EvalContext) => unknown;
+export type ExpressionRuntimeFunctionMap = Record<string, ExpressionRuntimeFunction>;
 
 export interface ExpressionSystemVariableMeta {
   name: string;
@@ -136,6 +137,88 @@ export function getExpressionVariableValues(
     values[key] = typeof item.previewValue === 'function' ? item.previewValue(context) : item.previewValue;
   }
   return values;
+}
+
+export function mergeRuntimeVariablesIntoExpressionExtensions(
+  extensions: ExpressionCatalogExtensions | undefined,
+  variables: Record<string, unknown> | undefined,
+): ExpressionCatalogExtensions | undefined {
+  if (!variables || Object.keys(variables).length === 0) {
+    return extensions;
+  }
+
+  const existingVariableNames = new Set(
+    (extensions?.variables ?? []).map(item => normalizeVariableName(item.name)),
+  );
+  const runtimeVariables = Object.entries(variables)
+    .filter(([name]) => !existingVariableNames.has(normalizeVariableName(name)))
+    .map(([name, previewValue]) => {
+      const variableName = `{${stripVariableBraces(name)}}`;
+      return {
+        name: variableName,
+        insertText: variableName,
+        description: {
+          'zh-CN': stripVariableBraces(name),
+          'en-US': stripVariableBraces(name),
+        },
+        previewValue,
+      };
+    });
+
+  return {
+    ...extensions,
+    variables: [
+      ...(extensions?.variables ?? []),
+      ...runtimeVariables,
+    ],
+  };
+}
+
+export function createRuntimeExpressionCatalogExtensions(
+  variables: Record<string, unknown> | undefined,
+  functions: ExpressionRuntimeFunctionMap | undefined,
+): ExpressionCatalogExtensions | undefined {
+  const runtimeVariables = variables && Object.keys(variables).length > 0
+    ? Object.entries(variables).map(([name, previewValue]) => {
+        const variableName = `{${stripVariableBraces(name)}}`;
+        return {
+          name: variableName,
+          insertText: variableName,
+          description: {
+            'zh-CN': stripVariableBraces(name),
+            'en-US': stripVariableBraces(name),
+          },
+          previewValue,
+        };
+      })
+    : [];
+  const runtimeFunctions = functions && Object.keys(functions).length > 0
+    ? Object.entries(functions).map(([name, evaluate]) => {
+        const functionName = normalizeFunctionName(name);
+        return {
+          name: functionName,
+          category: 'common' as const,
+          signature: `${functionName}()`,
+          detail: `${functionName}()`,
+          insertText: `${functionName}()`,
+          description: {
+            'zh-CN': functionName,
+            'en-US': functionName,
+          },
+          examples: [],
+          evaluate,
+        };
+      })
+    : [];
+
+  if (runtimeVariables.length === 0 && runtimeFunctions.length === 0) {
+    return undefined;
+  }
+
+  return {
+    variables: runtimeVariables,
+    functions: runtimeFunctions,
+  };
 }
 
 function mergeUnique<TInput, TOutput>(

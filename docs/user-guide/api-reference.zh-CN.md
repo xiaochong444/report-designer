@@ -200,6 +200,13 @@
 | `LeftPanel` | `component` | 左侧面板（旧版）。 |
 | `PropertyEditor` | `component` | 属性编辑器（旧版）。 |
 
+### 设计器运行时表达式属性
+
+| 属性 | 类型 | 说明 |
+| --- | --- | --- |
+| `expressionVariables` | `Record<string, unknown>` | 设计器预览使用的运行时变量，也会显示在左侧数据字典和控件属性的表达式编辑器弹窗中。 |
+| `expressionFunctions` | `Record<string, BuiltinFunction>` | 设计器预览使用的运行时函数实现。 |
+
 ### 状态管理
 
 | 导出 | 类型 | 说明 |
@@ -219,17 +226,6 @@
 | `useDesignerI18n` | `hook` | i18n hook。 |
 | `DesignerLocale` | `type` | 语言环境标识符（`'en' \| 'zh'`）。 |
 | `DesignerMessageKey` | `type` | 消息键类型。 |
-
-### 表达式目录扩展
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `ExpressionCatalogExtensions` | `interface` | 自定义表达式函数目录。 |
-| `ExpressionRuntimeFunction` | `interface` | 运行时函数定义。 |
-| `ExpressionFormatMeta` | `interface` | 表达式编辑器的格式元数据。 |
-| `ExpressionSystemVariableMeta` | `interface` | 系统变量元数据。 |
-
----
 
 ## @report-designer/viewer
 

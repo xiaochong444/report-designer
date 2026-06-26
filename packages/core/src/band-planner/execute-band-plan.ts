@@ -326,14 +326,24 @@ function toSortableTime(value: unknown): number | undefined {
 }
 
 function resolveRowField(row: Record<string, unknown>, source: string | undefined, field: string, options: ExecuteBandPlanOptions = {}): unknown {
+  const scoped = source ? row[source] : undefined;
+  if (scoped && typeof scoped === 'object' && !Array.isArray(scoped)) {
+    const scopedRow = scoped as Record<string, unknown>;
+    if (Object.prototype.hasOwnProperty.call(scopedRow, field)) {
+      return scopedRow[field];
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(row, field)) {
+    return row[field];
+  }
+  const dottedField = `${source}.${field}`;
+  if (Object.prototype.hasOwnProperty.call(row, dottedField)) {
+    return row[dottedField];
+  }
   if (!source && options.expressionVariables && field in options.expressionVariables) {
     return options.expressionVariables[field];
   }
-  const scoped = source ? row[source] : undefined;
-  if (scoped && typeof scoped === 'object' && !Array.isArray(scoped)) {
-    return (scoped as Record<string, unknown>)[field];
-  }
-  return row[field] ?? row[`${source}.${field}`];
+  return undefined;
 }
 
 function runtimeContext(options: ExecuteBandPlanOptions): Partial<RenderContext> {
