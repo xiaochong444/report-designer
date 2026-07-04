@@ -445,7 +445,7 @@ const DataDictionary: React.FC<{ expressionExtensions?: ExpressionCatalogExtensi
     baseTreeData,
     {
       matchFn: (node, q) => {
-        const text = node.searchText ?? node.title ?? '';
+        const text = node.searchText ?? (typeof node.title === 'string' ? node.title : '');
         return text.toLowerCase().includes(q);
       },
     },
