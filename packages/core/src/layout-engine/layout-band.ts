@@ -3,7 +3,7 @@ import { AggregateRuntime } from '../aggregate-engine';
 import type { RenderContext } from '../band-planner/band-plan';
 import { createEventContext, runEventScript } from '../event-engine';
 import type { EventLogCollector, EventMode, EventRuntimeState, EventExecutionState } from '../event-engine';
-import { applyConditionalFormatsToStyle } from '../conditional-format';
+import { applyConditionalFormatsToStyle, evaluateConditionalText } from '../conditional-format';
 import type { RenderBandBox, RenderComponentBox, RenderTable, RenderText } from '../render-document/types';
 import type {
   Band,
@@ -1240,6 +1240,7 @@ function resolveText(
   pageRowsByBand: Record<string, Record<string, unknown>[]>,
   execution?: EventExecutionState,
 ): string {
+  // 事件覆盖优先级最高
   if (execution?.hasValue) {
     return formatValue(execution.value, component.format);
   }
@@ -1248,18 +1249,51 @@ function resolveText(
     return component.text;
   }
 
-  if (!component.text.includes('{') && !component.text.includes('(') && !component.text.includes('=')) {
+  if (!component.text.includes('{') && !component.text.includes('(') && !component.text.includes('=') && !component.text.startsWith('"')) {
+    // 静态文本也需要检查条件替换
+    const conditionalText = evaluateConditionalText(component, {
+      resolveField: (source, field) => resolveField(context, source, field),
+      rowIndex: context.rowIndex,
+      variables: expressionVariables(context),
+      functions: context.expressionFunctions,
+      reportRuntime: new AggregateRuntime({
+        rowsByBand: context.rowsByBand ?? rowsByBand,
+        pageRowsByBand,
+        defaultDataSourceId: context.dataSourceId,
+      }),
+    });
+    if (conditionalText !== undefined) {
+      return conditionalText;
+    }
     return component.text;
   }
 
   try {
+    const evalCtx = {
+      resolveField: (source: string, field: string) => resolveField(context, source, field),
+      rowIndex: context.rowIndex,
+      variables: expressionVariables(context),
+      functions: context.expressionFunctions,
+      reportRuntime: new AggregateRuntime({
+        rowsByBand: context.rowsByBand ?? rowsByBand,
+        pageRowsByBand,
+        defaultDataSourceId: context.dataSourceId,
+      }),
+    };
+
+    // 检查条件文本替换
+    const conditionalText = evaluateConditionalText(component, evalCtx);
+    if (conditionalText !== undefined) {
+      return formatValue(conditionalText, component.format);
+    }
+
     const value = evalExpression(
       component.text,
-      (source, field) => resolveField(context, source, field),
-      context.rowIndex,
-      expressionVariables(context),
-      new AggregateRuntime({ rowsByBand: context.rowsByBand ?? rowsByBand, pageRowsByBand, defaultDataSourceId: context.dataSourceId }),
-      context.expressionFunctions,
+      evalCtx.resolveField,
+      evalCtx.rowIndex,
+      evalCtx.variables,
+      evalCtx.reportRuntime,
+      evalCtx.functions,
     );
     return formatValue(value, component.format);
   } catch {
