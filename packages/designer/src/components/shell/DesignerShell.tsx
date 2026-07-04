@@ -2,6 +2,7 @@ import React from 'react';
 import type { RenderReportOptions, ReportTemplate } from '@report-designer/core';
 import {
   CloseOutlined,
+  FolderOpenOutlined,
   PushpinOutlined,
   RedoOutlined,
   SaveOutlined,
@@ -20,6 +21,7 @@ import { useDesignerI18n } from '../../i18n';
 import { createRuntimeExpressionCatalogExtensions } from '../../expression/expression-catalog';
 import { DesignerStatusBar } from './DesignerStatusBar';
 import { saveTemplate, type DesignerSaveHandler } from '../template-save';
+import { openTemplate } from '../template-open';
 import '../../styles/designer-shell.css';
 
 type DockMode = 'pinned' | 'auto';
@@ -287,11 +289,20 @@ const QuickAccess: React.FC<QuickAccessProps> = ({ templateName, undo, redo, can
     const currentTemplate = useDesignerStore.getState().template;
     saveTemplate(currentTemplate, onSave);
   };
+  const handleOpen = () => {
+    openTemplate(
+      (template) => useDesignerStore.getState().loadTemplate(template),
+      { hasUnsavedChanges: false },
+    );
+  };
   const closeTitle = t('shell.close');
 
   return (
     <header className="rd-quick-access" data-testid="designer-quick-access">
-      <div className="rd-quick-access-buttons">
+      <div className="rd-quick-access.buttons">
+        <Tooltip title={t('shell.open')}>
+          <Button size="small" type="text" icon={<FolderOpenOutlined />} onClick={handleOpen} />
+        </Tooltip>
         <Tooltip title={t('shell.save')}>
           <Button size="small" type="text" icon={<SaveOutlined />} onClick={handleSave} />
         </Tooltip>

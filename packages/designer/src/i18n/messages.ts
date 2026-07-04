@@ -50,6 +50,7 @@ export type DesignerMessageKey =
   | 'expressionEditor.inline.invalid'
   | 'expressionEditor.inline.syntax'
   | 'shell.save'
+  | 'shell.open'
   | 'shell.undo'
   | 'shell.redo'
   | 'shell.close'
@@ -83,6 +84,7 @@ export type DesignerMessageKey =
   | 'ribbon.size'
   | 'ribbon.margins'
   | 'ribbon.saveTemplate'
+  | 'ribbon.openTemplate'
   | 'ribbon.copy'
   | 'ribbon.cut'
   | 'ribbon.paste'
@@ -746,6 +748,7 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'expressionEditor.inline.invalid': '表达式无效',
     'expressionEditor.inline.syntax': '报表表达式语法',
     'shell.save': '保存',
+    'shell.open': '打开',
     'shell.undo': '撤销',
     'shell.redo': '重做',
     'shell.close': '关闭',
@@ -779,6 +782,7 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'ribbon.size': '纸张',
     'ribbon.margins': '页边距',
     'ribbon.saveTemplate': '保存 JSON 模板',
+    'ribbon.openTemplate': '打开',
     'ribbon.copy': '复制',
     'ribbon.cut': '剪切',
     'ribbon.paste': '粘贴',
@@ -1439,6 +1443,7 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'expressionEditor.inline.invalid': 'Invalid expression',
     'expressionEditor.inline.syntax': 'Report expression syntax',
     'shell.save': 'Save',
+    'shell.open': 'Open',
     'shell.undo': 'Undo',
     'shell.redo': 'Redo',
     'shell.close': 'Close',
@@ -1472,6 +1477,7 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'ribbon.size': 'Size',
     'ribbon.margins': 'Margins',
     'ribbon.saveTemplate': 'Save JSON template',
+    'ribbon.openTemplate': 'Open',
     'ribbon.copy': 'Copy',
     'ribbon.cut': 'Cut',
     'ribbon.paste': 'Paste',

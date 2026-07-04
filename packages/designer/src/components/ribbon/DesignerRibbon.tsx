@@ -23,6 +23,7 @@ import {
   DeleteOutlined,
   FieldNumberOutlined,
   FileTextOutlined,
+  FolderOpenOutlined,
   FontSizeOutlined,
   LineOutlined,
   LayoutOutlined,
@@ -50,6 +51,7 @@ import { BAND_COLORS, BAND_DESCRIPTION_KEYS, BAND_GLYPH_KEYS, BAND_LABEL_KEYS, S
 import { createDefaultComponent } from '../../component-factory';
 import { COMPONENT_TYPES } from '../../component-palette-model';
 import { saveTemplate, type DesignerSaveHandler } from '../template-save';
+import { openTemplate } from '../template-open';
 
 const TAB_KEYS = ['home', 'insert', 'pageLayout', 'layout', 'preview'] as const;
 type RibbonTab = typeof TAB_KEYS[number];
@@ -133,6 +135,13 @@ export const DesignerRibbon: React.FC<{ onSave?: DesignerSaveHandler }> = ({ onS
 
   const handleSave = () => {
     saveTemplate(useDesignerStore.getState().template, onSave);
+  };
+
+  const handleOpen = () => {
+    openTemplate(
+      (template) => useDesignerStore.getState().loadTemplate(template),
+      { hasUnsavedChanges: false },
+    );
   };
 
   const handleTabClick = (tab: RibbonTab) => {
@@ -306,6 +315,9 @@ export const DesignerRibbon: React.FC<{ onSave?: DesignerSaveHandler }> = ({ onS
     return (
       <>
         <RibbonGroup title={t('ribbon.file')}>
+          <Tooltip title={t('ribbon.openTemplate')}>
+            <Button size="small" icon={<FolderOpenOutlined />} onClick={handleOpen} />
+          </Tooltip>
           <Tooltip title={t('ribbon.saveTemplate')}>
             <Button size="small" icon={<SaveOutlined />} onClick={handleSave} />
           </Tooltip>

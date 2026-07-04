@@ -15,7 +15,7 @@ describe('Phase 50 designer save callback', () => {
       expect(screen.getByTestId('designer-quick-access')).toHaveTextContent('Callback Save');
     });
     const quickAccess = screen.getByTestId('designer-quick-access');
-    const saveButton = quickAccess.querySelector('button');
+    const saveButton = quickAccess.querySelector('svg[data-icon="save"]')?.closest('button');
     expect(saveButton).toBeTruthy();
 
     fireEvent.click(saveButton as HTMLButtonElement);
