@@ -6,6 +6,9 @@ export class AggregateRuntime implements AggregateRuntimeContract {
   readonly pageNumber: number;
   readonly totalPages: number;
 
+  // Prefix-sum cache, key = `${bandName}::${expression}`
+  private prefixCache = new Map<string, number[]>();
+
   constructor(private readonly options: AggregateRuntimeOptions) {
     this.pageNumber = options.pageNumber ?? 1;
     this.totalPages = options.totalPages ?? 1;
@@ -30,8 +33,14 @@ export class AggregateRuntime implements AggregateRuntimeContract {
     );
 
     if (fnName === 'RUNNINGSUM') {
-      const rows = (this.options.rowsByBand[bandName] ?? []).slice(0, (ctx.rowIndex ?? 0) + 1);
-      return this.calculateRows('SUM', rows, expression);
+      const cacheKey = `${bandName}::${expression ?? ''}`;
+      let prefixSums = this.prefixCache.get(cacheKey);
+      if (!prefixSums) {
+        prefixSums = this.buildPrefixSums(bandName, expression);
+        this.prefixCache.set(cacheKey, prefixSums);
+      }
+      const idx = ctx.rowIndex ?? 0;
+      return idx < prefixSums.length ? prefixSums[idx] : prefixSums[prefixSums.length - 1] ?? 0;
     }
 
     return this.calculateRows(fnName, this.options.rowsByBand[bandName] ?? [], expression, condition);
@@ -67,6 +76,17 @@ export class AggregateRuntime implements AggregateRuntimeContract {
       default:
         throw new Error(`Unsupported aggregate function: ${functionName}`);
     }
+  }
+
+  private buildPrefixSums(bandName: string, expression: string | undefined): number[] {
+    const rows = this.options.rowsByBand[bandName] ?? [];
+    const sums: number[] = [];
+    let running = 0;
+    for (let i = 0; i < rows.length; i++) {
+      running += toNumber(this.evaluateRowExpression(expression, rows[i], i));
+      sums.push(running);
+    }
+    return sums;
   }
 
   private evaluateRowExpression(expression: string | undefined, row: Record<string, unknown>, rowIndex: number): unknown {
