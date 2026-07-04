@@ -183,3 +183,43 @@ function cloneStyle<TStyle extends ConditionalRenderedStyle>(style: TStyle): TSt
     border: style.border ? { ...style.border, sides: { ...style.border.sides } } : undefined,
   };
 }
+
+/**
+ * Evaluates conditional text replacement for a component.
+ * Returns the replacement text if a matching rule has a textExpression,
+ * or undefined if no replacement applies.
+ */
+export function evaluateConditionalText(
+  component: ReportComponent,
+  ctx: EvalContext,
+): string | undefined {
+  const rules = component.conditions ?? [];
+  let result: string | undefined;
+
+  for (const rule of rules) {
+    if (rule.enabled === false) continue;
+
+    const textExpr = rule.overrides?.textExpression;
+    if (!textExpr || textExpr === '') continue;
+
+    if (!evaluateConditionRule(rule, ctx)) continue;
+
+    try {
+      const value = evalExpression(
+        textExpr,
+        ctx.resolveField,
+        ctx.rowIndex,
+        ctx.variables,
+        ctx.reportRuntime,
+        ctx.functions,
+      );
+      result = value != null ? String(value) : undefined;
+    } catch {
+      // Expression evaluation failed — skip this rule, don't break rendering
+    }
+
+    if (rule.breakIfTrue) break;
+  }
+
+  return result;
+}
