@@ -189,3 +189,5 @@ IF(ISNULL({items.shipDate}), 'N/A', FORMAT({items.shipDate}, 'yyyy-MM-dd'))
 ```
 RUNNINGSUM({items.amount})
 ```
+
+`RUNNINGSUM` 使用内部前缀和缓存，对大数据集（数千行）也能保持高效性能。在分组场景中，累计求和自动限定在当前分组内。

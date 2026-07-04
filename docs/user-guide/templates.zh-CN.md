@@ -135,6 +135,27 @@ const template: ReportTemplate = JSON.parse(saved);
 const normalized = normalizeTemplate(template);
 ```
 
+### 通过设计器导入模板
+
+设计器提供了**打开**按钮（位于功能区和快速访问工具栏），可以直接从本地 JSON 文件导入模板：
+
+1. 点击**打开**按钮 📂
+2. 选择 `.json` 模板文件
+3. 系统自动校验模板格式并加载到设计器
+
+如果当前模板有未保存的修改，会弹出确认对话框。导入的模板会经过 `validateTemplate` 校验，格式无效的文件会被拒绝。
+
+```ts
+// 也可以通过代码调用导入功能
+import { openTemplate } from '@report-designer/designer';
+import { useDesignerStore } from '@report-designer/designer';
+
+openTemplate(
+  (template) => useDesignerStore.getState().loadTemplate(template),
+  { hasUnsavedChanges: true },
+);
+```
+
 ## 模板管理模式
 
 ### 模板目录

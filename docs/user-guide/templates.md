@@ -135,6 +135,27 @@ const template: ReportTemplate = JSON.parse(saved);
 const normalized = normalizeTemplate(template);
 ```
 
+### Import Template via Designer
+
+The designer provides an **Open** button (in the ribbon and quick access toolbar) to import templates from local JSON files:
+
+1. Click the **Open** button 📂
+2. Select a `.json` template file
+3. The system validates the template format and loads it into the designer
+
+If the current template has unsaved changes, a confirmation dialog will appear. Imported templates are validated with `validateTemplate`; files with invalid format will be rejected.
+
+```ts
+// You can also call the import function programmatically
+import { openTemplate } from '@report-designer/designer';
+import { useDesignerStore } from '@report-designer/designer';
+
+openTemplate(
+  (template) => useDesignerStore.getState().loadTemplate(template),
+  { hasUnsavedChanges: true },
+);
+```
+
 ## Template Management Patterns
 
 ### Template Catalog

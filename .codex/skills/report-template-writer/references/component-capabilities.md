@@ -161,7 +161,9 @@ Use `ConditionRule` with either:
 
 Supported value operators include `equalTo`, `notEqualTo`, `between`, `notBetween`, `greaterThan`, `greaterThanOrEqualTo`, `lessThan`, `lessThanOrEqualTo`, `containing`, `notContaining`, `beginningWith`, and `endingWith`.
 
-Overrides may include `font`, `fontWeight`, `bold`, `fontStyle`, `italic`, `underline`, `strikethrough`, `fontColor`, `fontSize`, `backgroundColor`, `border`, `textAlign`, `verticalAlign`, and `enabled`.
+Overrides may include `font`, `fontWeight`, `bold`, `fontStyle`, `italic`, `underline`, `strikethrough`, `fontColor`, `fontSize`, `backgroundColor`, `border`, `textAlign`, `verticalAlign`, `enabled`, and `textExpression`.
+
+The `textExpression` override replaces the text component's display content when the condition is met. It accepts an expression string (same syntax as `TextComponent.text`): static text like `"Approved"`, field references like `{Orders.Remark}`, or function calls like `IF({Orders.Amount} > 1000, "Large", "Small")`. When multiple rules match, the last matching rule's `textExpression` wins. Event script values take highest priority over conditional text replacement.
 
 ## Text Format Config
 

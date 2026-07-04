@@ -210,6 +210,20 @@ The conditional format library (opened via the ribbon toolbar) lets you:
 - Apply formats to selected components.
 - Manage format scope and priority.
 
+### Conditional Text Replacement
+
+In addition to style overrides (font color, background, border, etc.), conditional formats also support **text content replacement**. When a condition is met, the text component's display content can be replaced with the result of a specified expression.
+
+In the "Formatting" section of the conditional format editor, find the **Replace text** input and enter an expression or static text:
+
+- `"Approved"` — static replacement text
+- `{Orders.Remark}` — reference a data field
+- `IF({Orders.Amount} > 1000, "Large Order", "Standard Order")` — conditional expression
+
+**Priority rules:** When multiple rules match, the last matching rule's replacement text is used. Event script values have the highest priority.
+
+The "Conditional Format Showcase" template in the example project demonstrates this feature.
+
 ## I18n / Localization
 
 The designer supports Chinese and English UI. Use `DesignerI18nProvider` to configure the locale:

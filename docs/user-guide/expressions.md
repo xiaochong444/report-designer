@@ -189,3 +189,5 @@ IF(ISNULL({items.shipDate}), 'N/A', FORMAT({items.shipDate}, 'yyyy-MM-dd'))
 ```
 RUNNINGSUM({items.amount})
 ```
+
+`RUNNINGSUM` uses an internal prefix-sum cache, maintaining efficient performance even on large datasets (thousands of rows). In grouped scenarios, the running sum is automatically scoped to the current group.
