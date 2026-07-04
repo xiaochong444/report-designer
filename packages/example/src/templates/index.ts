@@ -2,6 +2,7 @@ import type { ReportTemplate } from '@report-designer/core';
 import { businessDashboardTemplate } from './business-dashboard';
 import { clothingOrderDynamicSizeData, clothingOrderDynamicSizeTemplate } from './clothing-order-dynamic-size';
 import { clothingOrderGroupedSizeData, clothingOrderGroupedSizeTemplate } from './clothing-order-grouped-size';
+import { conditionalFormatShowcaseData, conditionalFormatShowcaseTemplate } from './conditional-format-showcase';
 import { componentShowcaseTemplate } from './component-showcase';
 import { contractTermsData, contractTermsTemplate } from './contract-terms';
 import { memberConsumptionData, memberConsumptionTemplate } from './member-consumption';
@@ -62,7 +63,7 @@ export const sampleGroups = [
   },
   {
     label: '高级特性',
-    samples: ['orgHierarchy', 'memberConsumption'],
+    samples: ['orgHierarchy', 'memberConsumption', 'conditionalFormatShowcase'],
   },
   {
     label: '图表与综合',
@@ -84,6 +85,7 @@ const sampleReportMap: Record<string, SampleReport> = {
   businessDashboard: { key: 'businessDashboard', label: '经营分析看板', template: businessDashboardTemplate, data: { salesAnalytics: salesAnalyticsData } },
   contractTerms: { key: 'contractTerms', label: '合同条款与长文本', template: contractTermsTemplate, data: contractTermsData },
   componentShowcase: { key: 'componentShowcase', label: '组件能力全景', template: componentShowcaseTemplate, data: {} },
+  conditionalFormatShowcase: { key: 'conditionalFormatShowcase', label: '条件格式演示', template: conditionalFormatShowcaseTemplate, data: conditionalFormatShowcaseData },
 };
 
 export const sampleReports = sampleGroups.flatMap(group => (
@@ -105,6 +107,8 @@ export {
   clothingOrderGroupedSizeData,
   clothingOrderGroupedSizeTemplate,
   componentShowcaseTemplate,
+  conditionalFormatShowcaseData,
+  conditionalFormatShowcaseTemplate,
   contractTermsData,
   contractTermsTemplate,
   memberConsumptionData,
