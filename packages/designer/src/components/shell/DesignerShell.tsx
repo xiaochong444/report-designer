@@ -299,7 +299,7 @@ const QuickAccess: React.FC<QuickAccessProps> = ({ templateName, undo, redo, can
 
   return (
     <header className="rd-quick-access" data-testid="designer-quick-access">
-      <div className="rd-quick-access.buttons">
+      <div className="rd-quick-access-buttons">
         <Tooltip title={t('shell.open')}>
           <Button size="small" type="text" icon={<FolderOpenOutlined />} onClick={handleOpen} />
         </Tooltip>
