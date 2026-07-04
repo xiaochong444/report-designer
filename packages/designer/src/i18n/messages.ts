@@ -689,7 +689,9 @@ export type DesignerMessageKey =
   | 'conditionalFormat.opContaining'
   | 'conditionalFormat.opNotContaining'
   | 'conditionalFormat.opBeginningWith'
-  | 'conditionalFormat.opEndingWith';
+  | 'conditionalFormat.opEndingWith'
+  | 'conditionalFormat.textReplacement'
+  | 'conditionalFormat.textReplacementPlaceholder';
 
 export type DesignerMessages = Record<DesignerMessageKey, string>;
 
@@ -1384,6 +1386,8 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'conditionalFormat.opNotContaining': '不包含',
     'conditionalFormat.opBeginningWith': '开头为',
     'conditionalFormat.opEndingWith': '结尾为',
+    'conditionalFormat.textReplacement': '替换文本',
+    'conditionalFormat.textReplacementPlaceholder': '输入表达式或文本',
   },
   'en-US': {
     'common.cancel': 'Cancel',
@@ -2075,5 +2079,7 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'conditionalFormat.opNotContaining': 'Not containing',
     'conditionalFormat.opBeginningWith': 'Beginning with',
     'conditionalFormat.opEndingWith': 'Ending with',
+    'conditionalFormat.textReplacement': 'Replace text',
+    'conditionalFormat.textReplacementPlaceholder': 'Enter expression or text',
   },
 };

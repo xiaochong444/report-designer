@@ -324,6 +324,18 @@ export const ConditionalFormatManager: React.FC<ConditionalFormatManagerProps> =
                     </Form.Item>
                   </Form>
                 </div>
+                <div style={{ marginTop: 12 }}>
+                  <Form layout="vertical" size="small">
+                    <Form.Item label={ct('conditionalFormat.textReplacement')}>
+                      <Input
+                        aria-label={ct('conditionalFormat.textReplacement')}
+                        value={(selectedRule.overrides?.textExpression as string) ?? ''}
+                        onChange={event => updateRuleOverride(selectedRule, 'textExpression', event.target.value)}
+                        placeholder={ct('conditionalFormat.textReplacementPlaceholder')}
+                      />
+                    </Form.Item>
+                  </Form>
+                </div>
               </section>
               ) : null}
             </Space>
