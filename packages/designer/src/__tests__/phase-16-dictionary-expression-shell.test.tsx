@@ -151,8 +151,8 @@ describe('Phase 16 dictionary tree and expression shell', () => {
     fireEvent.change(searchInput, { target: { value: 'UnitPrice' } });
 
     const dictionaryPanel = screen.getByTestId('dictionary-tree');
-    expect(within(dictionaryPanel).getByText('UnitPrice')).toBeInTheDocument();
     await waitFor(() => {
+      expect(within(dictionaryPanel).getByText('UnitPrice')).toBeInTheDocument();
       expect(within(dictionaryPanel).queryByText('ProductName')).not.toBeInTheDocument();
     });
   });

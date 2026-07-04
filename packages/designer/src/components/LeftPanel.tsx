@@ -13,6 +13,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useDesignerI18n, type DesignerMessageKey } from '../i18n';
 import { createDefaultComponent, createFieldExpressionComponent, createTextExpressionComponent } from '../component-factory';
 import { PanelSearchBox } from './panels/PanelSearchBox';
+import { usePanelSearch } from './panels/usePanelSearch';
 import { COMPONENT_GROUPS, COMPONENT_TYPES } from '../component-palette-model';
 import { buildFieldPathTree, type FieldPathTreeNode } from '../data-source-fields';
 import {
@@ -83,7 +84,15 @@ const ComponentPalette: React.FC = () => {
   const currentPageId = useDesignerStore(s => s.currentPageId);
   const template = useDesignerStore(s => s.template);
   const zoom = useDesignerStore(s => s.zoom);
-  const [query, setQuery] = useState('');
+  const { query, setQuery, filteredItems: filteredTypes } = usePanelSearch(
+    COMPONENT_TYPES,
+    {
+      matchFn: (item, q) => {
+        const label = t(item.labelKey as DesignerMessageKey).toLowerCase();
+        return label.includes(q) || item.type.includes(q);
+      },
+    },
+  );
 
   const getDropPosition = (e: React.DragEvent) => {
     const pageEl = document.querySelector('[data-page]') as HTMLElement;
@@ -163,7 +172,7 @@ const ComponentPalette: React.FC = () => {
     e.dataTransfer.dropEffect = 'copy';
   };
 
-  const normalizedQuery = query.trim().toLowerCase();
+  const filteredTypesSet = new Set(filteredTypes.map(item => item.type));
   const componentByType = new Map(COMPONENT_TYPES.map(item => [item.type, item]));
 
   return (
@@ -179,10 +188,7 @@ const ComponentPalette: React.FC = () => {
           const items = group.types
             .map(type => componentByType.get(type))
             .filter((item): item is (typeof COMPONENT_TYPES)[number] => Boolean(item))
-            .filter(item => {
-              const label = t(item.labelKey as DesignerMessageKey).toLowerCase();
-              return !normalizedQuery || label.includes(normalizedQuery) || item.type.includes(normalizedQuery);
-            });
+            .filter(item => filteredTypesSet.has(item.type));
           if (items.length === 0) return null;
 
           return (
@@ -310,9 +316,7 @@ function renderDictionaryFieldNodes(
 const DataDictionary: React.FC<{ expressionExtensions?: ExpressionCatalogExtensions }> = ({ expressionExtensions }) => {
   const { locale, t } = useDesignerI18n();
   const dataSources = useDesignerStore(s => s.template.dataSources);
-  const [searchTerm, setSearchTerm] = useState('');
   const [expandedKeys, setExpandedKeys] = useState<React.Key[]>([]);
-  const normalizedSearchTerm = searchTerm.trim().toLowerCase();
   const expressionCatalog = useMemo(() => resolveExpressionCatalog(expressionExtensions), [expressionExtensions]);
 
   const handleFieldDragStart = (e: React.DragEvent, dsId: string, fieldName: string, fieldType: string) => {
@@ -437,8 +441,18 @@ const DataDictionary: React.FC<{ expressionExtensions?: ExpressionCatalogExtensi
     },
   ];
 
-  const treeData = filterTreeNodes(baseTreeData, normalizedSearchTerm);
-  const visibleExpandedKeys = normalizedSearchTerm
+  const { query, setQuery, debouncedQuery } = usePanelSearch(
+    baseTreeData,
+    {
+      matchFn: (node, q) => {
+        const text = node.searchText ?? node.title ?? '';
+        return text.toLowerCase().includes(q);
+      },
+    },
+  );
+
+  const treeData = debouncedQuery ? filterTreeNodes(baseTreeData, debouncedQuery) : baseTreeData;
+  const visibleExpandedKeys = debouncedQuery
     ? collectExpandableDictionaryKeys(treeData)
     : expandedKeys;
 
@@ -447,8 +461,8 @@ const DataDictionary: React.FC<{ expressionExtensions?: ExpressionCatalogExtensi
       <div className="rd-dictionary-toolbar">
         <PanelSearchBox
           placeholder={t('leftPanel.searchDictionary')}
-          value={searchTerm}
-          onChange={setSearchTerm}
+          value={query}
+          onChange={setQuery}
         />
       </div>
       <Tree
@@ -650,8 +664,12 @@ const PageTree: React.FC = () => {
   const selectTableRow = useDesignerStore(s => s.selectTableRow);
   const selectTableCell = useDesignerStore(s => s.selectTableCell);
 
-  const [searchTerm, setSearchTerm] = useState('');
-  const normalizedSearchTerm = searchTerm.trim().toLowerCase();
+  const { query, setQuery, debouncedQuery } = usePanelSearch(
+    [],
+    {
+      matchFn: () => true,
+    },
+  );
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
 
   const selectedKeys = selectedTableCell
@@ -677,7 +695,7 @@ const PageTree: React.FC = () => {
       children: template.pages.map((page, pageIndex) => {
         const bandTypeCounters: Partial<Record<BandType, number>> = {};
         const pageName = page.name || `${t('leftPanel.page')}${pageIndex + 1}`;
-        const pageMatches = matchesSearch([pageName, page.id], normalizedSearchTerm);
+        const pageMatches = matchesSearch([pageName, page.id], debouncedQuery);
         return {
           key: page.id,
           title: treeTitle(page.id, (
@@ -692,18 +710,18 @@ const PageTree: React.FC = () => {
             bandTypeCounters[band.type] = (bandTypeCounters[band.type] ?? 0) + 1;
             const bandIndex = bandTypeCounters[band.type] ?? 1;
             const bandName = getBandDisplayName(band, bandIndex);
-            const bandMatches = pageMatches || matchesSearch([bandName, band.name, band.id, band.type], normalizedSearchTerm);
+            const bandMatches = pageMatches || matchesSearch([bandName, band.name, band.id, band.type], debouncedQuery);
             const visibleComponents = band.components.filter((comp) => {
-              if (!normalizedSearchTerm || bandMatches) {
+              if (!debouncedQuery || bandMatches) {
                 return true;
               }
 
               const componentName = comp.name?.trim() || getComponentNamePrefix(comp.type);
-              return matchesSearch([componentName, comp.id, comp.type, getComponentNamePrefix(comp.type)], normalizedSearchTerm)
-                || tableStructureMatches(comp, normalizedSearchTerm);
+              return matchesSearch([componentName, comp.id, comp.type, getComponentNamePrefix(comp.type)], debouncedQuery)
+                || tableStructureMatches(comp, debouncedQuery);
             });
 
-            if (normalizedSearchTerm && !bandMatches && visibleComponents.length === 0) {
+            if (debouncedQuery && !bandMatches && visibleComponents.length === 0) {
               return null;
             }
 
@@ -724,13 +742,13 @@ const PageTree: React.FC = () => {
             };
           }).filter(Boolean) as DataNode[],
         };
-      }).filter((pageNode) => !normalizedSearchTerm || (pageNode.children?.length ?? 0) > 0 || matchesSearch([String(pageNode.key)], normalizedSearchTerm)),
+      }).filter((pageNode) => !debouncedQuery || (pageNode.children?.length ?? 0) > 0 || matchesSearch([String(pageNode.key)], debouncedQuery)),
     },
   ];
-  const visibleExpandedKeys = normalizedSearchTerm ? collectExpandableTreeKeys(treeData) : expandedKeys;
+  const visibleExpandedKeys = debouncedQuery ? collectExpandableTreeKeys(treeData) : expandedKeys;
 
   useEffect(() => {
-    if (normalizedSearchTerm) return;
+    if (debouncedQuery) return;
     const selectedExpansionKeys = getSelectedTreeExpansionKeys(template, selectedComponentIds, selectedBandId, selectedTableRow, selectedTableCell);
     setExpandedKeys(previousKeys => {
       if (previousKeys.length === selectedExpansionKeys.length && previousKeys.every((key, index) => key === selectedExpansionKeys[index])) {
@@ -738,7 +756,7 @@ const PageTree: React.FC = () => {
       }
       return selectedExpansionKeys;
     });
-  }, [normalizedSearchTerm, selectedBandId, selectedComponentIds, selectedTableCell, selectedTableRow, template]);
+  }, [debouncedQuery, selectedBandId, selectedComponentIds, selectedTableCell, selectedTableRow, template]);
 
   useEffect(() => {
     const selectedKey = selectedKeys[0];
@@ -758,8 +776,8 @@ const PageTree: React.FC = () => {
       <div className="rd-report-tree-header">
         <PanelSearchBox
           placeholder={t('leftPanel.searchReportTree')}
-          value={searchTerm}
-          onChange={setSearchTerm}
+          value={query}
+          onChange={setQuery}
         />
       </div>
       <div className="rd-report-tree-body">

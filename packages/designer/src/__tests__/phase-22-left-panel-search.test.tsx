@@ -119,14 +119,18 @@ describe('Phase 22 left panel search consistency', () => {
     const search = await screen.findByPlaceholderText('Search data sources and fields');
     fireEvent.change(search, { target: { value: 'employees' } });
 
-    expect(screen.getByText('employees')).toBeInTheDocument();
-    expect(screen.queryByText('Staff Records [employees]')).not.toBeInTheDocument();
-    expect(screen.getByText('Annual Pay')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('employees')).toBeInTheDocument();
+      expect(screen.queryByText('Staff Records [employees]')).not.toBeInTheDocument();
+      expect(screen.getByText('Annual Pay')).toBeInTheDocument();
+    });
 
     fireEvent.change(search, { target: { value: 'Annual Pay' } });
 
-    expect(screen.getByText('Annual Pay')).toBeInTheDocument();
-    expect(screen.queryByText('department')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Annual Pay')).toBeInTheDocument();
+      expect(screen.queryByText('department')).not.toBeInTheDocument();
+    });
     expect(search.closest('.rd-panel-search')).toBeTruthy();
   });
 
@@ -145,7 +149,9 @@ describe('Phase 22 left panel search consistency', () => {
 
     fireEvent.change(search, { target: { value: 'Annual Pay' } });
 
-    expect(within(dictionary).getByText('Annual Pay')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(dictionary).getByText('Annual Pay')).toBeInTheDocument();
+    });
   });
 
   it('renders inferred object fields as one nested JSON tree without showing nested arrays as data sources', async () => {
@@ -174,14 +180,20 @@ describe('Phase 22 left panel search consistency', () => {
     expect(within(dictionary).queryByText('root [root]')).not.toBeInTheDocument();
 
     fireEvent.change(search, { target: { value: 'items' } });
-    expect(within(dictionary).getByText('items')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(dictionary).getByText('items')).toBeInTheDocument();
+    });
     expect(within(dictionary).queryByText('items [items]')).not.toBeInTheDocument();
 
     fireEvent.change(search, { target: { value: 'customer' } });
-    expect(within(dictionary).getByText('customer')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(dictionary).getByText('customer')).toBeInTheDocument();
+    });
 
     fireEvent.change(search, { target: { value: 'product' } });
-    expect(within(dictionary).getByText('product')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(dictionary).getByText('product')).toBeInTheDocument();
+    });
     expect(within(dictionary).queryByText('product.name')).not.toBeInTheDocument();
   });
 
@@ -215,20 +227,30 @@ describe('Phase 22 left panel search consistency', () => {
     const search = await screen.findByPlaceholderText('Search data sources and fields');
 
     fireEvent.change(search, { target: { value: 'Now' } });
-    expect(within(dictionary).getByText('{Now}')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(dictionary).getByText('{Now}')).toBeInTheDocument();
+    });
 
     fireEvent.change(search, { target: { value: 'ReportName' } });
-    expect(within(dictionary).getByText('{ReportName}')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(dictionary).getByText('{ReportName}')).toBeInTheDocument();
+    });
 
     fireEvent.change(search, { target: { value: 'DATEADD' } });
-    expect(within(dictionary).getByText('Date')).toBeInTheDocument();
-    expect(within(dictionary).getByText('DATEADD')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(dictionary).getByText('Date')).toBeInTheDocument();
+      expect(within(dictionary).getByText('DATEADD')).toBeInTheDocument();
+    });
 
     fireEvent.change(search, { target: { value: 'DISCOUNT' } });
-    expect(within(dictionary).getByText('Money uppercase')).toBeInTheDocument();
-    expect(within(dictionary).getByText('DISCOUNT')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(dictionary).getByText('Money uppercase')).toBeInTheDocument();
+      expect(within(dictionary).getByText('DISCOUNT')).toBeInTheDocument();
+    });
 
     fireEvent.change(search, { target: { value: 'N2' } });
-    expect(within(dictionary).getByText('FORMAT("N2", value)')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(dictionary).getByText('FORMAT("N2", value)')).toBeInTheDocument();
+    });
   });
 });
