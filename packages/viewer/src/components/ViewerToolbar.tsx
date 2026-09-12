@@ -22,6 +22,7 @@ interface ViewerToolbarProps {
   onExportPDF: () => void;
   eventLogCount?: number;
   onShowEventLogs?: () => void;
+  fullscreenTargetRef?: React.RefObject<HTMLElement | null>;
   messages: ViewerMessages;
 }
 
@@ -36,9 +37,10 @@ export const ViewerToolbar: React.FC<ViewerToolbarProps> = ({
   eventLogCount = 0,
   messages,
   onShowEventLogs,
+  fullscreenTargetRef,
 }) => {
   const toggleFullscreen = () => {
-    const element = document.documentElement;
+    const element = fullscreenTargetRef?.current ?? document.documentElement;
     if (document.fullscreenElement) {
       void document.exitFullscreen?.();
       return;

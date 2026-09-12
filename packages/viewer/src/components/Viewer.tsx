@@ -43,6 +43,7 @@ export const Viewer: React.FC<ViewerProps> = ({
   const [eventLogOpen, setEventLogOpen] = useState(false);
   const [eventLogsCleared, setEventLogsCleared] = useState(false);
   const [outputEventLogs, setOutputEventLogs] = useState<EventLogEntry[]>([]);
+  const viewerRootRef = React.useRef<HTMLElement | null>(null);
   const previewScrollRef = React.useRef<HTMLElement | null>(null);
   const messages = getViewerMessages(locale);
 
@@ -73,7 +74,7 @@ export const Viewer: React.FC<ViewerProps> = ({
   };
 
   return (
-    <Layout className={className} style={{ height: '100%', width: '100%' }}>
+    <Layout ref={viewerRootRef} className={className} data-testid="viewer-root" style={{ height: '100%', width: '100%' }}>
       <div style={{ background: '#fafafa', borderBottom: '1px solid #e8e8e8' }}>
         <ViewerToolbar
           currentPage={currentPage}
@@ -85,6 +86,7 @@ export const Viewer: React.FC<ViewerProps> = ({
           onExportPDF={handleExportPDF}
           eventLogCount={eventLogs.length}
           onShowEventLogs={() => setEventLogOpen(true)}
+          fullscreenTargetRef={viewerRootRef}
           messages={messages}
         />
       </div>

@@ -2,7 +2,7 @@ import { type PDFDocument, type PDFPage, type PDFFont } from 'pdf-lib';
 import type { BorderConfig, Padding, RenderBarcode, RenderChart, RenderCheckbox, RenderComponentBox, RenderImage, RenderLine, RenderQRCode, RenderRichText, RenderShape, RenderTable, RenderTableCell, RenderText } from '@report-designer/core';
 import { dataUrlMimeType, dataUrlToUint8Array, MM_TO_PT, parsePdfColor, safePdfText, stripHtmlToPdfText } from './pdf-component-rendering';
 import { printableBorderWidthPt } from '../../renderers/border-width';
-import { flipSvgPathY, parseCodeSymbolGeometry, renderCodeSymbolSvg, type CodeSymbolType } from '../../code-symbols';
+import { parseCodeSymbolGeometry, renderCodeSymbolSvg, type CodeSymbolType } from '../../code-symbols';
 
 export interface PdfFontSet {
   regular: PDFFont;
@@ -353,13 +353,14 @@ function drawCodeSymbol(page: PDFPage, component: RenderBarcode | RenderQRCode, 
 
   page.drawRectangle({ x, y, width, height, color: parsePdfColor('#ffffff') });
   if (type === 'qrcode') {
-    const size = Math.max(1, Math.min(width, height));
-    const scale = size / Math.max(geometry.viewBox.width, geometry.viewBox.height);
-    const offsetX = x + (width - geometry.viewBox.width * scale) / 2 - geometry.viewBox.minX * scale;
-    const offsetY = y + (height - geometry.viewBox.height * scale) / 2 - geometry.viewBox.minY * scale;
+    const scale = Math.max(1, Math.min(width, height)) / Math.max(geometry.viewBox.width, geometry.viewBox.height);
+    const drawnWidth = geometry.viewBox.width * scale;
+    const drawnHeight = geometry.viewBox.height * scale;
+    const offsetX = x + (width - drawnWidth) / 2 - geometry.viewBox.minX * scale;
+    const offsetY = y + (height - drawnHeight) / 2 + (geometry.viewBox.minY + geometry.viewBox.height) * scale;
     for (const path of geometry.paths) {
       if (path.stroke) continue;
-      page.drawSvgPath(flipSvgPathY(path.d, geometry.viewBox.height), { x: offsetX, y: offsetY, scale, color: parsePdfColor(path.fill ?? foregroundColor) });
+      page.drawSvgPath(path.d, { x: offsetX, y: offsetY, scale, color: parsePdfColor(path.fill ?? foregroundColor) });
     }
     return;
   }

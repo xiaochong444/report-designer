@@ -43,6 +43,37 @@ describe('Phase 4 RenderDocument viewer', () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
+  it('requests fullscreen on the viewer preview root instead of the document element', () => {
+    const { template, data } = makeViewerTemplate(1);
+    const originalRequestFullscreen = Object.getOwnPropertyDescriptor(Element.prototype, 'requestFullscreen');
+    let requestedElement: Element | null = null;
+    const requestFullscreen = vi.fn(function mockRequestFullscreen(this: Element) {
+      requestedElement = this;
+      return Promise.resolve();
+    });
+    Object.defineProperty(Element.prototype, 'requestFullscreen', {
+      configurable: true,
+      value: requestFullscreen,
+    });
+
+    try {
+      render(<Viewer template={template} data={data} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
+
+      const viewerRoot = screen.getByTestId('viewer-root');
+      expect(requestFullscreen).toHaveBeenCalledTimes(1);
+      expect(requestedElement).toBe(viewerRoot);
+      expect(requestedElement).not.toBe(document.documentElement);
+    } finally {
+      if (originalRequestFullscreen) {
+        Object.defineProperty(Element.prototype, 'requestFullscreen', originalRequestFullscreen);
+      } else {
+        delete (Element.prototype as Partial<Element>).requestFullscreen;
+      }
+    }
+  });
+
   it('passes local subreport registry entries into preview rendering', () => {
     const { template, data } = makeViewerTemplate(1);
     template.pages[0].bands[0].components = [{

@@ -598,6 +598,33 @@ describe('Phase 4 PDF export', () => {
     drawRectangle.mockRestore();
   });
 
+  it('anchors PDF QR code paths to the component top edge', async () => {
+    const document = makeRenderDocument();
+    document.pages[0].items[0].components = [{
+      id: 'qrcode-position',
+      type: 'qrcode',
+      x: 30,
+      y: 40,
+      width: 15,
+      height: 15,
+      value: 'https://example.test/order/ORD-1001',
+      format: 'QR_CODE',
+      style: {},
+    } as any];
+    const drawSvgPath = vi.spyOn(PDFPage.prototype, 'drawSvgPath');
+
+    await exportRenderDocumentToPDF(document);
+
+    const qrcodeCall = drawSvgPath.mock.calls.find(([, options]) => Number(options?.scale) > 0);
+    expect(qrcodeCall).toBeDefined();
+    const [, options] = qrcodeCall!;
+    const mmToPt = 72 / 25.4;
+    expect(Number(options?.x)).toBeCloseTo(30 * mmToPt, 1);
+    expect(Number(options?.y)).toBeCloseTo((297 - 40) * mmToPt, 1);
+
+    drawSvgPath.mockRestore();
+  });
+
   it('exports containers and common components from the render document', async () => {
     const document = makeRenderDocument();
     document.pages[0].items[0].components.push({
