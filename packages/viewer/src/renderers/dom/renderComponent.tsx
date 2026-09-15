@@ -404,8 +404,9 @@ function tableCellStyle(cell: StyledRenderTableCell, scale: number): React.CSSPr
     textAlign: cell.style?.textAlign,
     alignContent: verticalAlignToContent(cell.style?.verticalAlign),
     overflow: 'hidden',
-    whiteSpace: 'nowrap',
-    textOverflow: 'ellipsis',
+    whiteSpace: cell.style?.wrap ? 'pre-wrap' : 'nowrap',
+    textOverflow: cell.style?.wrap ? undefined : 'ellipsis',
+    wordBreak: cell.style?.wrap ? 'break-word' : undefined,
     boxSizing: 'border-box',
   };
 }

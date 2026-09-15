@@ -7,7 +7,7 @@ import type { RenderDocument } from '@report-designer/core';
 import { buildPrintHtml } from '../print/print-frame';
 import { RenderDocumentView } from '../renderers/dom/RenderDocumentView';
 
-function makeDocument(): RenderDocument {
+function makeDocument(options: { wrap?: boolean } = {}): RenderDocument {
   return {
     pages: [{
       id: 'page-1',
@@ -54,6 +54,7 @@ function makeDocument(): RenderDocument {
                 color: '#1677ff',
               },
               border: { style: 'solid', width: 0.2, color: '#1677ff', sides: { top: true, right: true, bottom: true, left: true } },
+              ...(options.wrap ? { wrap: true } : {}),
             },
           }]],
         }],
@@ -118,5 +119,34 @@ describe('phase 34 table rendering viewer', () => {
     expect(html).toContain('border-top:0.3mm solid #1677ff');
     expect(html).toContain('border-right:0.3mm solid #1677ff');
     expect(html).not.toContain('rd-print-table-border-line');
+  });
+
+  it('truncates table cell text with ellipsis by default', () => {
+    render(<RenderDocumentView document={makeDocument()} zoom={100} />);
+
+    expect(screen.getByText('$1,234.50')).toHaveStyle({ whiteSpace: 'nowrap', textOverflow: 'ellipsis' });
+  });
+
+  it('wraps table cell text when the cell wrap flag is set', () => {
+    render(<RenderDocumentView document={makeDocument({ wrap: true })} zoom={100} />);
+
+    const cell = screen.getByText('$1,234.50');
+    expect(cell).toHaveStyle({ whiteSpace: 'pre-wrap', wordBreak: 'break-word' });
+    expect(cell).not.toHaveStyle({ textOverflow: 'ellipsis' });
+  });
+
+  it('emits truncating table cell declarations in print HTML by default', () => {
+    const html = buildPrintHtml(makeDocument());
+
+    expect(html).toContain('white-space:nowrap');
+    expect(html).toContain('text-overflow:ellipsis');
+  });
+
+  it('emits wrapping table cell declarations in print HTML when wrap is set', () => {
+    const html = buildPrintHtml(makeDocument({ wrap: true }));
+
+    expect(html).toContain('white-space:pre-wrap');
+    expect(html).toContain('word-break:break-word');
+    expect(html).not.toContain('text-overflow:ellipsis');
   });
 });

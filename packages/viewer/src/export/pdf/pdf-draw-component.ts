@@ -494,7 +494,7 @@ async function drawTableCellContent(
     italic: cell.style?.font?.italic,
     textAlign: cell.style?.textAlign,
     verticalAlign: cell.style?.verticalAlign,
-    wrap: false,
+    wrap: Boolean(cell.style?.wrap),
   });
   for (const line of lines) {
     drawTableTextDecorations(page, cell, line.x, line.y, line.width, fontSize, color);
@@ -606,7 +606,7 @@ async function drawPdfTextBox(
 }
 
 function layoutPdfTextLines(text: string, options: DrawPdfTextOptions, wrap: boolean): PdfTextLineLayout[] {
-  if (!wrap) return [pdfTextLineLayout(text, options)];
+  if (!wrap) return [truncatedPdfTextLine(text, options)];
   const lines: PdfTextLineLayout[] = [];
   const hardLines = text.split(/\r\n|\r|\n/);
 
@@ -665,6 +665,25 @@ function pdfTextLineLayout(text: string, options: DrawPdfTextOptions): PdfTextLi
     text,
     width: Math.min(measurePdfTextWidth(text, options), options.maxWidth),
   };
+}
+
+const PDF_ELLIPSIS = '...';
+
+function truncatedPdfTextLine(text: string, options: DrawPdfTextOptions): PdfTextLineLayout {
+  const firstLine = text.split(/\r\n|\r|\n/)[0] ?? '';
+  const fullWidth = measurePdfTextWidth(firstLine, options);
+  if (fullWidth <= options.maxWidth) {
+    return { text: firstLine, width: fullWidth };
+  }
+
+  const ellipsisWidth = measurePdfTextWidth(PDF_ELLIPSIS, options);
+  let kept = '';
+  for (const char of Array.from(firstLine)) {
+    const candidate = kept + char;
+    if (measurePdfTextWidth(candidate, options) + ellipsisWidth > options.maxWidth) break;
+    kept = candidate;
+  }
+  return { text: `${kept}${PDF_ELLIPSIS}`, width: measurePdfTextWidth(kept, options) + ellipsisWidth };
 }
 
 function measurePdfTextWidth(text: string, options: DrawPdfTextOptions): number {

@@ -21,7 +21,7 @@ import { buildEventEditorDataContext } from '../events/event-editor-utils';
 import { TextFormatEditor } from '../TextFormatEditor';
 import { FontEditor } from '../properties/FontEditor';
 import type { ExpressionCatalogExtensions } from '../../expression/expression-catalog';
-import { normalizeTable } from '../../table/table-structure';
+import { normalizeTable, resolveTableCellStyle } from '../../table/table-structure';
 import { BorderEditor, PaddingEditor } from '../properties/BoxStyleEditors';
 import { ExpressionEditor } from '../ExpressionEditor';
 
@@ -82,7 +82,9 @@ const TableCellProperties: React.FC<{ expressionExtensions?: ExpressionCatalogEx
     .find(band => band.id === selectedTableCell?.bandId)
     ?.components.find(component => component.id === selectedTableCell?.tableId && component.type === 'table') as TableComponent | undefined;
   const normalizedTable = table ? normalizeTable(table) : undefined;
+  const row = selectedTableCell ? normalizedTable?.rows?.[selectedTableCell.startRow] : undefined;
   const cell = selectedTableCell ? normalizedTable?.rows?.[selectedTableCell.startRow]?.cells[selectedTableCell.startColumn] : undefined;
+  const cellWrap = table && row && cell ? Boolean(resolveTableCellStyle(table, row, cell).wrap) : false;
   const format = cell?.format ?? DEFAULT_CELL_FORMAT;
   const font = cell?.font;
   const reportFontOptions = getReportFontOptions(template.fonts);
@@ -220,6 +222,14 @@ const TableCellProperties: React.FC<{ expressionExtensions?: ExpressionCatalogEx
                     { value: 'bottom', icon: <VerticalAlignBottomOutlined />, label: '' },
                   ]}
                   onChange={value => updateCell({ verticalAlign: value as TableCell['verticalAlign'] })}
+                />
+              </Form.Item>
+              <Form.Item label={t('tableCell.wrap')}>
+                <Switch
+                  aria-label={t('tableCell.wrap')}
+                  size="small"
+                  checked={cellWrap}
+                  onChange={checked => updateCell({ wrap: checked })}
                 />
               </Form.Item>
               <BorderEditor value={cell?.border} labels={tableBorderLabels(t)} onChange={nextBorder => updateCell({ border: nextBorder })} />

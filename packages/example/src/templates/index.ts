@@ -12,6 +12,7 @@ import { productHangTagsData, productHangTagsTemplate } from './product-hang-tag
 import { purchaseReceiptData, purchaseReceiptTemplate } from './purchase-receipt';
 import { salesOrderPrintData, salesOrderPrintTemplate } from './sales-order-print';
 import { storeDailySalesData, storeDailySalesTemplate } from './store-daily-sales';
+import { tableWrapShowcaseData, tableWrapShowcaseTemplate } from './table-wrap-showcase';
 import { warehouseTransferData, warehouseTransferTemplate } from './warehouse-transfer';
 
 export const salesAnalyticsData = [
@@ -63,7 +64,7 @@ export const sampleGroups = [
   },
   {
     label: '高级特性',
-    samples: ['orgHierarchy', 'memberConsumption', 'conditionalFormatShowcase'],
+    samples: ['orgHierarchy', 'memberConsumption', 'conditionalFormatShowcase', 'tableWrapShowcase'],
   },
   {
     label: '图表与综合',
@@ -86,6 +87,7 @@ const sampleReportMap: Record<string, SampleReport> = {
   contractTerms: { key: 'contractTerms', label: '合同条款与长文本', template: contractTermsTemplate, data: contractTermsData },
   componentShowcase: { key: 'componentShowcase', label: '组件能力全景', template: componentShowcaseTemplate, data: {} },
   conditionalFormatShowcase: { key: 'conditionalFormatShowcase', label: '条件格式演示', template: conditionalFormatShowcaseTemplate, data: conditionalFormatShowcaseData },
+  tableWrapShowcase: { key: 'tableWrapShowcase', label: '单元格换行演示', template: tableWrapShowcaseTemplate, data: tableWrapShowcaseData },
 };
 
 export const sampleReports = sampleGroups.flatMap(group => (
@@ -125,6 +127,8 @@ export {
   salesOrderPrintTemplate,
   storeDailySalesData,
   storeDailySalesTemplate,
+  tableWrapShowcaseData,
+  tableWrapShowcaseTemplate,
   warehouseTransferData,
   warehouseTransferTemplate,
 };

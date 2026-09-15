@@ -37,6 +37,7 @@ import { isRepeatOnEveryPageBandType } from '../template-model/types';
 import { getChartCapabilities } from '../chart';
 import { formatValue } from '../text-format';
 import { resolveComponentStyle, resolveTextStyle } from '../text-style';
+import { resolveTableRowHeights, type TableRowHeightCell } from '../table/table-structure';
 import { measureTextBox } from './measure';
 
 export interface LayoutBandOptions {
@@ -53,6 +54,8 @@ export interface LayoutBandOptions {
   eventState?: LayoutEventState;
   eventMode?: 'measure' | 'render';
 }
+
+const DEFAULT_TABLE_ROW_HEIGHT = 8;
 
 export interface LayoutEventRuntime {
   mode: EventMode;
@@ -521,12 +524,22 @@ function layoutTable(component: TableComponent, options: LayoutBandOptions): Ren
   const effective = resolveTableComponentStyle(component, options.styles ?? []);
   const tableRows = normalizeRenderableTableRows(effective);
   const columns = renderColumnsFromRows(effective.width, tableRows);
-  const rows = buildSimpleTableRows(effective, tableRows, {
+  const drafts = collectTableRowDrafts(effective, tableRows, {
     rowsByBand: options.rowsByBand ?? {},
     pageRowsByBand: options.pageRowsByBand ?? {},
     context: options.context,
   });
-  const tableHeight = Math.max(effective.height, tableRows.reduce((sum, row) => sum + (row.height ?? 8), 0));
+  const rowHeights = resolveRenderTableRowHeights(tableRows, drafts, columns);
+  const rows = drafts.map((rowDrafts, rowIndex) => rowDrafts.map(draft => ({
+    row: draft.row,
+    column: draft.column,
+    content: draft.content,
+    rowSpan: draft.rowSpan,
+    colSpan: draft.colSpan,
+    height: rowHeights[rowIndex] ?? DEFAULT_TABLE_ROW_HEIGHT,
+    style: draft.style,
+  })));
+  const tableHeight = Math.max(effective.height, rowHeights.reduce((sum, height) => sum + height, 0));
 
   return {
     id: effective.id,
@@ -654,7 +667,16 @@ function resolveRenderRowWidths(row: TableRow, rowWidth: number): number[] {
   return row.cells.map(cell => Math.round((cell.width ?? autoWidth) * 10) / 10);
 }
 
-function buildSimpleTableRows(
+interface TableCellDraft {
+  row: number;
+  column: number;
+  rowSpan: number;
+  colSpan: number;
+  content: string;
+  style: RenderTable['rows'][number][number]['style'];
+}
+
+function collectTableRowDrafts(
   component: TableComponent,
   rows: TableRow[],
   options: {
@@ -662,10 +684,10 @@ function buildSimpleTableRows(
     pageRowsByBand: Record<string, Record<string, unknown>[]>;
     context: RenderContext;
   },
-): RenderTable['rows'] {
+): TableCellDraft[][] {
   const covered = new Set<string>();
   return rows.map((row, rowIndex) => {
-    const renderedRow: RenderTable['rows'][number] = [];
+    const renderedRow: TableCellDraft[] = [];
     row.cells.forEach((cell, columnIndex) => {
       if (covered.has(`${rowIndex}-${columnIndex}`)) return;
       const rowSpan = Math.max(1, Math.min(cell.rowSpan ?? 1, rows.length - rowIndex));
@@ -683,12 +705,28 @@ function buildSimpleTableRows(
         }),
         rowSpan,
         colSpan,
-        height: row.height ?? 8,
         style: resolvedRenderTableCellStyle(component, row, cell, rowIndex, columnIndex),
       });
     });
     return renderedRow;
   });
+}
+
+function resolveRenderTableRowHeights(
+  rows: TableRow[],
+  drafts: TableCellDraft[][],
+  columns: TableComponent['columns'],
+): number[] {
+  const columnWidths = (columns ?? []).map(column => column.width ?? 0);
+  const cells: TableRowHeightCell[] = drafts.flatMap(rowDrafts => rowDrafts.map(draft => ({
+    row: draft.row,
+    content: draft.content,
+    width: columnWidths.slice(draft.column, draft.column + draft.colSpan).reduce((sum, width) => sum + width, 0),
+    fontSize: draft.style?.font?.size,
+    padding: draft.style?.padding,
+    wrap: draft.style?.wrap,
+  })));
+  return resolveTableRowHeights(cells, rows.map(row => row.height ?? DEFAULT_TABLE_ROW_HEIGHT));
 }
 
 function resolvedRenderTableCellStyle(
@@ -713,6 +751,7 @@ function resolvedRenderTableCellStyle(
     textAlign: cell.textAlign ?? cellStyle.textAlign ?? row.textAlign ?? rowStyle.textAlign ?? component.textAlign,
     verticalAlign: cell.verticalAlign ?? cellStyle.verticalAlign ?? row.verticalAlign ?? rowStyle.verticalAlign ?? component.verticalAlign,
     format: cell.format ?? cellStyle.format ?? row.format ?? rowStyle.format ?? component.format,
+    wrap: cell.wrap ?? cellStyle.wrap ?? row.wrap ?? rowStyle.wrap ?? component.wrap,
   };
   return Object.values(style).some(value => value !== undefined) ? style : undefined;
 }

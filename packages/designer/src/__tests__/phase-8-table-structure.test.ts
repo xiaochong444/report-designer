@@ -8,6 +8,7 @@ import {
   layoutTableCells,
   mergeTableCellRight,
   resolveTableCellStyle,
+  resolveTableAutoRowHeights,
   resolveTableRowCellWidths,
   setTableCellWidth,
   splitTableCell,
@@ -106,5 +107,26 @@ describe('Phase 8 table structure helpers', () => {
       right: true,
       bottom: true,
     });
+  });
+
+  it('grows the rows of wrapped cells and keeps other rows untouched', () => {
+    const table = baseTable();
+    table.rows![0].cells[0] = { ...table.rows![0].cells[0], text: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', wrap: true };
+
+    expect(resolveTableAutoRowHeights(table)).toEqual([12.7, 8, 8]);
+  });
+
+  it('keeps declared row heights when no cell wraps', () => {
+    const table = baseTable();
+    table.rows![0].cells[0] = { ...table.rows![0].cells[0], text: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' };
+
+    expect(resolveTableAutoRowHeights(table)).toEqual([8, 8, 8]);
+  });
+
+  it('inherits the table-level wrap flag into cell styles', () => {
+    const table = { ...baseTable(), wrap: true };
+
+    expect(resolveTableCellStyle(table, table.rows![0], table.rows![0].cells[0])).toMatchObject({ wrap: true });
+    expect(resolveTableAutoRowHeights(table)).toEqual([8, 8, 8]);
   });
 });

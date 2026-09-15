@@ -42,7 +42,7 @@ describe('example sample paper defaults', () => {
       '高级特性',
       '图表与综合',
     ]);
-    expect(sampleReports).toHaveLength(13);
+    expect(sampleReports).toHaveLength(15);
     expect(sampleReports.map(report => report.key)).toEqual([
       'purchaseReceipt',
       'salesOrderPrint',
@@ -54,6 +54,8 @@ describe('example sample paper defaults', () => {
       'productHangTags',
       'orgHierarchy',
       'memberConsumption',
+      'conditionalFormatShowcase',
+      'tableWrapShowcase',
       'businessDashboard',
       'contractTerms',
       'componentShowcase',
@@ -336,6 +338,42 @@ describe('example sample paper defaults', () => {
     expect(page?.watermark?.enabled).toBe(true);
     expect(page?.watermark?.text).toBe('内部资料');
     expect(page?.pageBorder?.enabled).toBe(true);
+  });
+
+  it('bundles a table wrap sample that grows rows and keeps non-wrapped cells truncated', () => {
+    const sample = sampleReports.find(report => report.key === 'tableWrapShowcase');
+    const dataBand = sample?.template.pages[0].bands.find(band => band.id === 'tws-data');
+    const detailTable = dataBand?.components[0];
+
+    expect(sample?.label).toBe('单元格换行演示');
+    expect(detailTable).toMatchObject({ type: 'table', wrap: true });
+
+    const document = renderReport(sample!.template, sample!.data);
+    const detailRowsByPage = document.pages.map(page => page.items
+      .filter(item => item.bandId === 'tws-data')
+      .map(item => item.components.find(component => component.id === 'tws-detail-table') as any));
+
+    expect(document.pages).toHaveLength(2);
+    expect(detailRowsByPage.map(rows => rows.length)).toEqual([25, 15]);
+    expect(detailRowsByPage.flat().map(table => table.rows[0][0].content))
+      .toEqual((sample!.data as any).items.map((item: any) => item.styleNo));
+    expect([...new Set(detailRowsByPage.flat().map(table => table.rows[0][0].height))].sort((left, right) => left - right))
+      .toEqual([8, 9.6, 13.4]);
+    expect(detailRowsByPage[0][0].rows[0].map((cell: any) => cell.style?.wrap))
+      .toEqual([true, true, true, true, true, false]);
+
+    for (const page of document.pages) {
+      expect(page.items.some(item => item.bandId === 'tws-header')).toBe(true);
+    }
+    expect(document.pages.at(-1)?.items.some(item => item.bandId === 'tws-summary')).toBe(true);
+    expect(document.pages[0].items.some(item => item.bandId === 'tws-summary')).toBe(false);
+
+    expect(renderedContent(document)).toEqual(expect.arrayContaining([
+      '婴幼儿A类纯棉纱布分腿睡袋',
+      '双层加厚防泼水面料，侧边隐形拉链，可拆卸加长袖套，适合春秋季通勤与户外露营使用',
+      'KZ-86101',
+      'KZ-86140',
+    ]));
   });
 
   it('uses a single JSON input model for bundled sample templates', () => {

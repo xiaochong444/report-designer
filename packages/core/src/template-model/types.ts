@@ -502,6 +502,7 @@ export interface TableStyle {
   textAlign?: TextAlign;
   verticalAlign?: VerticalAlign;
   format?: TextFormatConfig;
+  wrap?: boolean;
 }
 
 export interface TableCell {
@@ -519,6 +520,7 @@ export interface TableCell {
   textAlign?: TextAlign;
   verticalAlign?: VerticalAlign;
   format?: TextFormatConfig;
+  wrap?: boolean;
   style?: TableStyle;
 }
 
@@ -533,6 +535,7 @@ export interface TableRow {
   textAlign?: TextAlign;
   verticalAlign?: VerticalAlign;
   format?: TextFormatConfig;
+  wrap?: boolean;
   style?: TableStyle;
   cells: TableCell[];
 }
@@ -559,6 +562,7 @@ export interface TableComponent extends ReportComponent {
   textAlign?: TextAlign;
   verticalAlign?: VerticalAlign;
   format?: TextFormatConfig;
+  wrap?: boolean;
 }
 
 export type BarcodeFormat = 'CODE128' | 'EAN13' | 'EAN8' | 'UPC' | 'CODE39' | 'ITF14';

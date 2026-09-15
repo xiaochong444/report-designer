@@ -62,6 +62,7 @@ export interface RenderStyle {
   format?: TextFormatConfig;
   canGrow?: boolean;
   canShrink?: boolean;
+  wrap?: boolean;
 }
 
 export interface RenderComponentBase {

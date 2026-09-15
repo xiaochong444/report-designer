@@ -5,7 +5,7 @@ import { EditOutlined } from '@ant-design/icons';
 import { sanitizeRichHtml, type ReportComponent, type Band, type BandType, type BorderConfig, type ChartComponent, type ChartDataPoint, type Page, type PageBorder, type PageWatermark, type Padding, type PanelComponent, type ReportFont, type TableCell, type TableComponent } from '@report-designer/core';
 import { useDesignerStore } from '../store/designer-store';
 import type { TableCellSelection } from '../store/designer-store';
-import { normalizeTable, resolveCollapsedCellBorder, resolveTableCellStyle, resolveTableRowCellWidths } from '../table/table-structure';
+import { normalizeTable, resolveCollapsedCellBorder, resolveTableCellStyle, resolveTableAutoRowHeights, resolveTableRowCellWidths } from '../table/table-structure';
 import { createDefaultComponent, createFieldExpressionComponent, createTextExpressionComponent } from '../component-factory';
 import { formatDataFieldExpression } from '../data-source-fields';
 import { RichTextInlineEditor } from './richtext/RichTextInlineEditor';
@@ -3173,7 +3173,7 @@ const TablePreview: React.FC<{
   const normalized = normalizeTable(table);
   const rows = normalized.rows ?? [];
   const rowCount = rows.length;
-  const rowHeights = rows.map(row => row.height ?? 8);
+  const rowHeights = resolveTableAutoRowHeights(normalized);
   const rowTops = rowHeights.reduce<number[]>((tops, height, index) => {
     tops[index + 1] = (tops[index] ?? 0) + height;
     return tops;
@@ -3278,8 +3278,9 @@ const TablePreview: React.FC<{
             textDecoration: tableFontTextDecoration(inheritedStyle.font),
             lineHeight: 1.2,
             overflow: 'hidden',
-            whiteSpace: 'nowrap',
-            textOverflow: 'ellipsis',
+            whiteSpace: inheritedStyle.wrap ? 'pre-wrap' : 'nowrap',
+            textOverflow: inheritedStyle.wrap ? undefined : 'ellipsis',
+            wordBreak: inheritedStyle.wrap ? 'break-word' : undefined,
           }}
         >
           {isEditing ? (
@@ -3310,7 +3311,17 @@ const TablePreview: React.FC<{
               }}
             />
           ) : (
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{cell.text ?? ''}</span>
+            <span
+              style={{
+                width: inheritedStyle.wrap ? '100%' : undefined,
+                overflow: 'hidden',
+                textOverflow: inheritedStyle.wrap ? undefined : 'ellipsis',
+                whiteSpace: inheritedStyle.wrap ? 'pre-wrap' : undefined,
+                wordBreak: inheritedStyle.wrap ? 'break-word' : undefined,
+              }}
+            >
+              {cell.text ?? ''}
+            </span>
           )}
           {columnIndex < row.cells.length - 1 ? (
             <div

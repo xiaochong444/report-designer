@@ -1465,6 +1465,7 @@ const propertyEditorMessages = {
     tableColumnTypeAria: '第 {index} 列类型',
     tableCellTypeText: '文本',
     canBreak: '允许跨页',
+    cellWrap: '单元格自动换行',
     showBorder: '显示边框',
     color: '颜色',
     lineWidth: '宽度',
@@ -1713,6 +1714,7 @@ const propertyEditorMessages = {
     tableColumnTypeAria: 'Column {index} type',
     tableCellTypeText: 'Text',
     canBreak: 'Can break',
+    cellWrap: 'Wrap cell text',
     showBorder: 'Show border',
     color: 'Color',
     lineWidth: 'Width',
@@ -1853,6 +1855,7 @@ const TablePropertyPanel: React.FC<{
     rowCount?: number;
     columnCount?: number;
     canBreak?: boolean;
+    wrap?: boolean;
   }) => void;
 }> = ({ table, onChange, t }) => {
   const rowCount = table.rows?.length ?? table.rowCount ?? 1;
@@ -1889,6 +1892,14 @@ const TablePropertyPanel: React.FC<{
             size="small"
             checked={table.canBreak ?? true}
             onChange={(checked) => onChange({ canBreak: checked })}
+          />
+        </Form.Item>
+        <Form.Item label={t('cellWrap')}>
+          <Switch
+            aria-label={t('cellWrap')}
+            size="small"
+            checked={table.wrap ?? false}
+            onChange={(checked) => onChange({ wrap: checked })}
           />
         </Form.Item>
       </Form>

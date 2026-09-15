@@ -447,6 +447,7 @@ export type DesignerMessageKey =
   | 'tableCell.backgroundColor'
   | 'tableCell.textAlign'
   | 'tableCell.verticalAlign'
+  | 'tableCell.wrap'
   | 'tableCell.borderStyle'
   | 'tableCell.borderInherited'
   | 'tableCell.borderColor'
@@ -1145,6 +1146,7 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'tableCell.backgroundColor': '背景色',
     'tableCell.textAlign': '水平对齐',
     'tableCell.verticalAlign': '垂直对齐',
+    'tableCell.wrap': '自动换行',
     'tableCell.borderStyle': '边框样式',
     'tableCell.borderInherited': '继承',
     'tableCell.borderColor': '边框颜色',
@@ -1840,6 +1842,7 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'tableCell.backgroundColor': 'Background Color',
     'tableCell.textAlign': 'Horizontal Align',
     'tableCell.verticalAlign': 'Vertical Align',
+    'tableCell.wrap': 'Wrap Text',
     'tableCell.borderStyle': 'Border Style',
     'tableCell.borderInherited': 'Inherit',
     'tableCell.borderColor': 'Border Color',

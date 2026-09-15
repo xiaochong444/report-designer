@@ -944,6 +944,59 @@ describe('Phase 4 PDF export', () => {
     drawSvgPath.mockRestore();
     drawRectangle.mockRestore();
   });
+
+  it('draws wrapped table cell text across multiple lines', async () => {
+    const document = makeRenderDocument();
+    const content = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    document.pages[0].items[0].components.push({
+      id: 'table-wrap',
+      type: 'table',
+      x: 30,
+      y: 60,
+      width: 30,
+      height: 12,
+      columns: [{ id: 'col-1', title: 'Name', width: 30, field: 'name' }],
+      rows: [[{ row: 0, column: 0, content, rowSpan: 1, colSpan: 1, height: 12, style: { wrap: true } }]],
+      showBorder: false,
+    });
+    const drawText = vi.spyOn(PDFPage.prototype, 'drawText');
+
+    await exportRenderDocumentToPDF(document);
+
+    const cellLines = drawText.mock.calls
+      .map(([text]) => text)
+      .filter(text => text !== 'Hello PDF');
+    expect(cellLines.length).toBeGreaterThan(1);
+    expect(cellLines.join('')).toBe(content);
+    drawText.mockRestore();
+  });
+
+  it('truncates long table cell text when the cell does not wrap', async () => {
+    const document = makeRenderDocument();
+    const content = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    document.pages[0].items[0].components.push({
+      id: 'table-no-wrap',
+      type: 'table',
+      x: 30,
+      y: 60,
+      width: 30,
+      height: 8,
+      columns: [{ id: 'col-1', title: 'Name', width: 30, field: 'name' }],
+      rows: [[{ row: 0, column: 0, content, rowSpan: 1, colSpan: 1, height: 8 }]],
+      showBorder: false,
+    });
+    const drawText = vi.spyOn(PDFPage.prototype, 'drawText');
+
+    await exportRenderDocumentToPDF(document);
+
+    const cellLines = drawText.mock.calls
+      .map(([text]) => text)
+      .filter(text => text.startsWith('ABCDEF'));
+    expect(cellLines).toHaveLength(1);
+    expect(cellLines[0]).toMatch(/\.\.\.$/);
+    expect(cellLines[0].length).toBeLessThan(content.length);
+    drawText.mockRestore();
+  });
 });
 
 function mockCanvasTextMeasurement(measure: (text: string) => number): () => void {

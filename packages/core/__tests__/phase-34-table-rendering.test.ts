@@ -563,4 +563,163 @@ describe('phase 34 table rendering', () => {
       height: 70,
     });
   });
+
+  it('grows a table row when a cell wraps long content', () => {
+    const template = createDefaultTemplate('Table Cell Wrap');
+    const reportTitleBand = template.pages[0].bands.find(band => band.type === 'reportTitle');
+    if (!reportTitleBand) throw new Error('Missing report title band');
+    reportTitleBand.components = [{
+      id: 'table-1',
+      type: 'table',
+      x: 0,
+      y: 0,
+      width: 30,
+      height: 8,
+      rows: [{
+        id: 'row-1',
+        height: 8,
+        cells: [{
+          id: 'cell-1',
+          text: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+          width: 30,
+          wrap: true,
+        }],
+      }],
+    } as TableComponent];
+
+    const document = renderReport(template, {});
+    const table = document.pages[0].items.flatMap(item => item.components).find(component => component.id === 'table-1');
+
+    expect(table).toMatchObject({
+      type: 'table',
+      height: 12.7,
+      rows: [[{ content: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', height: 12.7, style: { wrap: true } }]],
+    });
+  });
+
+  it('keeps the declared row height when cells do not wrap', () => {
+    const template = createDefaultTemplate('Table Cell No Wrap');
+    const reportTitleBand = template.pages[0].bands.find(band => band.type === 'reportTitle');
+    if (!reportTitleBand) throw new Error('Missing report title band');
+    reportTitleBand.components = [{
+      id: 'table-1',
+      type: 'table',
+      x: 0,
+      y: 0,
+      width: 30,
+      height: 8,
+      rows: [{
+        id: 'row-1',
+        height: 8,
+        cells: [{ id: 'cell-1', text: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', width: 30 }],
+      }],
+    } as TableComponent];
+
+    const document = renderReport(template, {});
+    const table = document.pages[0].items.flatMap(item => item.components).find(component => component.id === 'table-1');
+
+    expect(table).toMatchObject({
+      type: 'table',
+      height: 8,
+      rows: [[{ content: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', height: 8, style: undefined }]],
+    });
+  });
+
+  it('applies the table-level wrap flag to cells and grows only the rows that need it', () => {
+    const template = createDefaultTemplate('Table Level Wrap');
+    const reportTitleBand = template.pages[0].bands.find(band => band.type === 'reportTitle');
+    if (!reportTitleBand) throw new Error('Missing report title band');
+    reportTitleBand.components = [{
+      id: 'table-1',
+      type: 'table',
+      x: 0,
+      y: 0,
+      width: 30,
+      height: 8,
+      wrap: true,
+      rows: [
+        { id: 'row-1', height: 8, cells: [{ id: 'cell-1', text: 'short', width: 30 }] },
+        { id: 'row-2', height: 8, cells: [{ id: 'cell-2', text: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', width: 30 }] },
+      ],
+    } as TableComponent];
+
+    const document = renderReport(template, {});
+    const table = document.pages[0].items.flatMap(item => item.components).find(component => component.id === 'table-1');
+
+    expect(table).toMatchObject({
+      type: 'table',
+      height: 20.7,
+      rows: [
+        [{ content: 'short', height: 8, style: { wrap: true } }],
+        [{ content: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', height: 12.7, style: { wrap: true } }],
+      ],
+    });
+  });
+
+  it('measures a wrapped row-spanning cell against its own row only', () => {
+    const template = createDefaultTemplate('Table Wrapped Row Span');
+    const reportTitleBand = template.pages[0].bands.find(band => band.type === 'reportTitle');
+    if (!reportTitleBand) throw new Error('Missing report title band');
+    const longText = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.repeat(3);
+    reportTitleBand.components = [{
+      id: 'table-1',
+      type: 'table',
+      x: 0,
+      y: 0,
+      width: 30,
+      height: 8,
+      rows: [
+        { id: 'row-1', height: 8, cells: [{ id: 'cell-1', text: longText, width: 30, rowSpan: 2, wrap: true }] },
+        { id: 'row-2', height: 8, cells: [] },
+      ],
+    } as TableComponent];
+
+    const document = renderReport(template, {});
+    const table = document.pages[0].items.flatMap(item => item.components).find(component => component.id === 'table-1');
+
+    expect(table).toMatchObject({
+      type: 'table',
+      height: 37.6,
+      rows: [
+        [{ content: longText, height: 29.6, rowSpan: 2 }],
+        [],
+      ],
+    });
+  });
+
+  it('splits a wrapped table across pages using the grown row heights', () => {
+    const template = createDefaultTemplate('Wrapped Table Split');
+    const page = template.pages[0];
+    page.height = 70;
+    page.margins = { top: 5, right: 5, bottom: 5, left: 5 };
+    page.bands = [{
+      id: 'report-table-band',
+      type: 'reportTitle',
+      height: 60,
+      components: [{
+        id: 'table-1',
+        type: 'table',
+        x: 0,
+        y: 0,
+        width: 30,
+        height: 48,
+        canBreak: true,
+        rows: Array.from({ length: 6 }, (_, index) => ({
+          id: `row-${index + 1}`,
+          height: 8,
+          cells: [{ id: `cell-${index + 1}`, text: `ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-${index}`, width: 30, wrap: true }],
+        })),
+      } as TableComponent],
+    }];
+
+    const document = renderReport(template, {});
+    const firstPageTable = document.pages[0].items[0].components.find(component => component.id === 'table-1');
+    const secondPageTable = document.pages[1].items[0].components.find(component => component.id === 'table-1');
+
+    expect(document.pages.length).toBe(2);
+    expect(firstPageTable).toMatchObject({ type: 'table', height: 50.8 });
+    expect(firstPageTable?.type === 'table' ? firstPageTable.rows.length : 0).toBe(4);
+    expect(secondPageTable).toMatchObject({ type: 'table', height: 25.4 });
+    expect(secondPageTable?.type === 'table' ? secondPageTable.rows.flat().map(cell => cell.row) : []).toEqual([0, 1]);
+  });
 });

@@ -1,9 +1,12 @@
-import type { TableCell, TableComponent, TableRow } from '../template-model/types';
+import { measureTextLines } from '../layout-engine/measure';
+import type { Padding, TableCell, TableComponent, TableRow } from '../template-model/types';
 
 const MIN_TABLE_ROWS = 1;
 const MIN_TABLE_COLUMNS = 1;
 const DEFAULT_ROW_HEIGHT = 8;
 const DEFAULT_TABLE_WIDTH = 90;
+const DEFAULT_FONT_SIZE = 10;
+const DEFAULT_PADDING: Padding = { top: 0, right: 0, bottom: 0, left: 0 };
 
 function roundMm(value: number): number {
   return Math.round(value * 10) / 10;
@@ -214,4 +217,29 @@ export function resolveTableRowCellWidths(row: TableRow, rowWidth: number): numb
   const autoCount = row.cells.filter(cell => cell.width == null).length;
   const autoWidth = autoCount > 0 ? Math.max(0, rowWidth - fixed) / autoCount : 0;
   return row.cells.map(cell => roundMm(cell.width ?? autoWidth));
+}
+
+export interface TableRowHeightCell {
+  row: number;
+  content: string;
+  width: number;
+  fontSize?: number;
+  padding?: Padding;
+  wrap?: boolean;
+}
+
+export function resolveTableRowHeights(cells: TableRowHeightCell[], baseRowHeights: number[]): number[] {
+  const heights = baseRowHeights.map(height => Math.max(0.1, roundMm(height)));
+
+  for (const cell of cells) {
+    if (!cell.wrap || heights.length === 0) continue;
+    const padding = cell.padding ?? DEFAULT_PADDING;
+    const contentWidth = Math.max(0.1, cell.width - padding.left - padding.right);
+    const measured = measureTextLines(cell.content, contentWidth, cell.fontSize ?? DEFAULT_FONT_SIZE);
+    const required = roundMm(measured.height + padding.top + padding.bottom);
+    const index = Math.max(0, Math.min(cell.row, heights.length - 1));
+    heights[index] = Math.max(heights[index], required);
+  }
+
+  return heights;
 }

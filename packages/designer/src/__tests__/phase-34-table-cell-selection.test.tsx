@@ -257,6 +257,25 @@ describe('phase 34 table cell selection', () => {
     });
   });
 
+  it('toggles wrapping for the selected table cell from the property panel', () => {
+    loadWith(tableComponent());
+    render(
+      <>
+        <Canvas />
+        <DesignerPropertyPanel />
+      </>,
+    );
+
+    clickCell(1, 1);
+    expect(screen.getByLabelText('自动换行')).not.toBeChecked();
+
+    fireEvent.click(screen.getByLabelText('自动换行'));
+    expect(tableCell(1, 1)?.wrap).toBe(true);
+
+    fireEvent.click(screen.getByLabelText('自动换行'));
+    expect(tableCell(1, 1)?.wrap).toBe(false);
+  });
+
   it('shows unset table cell border and padding as blank editor defaults without writing inherited values', () => {
     loadWith(tableComponent());
     render(

@@ -5,10 +5,11 @@ import {
   mergeTableCellRange as coreMergeTableCellRange,
   normalizeTable as coreNormalizeTable,
   resolveTableRowCellWidths as coreResolveTableRowCellWidths,
+  resolveTableRowHeights as coreResolveTableRowHeights,
   setTableCellText as coreSetTableCellText,
   setTableCellWidth as coreSetTableCellWidth,
 } from '@report-designer/core';
-import type { BorderConfig, Padding, TableCell, TableComponent, TableRow, TableStyle } from '@report-designer/core';
+import type { BorderConfig, Padding, TableCell, TableComponent, TableRow, TableRowHeightCell, TableStyle } from '@report-designer/core';
 
 const MIN_TABLE_ROWS = 1;
 const MIN_TABLE_COLUMNS = 1;
@@ -42,6 +43,7 @@ function styleFromTable(table: TableComponent): TableStyle {
     textAlign: table.textAlign,
     verticalAlign: table.verticalAlign,
     format: table.format,
+    wrap: table.wrap,
   });
 }
 
@@ -55,6 +57,7 @@ function styleFromRow(row: TableRow): TableStyle {
     textAlign: row.textAlign ?? row.style?.textAlign,
     verticalAlign: row.verticalAlign ?? row.style?.verticalAlign,
     format: row.format ?? row.style?.format,
+    wrap: row.wrap ?? row.style?.wrap,
   });
 }
 
@@ -68,6 +71,7 @@ function styleFromCell(cell: TableCell): TableStyle {
     textAlign: cell.textAlign ?? cell.style?.textAlign,
     verticalAlign: cell.verticalAlign ?? cell.style?.verticalAlign,
     format: cell.format ?? cell.style?.format,
+    wrap: cell.wrap ?? cell.style?.wrap,
   });
 }
 
@@ -92,6 +96,7 @@ function applyStyleToCell(cell: TableCell, style: TableCellStyleClipboard): Tabl
     textAlign: clone(style.textAlign),
     verticalAlign: clone(style.verticalAlign),
     format: clone(style.format),
+    wrap: clone(style.wrap),
   };
 }
 
@@ -104,6 +109,7 @@ function omitCellStyle(cell: TableCell): TableCell {
   delete next.textAlign;
   delete next.verticalAlign;
   delete next.format;
+  delete next.wrap;
   delete next.style;
   return next;
 }
@@ -114,6 +120,7 @@ export interface TableStructureUpdate {
   rowHeight?: number;
   canBreak?: boolean;
   showBorder?: boolean;
+  wrap?: boolean;
   dataSource?: string;
   rows?: TableRow[];
 }
@@ -121,7 +128,7 @@ export interface TableStructureUpdate {
 export type TableRowUpdate = Partial<Omit<TableRow, 'id' | 'cells'>>;
 
 export type TableCellStyleClipboard = Pick<TableCell,
-  'backgroundColor' | 'font' | 'border' | 'padding' | 'textAlign' | 'verticalAlign' | 'format'
+  'backgroundColor' | 'font' | 'border' | 'padding' | 'textAlign' | 'verticalAlign' | 'format' | 'wrap'
 >;
 
 export interface ResolvedTableCellLayout {
@@ -161,6 +168,7 @@ export function setTableStructure(table: TableComponent, structure: TableStructu
     ...normalized,
     ...('canBreak' in structure ? { canBreak: structure.canBreak } : {}),
     ...('showBorder' in structure ? { showBorder: structure.showBorder } : {}),
+    ...('wrap' in structure ? { wrap: structure.wrap } : {}),
     rowCount,
     columnCount,
     ...(structure.rows !== undefined ? { rows: structure.rows } : {}),
@@ -281,8 +289,43 @@ export function resolveCollapsedCellBorder(table: TableComponent, row: TableRow,
   };
 }
 
+export function resolveTableAutoRowHeights(table: TableComponent): number[] {
+  const normalized = normalizeTable(table);
+  const rows = normalized.rows ?? [];
+  const covered = new Set<string>();
+  const cells: TableRowHeightCell[] = [];
+
+  rows.forEach((row, rowIndex) => {
+    const widths = resolveTableRowCellWidths(row, normalized.width);
+    row.cells.forEach((cell, columnIndex) => {
+      if (covered.has(`${rowIndex}-${columnIndex}`)) return;
+      const rowSpan = Math.max(1, Math.min(cell.rowSpan ?? 1, rows.length - rowIndex));
+      const colSpan = Math.max(1, Math.min(cell.colSpan ?? 1, row.cells.length - columnIndex));
+      for (let coveredRow = rowIndex; coveredRow < rowIndex + rowSpan; coveredRow += 1) {
+        for (let coveredColumn = columnIndex; coveredColumn < columnIndex + colSpan; coveredColumn += 1) {
+          if (coveredRow === rowIndex && coveredColumn === columnIndex) continue;
+          covered.add(`${coveredRow}-${coveredColumn}`);
+        }
+      }
+
+      const style = resolveTableCellStyle(normalized, row, cell);
+      cells.push({
+        row: rowIndex,
+        content: cell.text ?? '',
+        width: widths.slice(columnIndex, columnIndex + colSpan).reduce((sum, width) => sum + width, 0),
+        fontSize: style.font?.size,
+        padding: style.padding,
+        wrap: style.wrap,
+      });
+    });
+  });
+
+  return coreResolveTableRowHeights(cells, rows.map(row => row.height ?? DEFAULT_ROW_HEIGHT));
+}
+
 export function layoutTableCells(table: TableComponent): ResolvedTableCellLayout[] {
   const normalized = normalizeTable(table);
+  const rowHeights = resolveTableAutoRowHeights(normalized);
   const layouts: ResolvedTableCellLayout[] = [];
   let y = 0;
   normalized.rows!.forEach((row, rowIndex) => {
@@ -298,13 +341,13 @@ export function layoutTableCells(table: TableComponent): ResolvedTableCellLayout
         x: roundMm(x),
         y: roundMm(y),
         width,
-        height: row.height ?? DEFAULT_ROW_HEIGHT,
+        height: rowHeights[rowIndex] ?? row.height ?? DEFAULT_ROW_HEIGHT,
         style,
         border: resolveCollapsedCellBorder(normalized, row, cell, rowIndex, columnIndex),
       });
       x += width;
     });
-    y += row.height ?? DEFAULT_ROW_HEIGHT;
+    y += rowHeights[rowIndex] ?? row.height ?? DEFAULT_ROW_HEIGHT;
   });
   return layouts;
 }
