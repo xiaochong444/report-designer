@@ -35,6 +35,14 @@ describe('Lexer', () => {
     expect(tokens[1].type).toBe(TokenType.GT);
   });
 
+  it('should tokenize double-equals as a single EQUALS token', () => {
+    const tokens = tokenize('{A.X} == 10');
+    expect(tokens.map(t => t.type)).toEqual([
+      TokenType.FIELD_REF, TokenType.EQUALS, TokenType.NUMBER, TokenType.EOF
+    ]);
+    expect(tokens[1].value).toBe('==');
+  });
+
   it('should tokenize function call', () => {
     const tokens = tokenize('IF({A.X} > 10, "yes", "no")');
     expect(tokens[0].type).toBe(TokenType.IDENTIFIER);

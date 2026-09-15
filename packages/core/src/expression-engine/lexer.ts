@@ -118,6 +118,11 @@ export function tokenize(input: string): Token[] {
         pos += 2;
         continue;
       }
+      if (twoChar === '==') {
+        tokens.push({ type: TokenType.EQUALS, value: '==', position: pos });
+        pos += 2;
+        continue;
+      }
       if (twoChar === '>=') {
         tokens.push({ type: TokenType.GTE, value: '>=', position: pos });
         pos += 2;

@@ -111,6 +111,12 @@ describe('Evaluator - Comparison', () => {
     expect(evalExpr('5 = 3')).toBe(false);
   });
 
+  it('should evaluate double-equals equals', () => {
+    expect(evalExpr('5 == 5')).toBe(true);
+    expect(evalExpr('5 == 3')).toBe(false);
+    expect(evalExpr('IF({A.X} == 5, "very-satisfied", "")', { 'A.X': 5 })).toBe('very-satisfied');
+  });
+
   it('should evaluate not equals', () => {
     expect(evalExpr('5 != 3')).toBe(true);
     expect(evalExpr('5 != 5')).toBe(false);
