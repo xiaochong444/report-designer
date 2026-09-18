@@ -450,6 +450,7 @@ export type DesignerMessageKey =
   | 'tableCell.wrap'
   | 'tableCell.borderStyle'
   | 'tableCell.borderInherited'
+  | 'tableCell.borderSideHint'
   | 'tableCell.borderColor'
   | 'tableCell.borderWidth'
   | 'tableCell.borderSides'
@@ -1149,6 +1150,7 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'tableCell.wrap': '自动换行',
     'tableCell.borderStyle': '边框样式',
     'tableCell.borderInherited': '继承',
+    'tableCell.borderSideHint': '内部单元格的上/左边框由相邻单元格的下/右边框绘制，需调整请选中相邻单元格',
     'tableCell.borderColor': '边框颜色',
     'tableCell.borderWidth': '边框宽度',
     'tableCell.borderSides': '边框边',
@@ -1845,6 +1847,7 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'tableCell.wrap': 'Wrap Text',
     'tableCell.borderStyle': 'Border Style',
     'tableCell.borderInherited': 'Inherit',
+    'tableCell.borderSideHint': 'Top/left edges of inner cells are drawn by the neighbouring cells; select the neighbour to change them',
     'tableCell.borderColor': 'Border Color',
     'tableCell.borderWidth': 'Border Width',
     'tableCell.borderSides': 'Border Sides',

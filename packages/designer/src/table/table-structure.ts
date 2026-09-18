@@ -274,6 +274,14 @@ export function resolveTableCellStyle(table: TableComponent, row: TableRow, cell
   });
 }
 
+export function resolveInheritedBorder(table: TableComponent, row?: TableRow): BorderConfig | undefined {
+  const normalized = normalizeTable(table);
+  return cleanStyle({
+    ...styleFromTable(normalized),
+    ...(row ? styleFromRow(row) : {}),
+  }).border;
+}
+
 export function resolveCollapsedCellBorder(table: TableComponent, row: TableRow, cell: TableCell, rowIndex: number, columnIndex: number): BorderConfig | undefined {
   const style = resolveTableCellStyle(table, row, cell);
   const border = style.border;

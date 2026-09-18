@@ -1,5 +1,5 @@
 import React from 'react';
-import { Checkbox, ColorPicker, Form, InputNumber, Select } from 'antd';
+import { Button, Checkbox, ColorPicker, Form, InputNumber, Select, Typography } from 'antd';
 import type { BorderConfig, Padding } from '@report-designer/core';
 
 type Side = keyof BorderConfig['sides'];
@@ -16,6 +16,7 @@ export interface BoxSideLabels {
 export interface BorderEditorLabels {
   style: string;
   inherit?: string;
+  reset?: string;
   none: string;
   solid: string;
   dashed: string;
@@ -26,6 +27,7 @@ export interface BorderEditorLabels {
   sides: string;
   sideLabels: BoxSideLabels;
   sideAriaLabels?: BoxSideLabels;
+  sideHint?: string;
 }
 
 export interface PaddingEditorLabels {
@@ -49,6 +51,14 @@ export const DEFAULT_BOX_BORDER: BorderConfig = {
 
 export const DEFAULT_BOX_PADDING: Padding = { top: 0, right: 0, bottom: 0, left: 0 };
 
+const DEFAULT_BORDER_WIDTH = 0.2;
+const DEFAULT_BORDER_COLOR = '#000000';
+const FULL_BORDER_SIDES: BorderConfig['sides'] = { top: true, right: true, bottom: true, left: true };
+
+export function hasAnyBorderSide(sides?: BorderConfig['sides']): boolean {
+  return SIDE_ORDER.some(side => Boolean(sides?.[side]));
+}
+
 export function mergeBorderValue(value?: BorderConfig): BorderConfig {
   return {
     ...DEFAULT_BOX_BORDER,
@@ -63,6 +73,7 @@ export function mergePaddingValue(value?: Padding): Padding {
 
 export const BorderEditor: React.FC<{
   value?: BorderConfig;
+  inherited?: BorderConfig;
   labels: BorderEditorLabels;
   onChange: (value: BorderConfig | undefined) => void;
   disabled?: (path: string) => boolean;
@@ -73,6 +84,7 @@ export const BorderEditor: React.FC<{
   step?: number | string;
 }> = ({
   value,
+  inherited,
   labels,
   onChange,
   disabled,
@@ -82,14 +94,34 @@ export const BorderEditor: React.FC<{
   maxWidth,
   step = 0.1,
 }) => {
-  const border = mergeBorderValue(value);
+  const ownBorder = value ? mergeBorderValue(value) : undefined;
+  const inheritedBorder = inherited ? mergeBorderValue(inherited) : undefined;
+  const seed = ownBorder ?? inheritedBorder ?? {
+    ...DEFAULT_BOX_BORDER,
+    style: 'solid' as const,
+    width: DEFAULT_BORDER_WIDTH,
+    color: DEFAULT_BORDER_COLOR,
+    sides: { ...FULL_BORDER_SIDES },
+  };
   const selectedSides = SIDE_ORDER.filter(side => value?.sides?.[side]);
-  const inheritOptionValue = '__inherit__';
+  const styleLocked = Boolean(disabled?.('border.style'));
   const updateBorder = (updates: Partial<BorderConfig>) => {
     onChange({
-      ...border,
+      ...seed,
       ...updates,
-      sides: { ...border.sides, ...(updates.sides ?? {}) },
+      sides: { ...seed.sides, ...(updates.sides ?? {}) },
+    });
+  };
+  const selectStyle = (style: BorderConfig['style']) => {
+    if (style === 'none') {
+      onChange({ ...DEFAULT_BOX_BORDER, style: 'none' });
+      return;
+    }
+    updateBorder({
+      style,
+      width: seed.width > 0 ? seed.width : DEFAULT_BORDER_WIDTH,
+      color: seed.color || DEFAULT_BORDER_COLOR,
+      sides: hasAnyBorderSide(seed.sides) ? seed.sides : { ...FULL_BORDER_SIDES },
     });
   };
 
@@ -99,18 +131,12 @@ export const BorderEditor: React.FC<{
         <Select
           aria-label={labels.style}
           value={value?.style}
-          onChange={(style: string) => {
-            if (style === inheritOptionValue) {
-              onChange(undefined);
-              return;
-            }
-            updateBorder({ style: style as BorderConfig['style'] });
-          }}
+          placeholder={labels.inherit}
+          onChange={(style: string) => selectStyle(style as BorderConfig['style'])}
           size="small"
-          disabled={disabled?.('border.style')}
+          disabled={styleLocked}
           style={{ width: '100%' }}
           options={[
-            { value: inheritOptionValue, label: labels.inherit ?? '' },
             { value: 'none', label: labels.none },
             { value: 'solid', label: labels.solid },
             { value: 'dashed', label: labels.dashed },
@@ -119,11 +145,26 @@ export const BorderEditor: React.FC<{
           ]}
         />
       </Form.Item>
+      {(labels.reset ?? labels.inherit) && value ? (
+        <div style={{ margin: '-8px 0 8px' }}>
+          <Button
+            aria-label={labels.reset ?? labels.inherit}
+            type="link"
+            size="small"
+            disabled={styleLocked}
+            style={{ padding: 0, height: 'auto', fontSize: 12 }}
+            onClick={() => onChange(undefined)}
+          >
+            {labels.reset ?? labels.inherit}
+          </Button>
+        </div>
+      ) : null}
       <Form.Item label={labels.width}>
         <InputNumber
           aria-label={labels.width}
           value={value?.width == null ? undefined : formatWidth(value.width)}
-          onChange={next => updateBorder({ width: parseWidth(next, border.width) })}
+          placeholder={inheritedBorder ? String(formatWidth(inheritedBorder.width)) : undefined}
+          onChange={next => updateBorder({ width: parseWidth(next, seed.width) })}
           size="small"
           disabled={disabled?.('border.width')}
           style={{ width: '100%' }}
@@ -175,7 +216,12 @@ export const BorderEditor: React.FC<{
           </div>
         </Checkbox.Group>
       </Form.Item>
-      <div style={{ ...borderPreviewStyle(border), width: 60, height: 40, margin: '8px auto 0' }} />
+      {labels.sideHint ? (
+        <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12, marginBottom: 8 }}>
+          {labels.sideHint}
+        </Typography.Text>
+      ) : null}
+      <div style={{ ...borderPreviewStyle(ownBorder ?? inheritedBorder ?? DEFAULT_BOX_BORDER), width: 60, height: 40, margin: '8px auto 0' }} />
     </>
   );
 };

@@ -440,6 +440,88 @@ describe('phase 34 table cell selection', () => {
     });
   });
 
+  it('keeps the inherited border style and sides when only the width is edited', () => {
+    loadWith({
+      ...tableComponent(),
+      border: { style: 'solid', width: 0.2, color: '#333333', sides: { top: true, right: true, bottom: true, left: true } },
+    } as TableComponent);
+    render(
+      <>
+        <Canvas />
+        <DesignerPropertyPanel />
+      </>,
+    );
+
+    clickCell(1, 1);
+    fireEvent.change(screen.getByLabelText('边框宽度'), { target: { value: '0.6' } });
+
+    expect(tableCell(1, 1)?.border).toMatchObject({
+      style: 'solid',
+      width: 0.6,
+      color: '#333333',
+      sides: { top: true, right: true, bottom: true, left: true },
+    });
+  });
+
+  it('produces a visible border when a style is picked on an inheriting cell', async () => {
+    loadWith(tableComponent());
+    render(
+      <>
+        <Canvas />
+        <DesignerPropertyPanel />
+      </>,
+    );
+
+    clickCell(0, 0);
+    await chooseSelectOption('边框样式', '实线');
+
+    const border = tableCell(0, 0)?.border;
+    expect(border?.style).toBe('solid');
+    expect(border?.width).toBeGreaterThan(0);
+    expect(border?.sides).toMatchObject({ top: true, right: true, bottom: true, left: true });
+  });
+
+  it('resets a customized cell border back to inherited', () => {
+    loadWith({
+      ...tableComponent(),
+      border: { style: 'solid', width: 0.2, color: '#333333', sides: { top: true, right: true, bottom: true, left: true } },
+    } as TableComponent);
+    render(
+      <>
+        <Canvas />
+        <DesignerPropertyPanel />
+      </>,
+    );
+
+    clickCell(1, 1);
+    fireEvent.change(screen.getByLabelText('边框宽度'), { target: { value: '0.6' } });
+    expect(tableCell(1, 1)?.border).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText('继承'));
+
+    expect(tableCell(1, 1)?.border).toBeUndefined();
+  });
+
+  it('explains that top and left edges belong to neighbouring cells only for inner cells', () => {
+    loadWith({
+      ...tableComponent(),
+      border: { style: 'solid', width: 0.2, color: '#333333', sides: { top: true, right: true, bottom: true, left: true } },
+    } as TableComponent);
+    render(
+      <>
+        <Canvas />
+        <DesignerPropertyPanel />
+      </>,
+    );
+
+    const hint = '内部单元格的上/左边框由相邻单元格的下/右边框绘制，需调整请选中相邻单元格';
+    clickCell(1, 1);
+    expect(screen.getByText(hint)).toBeInTheDocument();
+
+    clickCell(0, 0);
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+  });
+
   it('updates selected table row border sides independently', () => {
     loadWith(tableComponent());
     useDesignerStore.getState().selectTableRow({ tableId: 'table-1', bandId: useDesignerStore.getState().template.pages[0].bands.find(band => band.type === 'data')!.id, row: 1 });

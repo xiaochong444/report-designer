@@ -21,7 +21,7 @@ import { buildEventEditorDataContext } from '../events/event-editor-utils';
 import { TextFormatEditor } from '../TextFormatEditor';
 import { FontEditor } from '../properties/FontEditor';
 import type { ExpressionCatalogExtensions } from '../../expression/expression-catalog';
-import { normalizeTable, resolveTableCellStyle } from '../../table/table-structure';
+import { normalizeTable, resolveInheritedBorder, resolveTableCellStyle } from '../../table/table-structure';
 import { BorderEditor, PaddingEditor } from '../properties/BoxStyleEditors';
 import { ExpressionEditor } from '../ExpressionEditor';
 
@@ -85,6 +85,10 @@ const TableCellProperties: React.FC<{ expressionExtensions?: ExpressionCatalogEx
   const row = selectedTableCell ? normalizedTable?.rows?.[selectedTableCell.startRow] : undefined;
   const cell = selectedTableCell ? normalizedTable?.rows?.[selectedTableCell.startRow]?.cells[selectedTableCell.startColumn] : undefined;
   const cellWrap = table && row && cell ? Boolean(resolveTableCellStyle(table, row, cell).wrap) : false;
+  const inheritedBorder = table && row ? resolveInheritedBorder(table, row) : undefined;
+  const cellSideHint = selectedTableCell && (selectedTableCell.startRow > 0 || selectedTableCell.startColumn > 0)
+    ? t('tableCell.borderSideHint')
+    : undefined;
   const format = cell?.format ?? DEFAULT_CELL_FORMAT;
   const font = cell?.font;
   const reportFontOptions = getReportFontOptions(template.fonts);
@@ -232,7 +236,12 @@ const TableCellProperties: React.FC<{ expressionExtensions?: ExpressionCatalogEx
                   onChange={checked => updateCell({ wrap: checked })}
                 />
               </Form.Item>
-              <BorderEditor value={cell?.border} labels={tableBorderLabels(t)} onChange={nextBorder => updateCell({ border: nextBorder })} />
+              <BorderEditor
+                value={cell?.border}
+                inherited={inheritedBorder}
+                labels={{ ...tableBorderLabels(t), sideHint: cellSideHint }}
+                onChange={nextBorder => updateCell({ border: nextBorder })}
+              />
               <PaddingEditor value={cell?.padding} labels={tablePaddingLabels(t)} onChange={nextPadding => updateCell({ padding: nextPadding })} />
             </Form>
           ),
@@ -368,7 +377,12 @@ const TableRowProperties: React.FC = () => {
                   onChange={value => updateRow({ verticalAlign: value as TableRow['verticalAlign'] })}
                 />
               </Form.Item>
-              <BorderEditor value={row.border} labels={tableBorderLabels(t)} onChange={nextBorder => updateRow({ border: nextBorder })} />
+              <BorderEditor
+                value={row.border}
+                inherited={resolveInheritedBorder(table)}
+                labels={tableBorderLabels(t)}
+                onChange={nextBorder => updateRow({ border: nextBorder })}
+              />
               <PaddingEditor value={row.padding} labels={tablePaddingLabels(t)} onChange={nextPadding => updateRow({ padding: nextPadding })} />
             </Form>
           ),

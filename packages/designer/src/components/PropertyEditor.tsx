@@ -1215,6 +1215,7 @@ function normalizeOptionalPadding(padding?: Padding): Padding | undefined {
 function propertyBorderLabels(t: ReturnType<typeof createPropertyT>) {
   return {
     style: t('borderStyle'),
+    reset: t('borderInherit'),
     none: t('borderNone'),
     solid: t('borderSolid'),
     dashed: t('borderDashed'),
@@ -1421,6 +1422,7 @@ const propertyEditorMessages = {
     underline: '下划线',
     strike: '删除线',
     borderStyle: '边框样式',
+    borderInherit: '清除边框',
     borderNone: '无边框',
     borderSolid: '实线',
     borderDashed: '虚线',
@@ -1670,6 +1672,7 @@ const propertyEditorMessages = {
     underline: 'Underline',
     strike: 'Strike',
     borderStyle: 'Border style',
+    borderInherit: 'Clear border',
     borderNone: 'None',
     borderSolid: 'Solid',
     borderDashed: 'Dashed',
