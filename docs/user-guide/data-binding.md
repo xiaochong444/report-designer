@@ -26,6 +26,8 @@ The runtime infers:
 
 If you pass a top-level array, it is wrapped as `{ items: [...] }`, so the array path is still `items`.
 
+A data band bound to an inferred array path such as `items` or `orders.items` needs **no** declared data source: `validateTemplate` treats a path as available when a declared source carries fields prefixed with `<path>.`, so a JSON template exported by the designer can be imported back.
+
 ## DataSource Structure
 
 The template stores the inferred dictionary as a single `root` source:

@@ -57,7 +57,9 @@ function validatePage(
       errors.push({ path: `${path}.height`, message: `Band height must be non-negative, got ${band.height}` });
     }
 
-    if (band.dataBand?.dataSourceId && !dataSources.has(band.dataBand.dataSourceId)) {
+    if (band.dataBand?.dataSourceId
+      && !dataSources.has(band.dataBand.dataSourceId)
+      && !isNestedCollectionSource(band.dataBand.dataSourceId, dataSources)) {
       errors.push({ path: `${path}.dataBand.dataSourceId`, message: `Data band references missing data source "${band.dataBand.dataSourceId}"` });
     }
 
@@ -157,6 +159,19 @@ function getBandDisplayName(band: Band): string {
 
 function hasMatchingGroupHeader(headers: Band[]): boolean {
   return headers.length > 0;
+}
+
+/**
+ * A data band may point at a nested collection (for example "items") that is expanded from the
+ * bound JSON at render time instead of being declared as its own data source. Such a source is
+ * reachable whenever a declared source carries flattened fields under "<id>.".
+ */
+function isNestedCollectionSource(sourceId: string, dataSources: Map<string, DataSource>): boolean {
+  const fieldPrefix = `${sourceId}.`;
+  return Array.from(dataSources.values()).some(source => [
+    ...(source.fields ?? []),
+    ...(source.schema ?? []),
+  ].some(field => field.name.startsWith(fieldPrefix)));
 }
 
 function validatePrintableArea(

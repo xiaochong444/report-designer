@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expandJsonDataBySources, inferJsonDictionary, mergeInferredDataSources, renderReport } from '../src';
+import { expandJsonDataBySources, inferJsonDictionary, mergeInferredDataSources, renderReport, validateTemplate } from '../src';
 import { band, makeTemplate } from './phase-2-helpers';
 
 const textBase = {
@@ -176,5 +176,21 @@ describe('phase 46 automatic data sources', () => {
 
     const content = document.pages.flatMap(page => page.items).flatMap(item => item.components).map(component => (component as any).content);
     expect(content).toEqual(expect.arrayContaining(['SO-202606-001', '华东客户']));
+  });
+
+  it('validates bands bound to inferred nested collections without declaring them as sources', () => {
+    const template = makeTemplate([
+      band('detail', 'data', { dataBand: { dataSourceId: 'items' } }),
+      band('unknown', 'data', { dataBand: { dataSourceId: 'ghosts' } }),
+    ]);
+    template.dataSources = mergeInferredDataSources(template, {
+      orderNo: 'SO-202606-001',
+      items: [{ product: { name: '云服务年包' } }],
+    }).dataSources;
+
+    const result = validateTemplate(template);
+
+    expect(result.errors.map(error => error.path)).toEqual(['pages[0].bands[1].dataBand.dataSourceId']);
+    expect(result.errors[0]?.message).toContain('missing data source "ghosts"');
   });
 });
