@@ -9,6 +9,7 @@ export type DesignerMessageKey =
   | 'common.new'
   | 'common.apply'
   | 'common.save'
+  | 'common.saveAsJson'
   | 'common.search'
   | 'common.default'
   | 'canvas.noPageSelected'
@@ -695,7 +696,12 @@ export type DesignerMessageKey =
   | 'conditionalFormat.opBeginningWith'
   | 'conditionalFormat.opEndingWith'
   | 'conditionalFormat.textReplacement'
-  | 'conditionalFormat.textReplacementPlaceholder';
+  | 'conditionalFormat.textReplacementPlaceholder'
+  | 'template.unsavedConfirm'
+  | 'template.invalidFile'
+  | 'template.parseError'
+  | 'template.invalidTemplate'
+  | 'template.fileTooLarge';
 
 export type DesignerMessages = Record<DesignerMessageKey, string>;
 
@@ -709,6 +715,7 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'common.new': '新建',
     'common.apply': '应用',
     'common.save': '保存',
+    'common.saveAsJson': '另存为 JSON',
     'common.search': '搜索',
     'common.default': '默认',
     'canvas.noPageSelected': '未选择页面',
@@ -1396,6 +1403,11 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'conditionalFormat.opEndingWith': '结尾为',
     'conditionalFormat.textReplacement': '替换文本',
     'conditionalFormat.textReplacementPlaceholder': '输入表达式或文本',
+    'template.unsavedConfirm': '当前模板有未保存的修改，确定继续打开吗？',
+    'template.invalidFile': '文件格式无效，请选择 JSON 模板文件。',
+    'template.parseError': 'JSON 文件解析失败。',
+    'template.invalidTemplate': '模板格式无效。',
+    'template.fileTooLarge': '文件过大（最大 10MB）。',
   },
   'en-US': {
     'common.cancel': 'Cancel',
@@ -1406,6 +1418,7 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'common.new': 'New',
     'common.apply': 'Apply',
     'common.save': 'Save',
+    'common.saveAsJson': 'Save as JSON',
     'common.search': 'Search',
     'common.default': 'Default',
     'canvas.noPageSelected': 'No page selected',
@@ -2093,5 +2106,10 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'conditionalFormat.opEndingWith': 'Ending with',
     'conditionalFormat.textReplacement': 'Replace text',
     'conditionalFormat.textReplacementPlaceholder': 'Enter expression or text',
+    'template.unsavedConfirm': 'Current template has unsaved changes. Continue?',
+    'template.invalidFile': 'Invalid file format. Please select a JSON file.',
+    'template.parseError': 'Failed to parse JSON file.',
+    'template.invalidTemplate': 'Invalid template format.',
+    'template.fileTooLarge': 'File is too large (max 10MB).',
   },
 };

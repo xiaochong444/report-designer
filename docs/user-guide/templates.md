@@ -143,7 +143,7 @@ The designer provides an **Open** button (in the ribbon and quick access toolbar
 2. Select a `.json` template file
 3. The system validates the template format and loads it into the designer
 
-If the current template has unsaved changes, a confirmation dialog will appear. Imported templates are validated with `validateTemplate`; files with invalid format will be rejected.
+The built-in **Open** button does not track unsaved changes, so it imports immediately; pass `hasUnsavedChanges: true` when calling `openTemplate` yourself to confirm first. Imported templates are validated with `validateTemplate`; files with invalid format will be rejected.
 
 ```ts
 // You can also call the import function programmatically
@@ -154,6 +154,24 @@ openTemplate(
   (template) => useDesignerStore.getState().loadTemplate(template),
   { hasUnsavedChanges: true },
 );
+```
+
+When calling it from your own toolbar, pass the `t` returned by `useDesignerI18n()` (`openTemplate(load, { t })`) so the prompts follow the designer locale, or override `confirmMessage`, `invalidFileMessage`, `parseErrorMessage`, `invalidTemplateMessage` and `fileTooLargeMessage` individually.
+
+### Save As JSON from the Designer
+
+The designer offers a **Save as JSON** button next to **Save** (in the ribbon's File group and in the quick access toolbar) to download the current template:
+
+1. Click the **Save as JSON** button
+2. The browser downloads `<template name>.json` containing the template serialized with two-space indentation
+
+How it differs from **Save**: **Save** delegates to the host's `onSave` when one is provided and lets the host decide where the template goes (without `onSave` it also downloads JSON); **Save as JSON** ignores `onSave` and always exports a local file, so systems wired to a backend can still take a copy at any time. The designer tracks no current file path, so repeated clicks produce browser copies such as `xxx (1).json`.
+
+```ts
+import { saveTemplateAsJson } from '@report-designer/designer';
+import { useDesignerStore } from '@report-designer/designer';
+
+saveTemplateAsJson(useDesignerStore.getState().template);
 ```
 
 ## Template Management Patterns

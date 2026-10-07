@@ -143,7 +143,7 @@ const normalized = normalizeTemplate(template);
 2. 选择 `.json` 模板文件
 3. 系统自动校验模板格式并加载到设计器
 
-如果当前模板有未保存的修改，会弹出确认对话框。导入的模板会经过 `validateTemplate` 校验，格式无效的文件会被拒绝。
+设计器内置的**打开**按钮不做未保存状态跟踪，因此不会弹确认框；程序化调用 `openTemplate` 时传 `hasUnsavedChanges: true` 才会先确认再导入。导入的模板会经过 `validateTemplate` 校验，格式无效的文件会被拒绝。
 
 ```ts
 // 也可以通过代码调用导入功能
@@ -154,6 +154,24 @@ openTemplate(
   (template) => useDesignerStore.getState().loadTemplate(template),
   { hasUnsavedChanges: true },
 );
+```
+
+在自己搭的工具栏里调用时，把 `useDesignerI18n()` 返回的 `t` 一起传进去（`openTemplate(load, { t })`），提示语就会跟随设计器语言；也可以逐个覆盖 `confirmMessage`、`invalidFileMessage`、`parseErrorMessage`、`invalidTemplateMessage`、`fileTooLargeMessage`。
+
+### 通过设计器另存为 JSON
+
+设计器在**保存**按钮旁提供了**另存为 JSON** 按钮（位于功能区的"文件"组和快速访问工具栏），把当前模板下载到本地：
+
+1. 点击**另存为 JSON** 按钮
+2. 浏览器下载 `<模板名>.json`，内容为 2 空格缩进的模板 JSON
+
+与**保存**的区别：**保存**在宿主传入 `onSave` 时只回调宿主，由宿主决定落地方式（未传 `onSave` 时它同样会下载 JSON）；**另存为 JSON** 忽略 `onSave`，始终导出本地文件，因此接入后端保存的系统也能随时取出一份模板。设计器不记录"当前文件路径"，重复点击会由浏览器生成 `xxx (1).json` 这样的副本。
+
+```ts
+import { saveTemplateAsJson } from '@report-designer/designer';
+import { useDesignerStore } from '@report-designer/designer';
+
+saveTemplateAsJson(useDesignerStore.getState().template);
 ```
 
 ## 模板管理模式

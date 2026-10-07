@@ -21,6 +21,7 @@ import {
   CopyOutlined,
   CompressOutlined,
   DeleteOutlined,
+  DownloadOutlined,
   FieldNumberOutlined,
   FileTextOutlined,
   FolderOpenOutlined,
@@ -50,7 +51,7 @@ import { isTextStylePropertyLocked } from '../../text-style-application';
 import { BAND_COLORS, BAND_DESCRIPTION_KEYS, BAND_GLYPH_KEYS, BAND_LABEL_KEYS, SUPPORTED_INSERT_BAND_TYPES } from '../../band-metadata';
 import { createDefaultComponent } from '../../component-factory';
 import { COMPONENT_TYPES } from '../../component-palette-model';
-import { saveTemplate, type DesignerSaveHandler } from '../template-save';
+import { saveTemplate, saveTemplateAsJson, type DesignerSaveHandler } from '../template-save';
 import { openTemplate } from '../template-open';
 
 const TAB_KEYS = ['home', 'insert', 'pageLayout', 'layout', 'preview'] as const;
@@ -137,10 +138,14 @@ export const DesignerRibbon: React.FC<{ onSave?: DesignerSaveHandler }> = ({ onS
     saveTemplate(useDesignerStore.getState().template, onSave);
   };
 
+  const handleSaveAsJson = () => {
+    saveTemplateAsJson(useDesignerStore.getState().template);
+  };
+
   const handleOpen = () => {
     openTemplate(
       (template) => useDesignerStore.getState().loadTemplate(template),
-      { hasUnsavedChanges: false },
+      { hasUnsavedChanges: false, t },
     );
   };
 
@@ -320,6 +325,15 @@ export const DesignerRibbon: React.FC<{ onSave?: DesignerSaveHandler }> = ({ onS
           </Tooltip>
           <Tooltip title={t('ribbon.saveTemplate')}>
             <Button size="small" icon={<SaveOutlined />} onClick={handleSave} />
+          </Tooltip>
+          <Tooltip title={t('common.saveAsJson')}>
+            <Button
+              aria-label={t('common.saveAsJson')}
+              data-testid="designer-save-as-json"
+              size="small"
+              icon={<DownloadOutlined />}
+              onClick={handleSaveAsJson}
+            />
           </Tooltip>
         </RibbonGroup>
 

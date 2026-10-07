@@ -2,6 +2,7 @@ import React from 'react';
 import type { RenderReportOptions, ReportTemplate } from '@report-designer/core';
 import {
   CloseOutlined,
+  DownloadOutlined,
   FolderOpenOutlined,
   PushpinOutlined,
   RedoOutlined,
@@ -20,7 +21,7 @@ import { useDesignerStore } from '../../store/designer-store';
 import { useDesignerI18n } from '../../i18n';
 import { createRuntimeExpressionCatalogExtensions } from '../../expression/expression-catalog';
 import { DesignerStatusBar } from './DesignerStatusBar';
-import { saveTemplate, type DesignerSaveHandler } from '../template-save';
+import { saveTemplate, saveTemplateAsJson, type DesignerSaveHandler } from '../template-save';
 import { openTemplate } from '../template-open';
 import '../../styles/designer-shell.css';
 
@@ -289,10 +290,13 @@ const QuickAccess: React.FC<QuickAccessProps> = ({ templateName, undo, redo, can
     const currentTemplate = useDesignerStore.getState().template;
     saveTemplate(currentTemplate, onSave);
   };
+  const handleSaveAsJson = () => {
+    saveTemplateAsJson(useDesignerStore.getState().template);
+  };
   const handleOpen = () => {
     openTemplate(
       (template) => useDesignerStore.getState().loadTemplate(template),
-      { hasUnsavedChanges: false },
+      { hasUnsavedChanges: false, t },
     );
   };
   const closeTitle = t('shell.close');
@@ -305,6 +309,16 @@ const QuickAccess: React.FC<QuickAccessProps> = ({ templateName, undo, redo, can
         </Tooltip>
         <Tooltip title={t('shell.save')}>
           <Button size="small" type="text" icon={<SaveOutlined />} onClick={handleSave} />
+        </Tooltip>
+        <Tooltip title={t('common.saveAsJson')}>
+          <Button
+            aria-label={t('common.saveAsJson')}
+            data-testid="designer-save-as-json"
+            size="small"
+            type="text"
+            icon={<DownloadOutlined />}
+            onClick={handleSaveAsJson}
+          />
         </Tooltip>
         <span className="rd-quick-access-separator" />
         <Tooltip title={t('shell.undo')}>
