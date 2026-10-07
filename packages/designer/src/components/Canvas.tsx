@@ -1539,8 +1539,7 @@ function divider(key: string): ContextMenuItem {
   return { type: 'divider', key };
 }
 
-function menuLabel(label: string, shortcut?: string, visible = true, onMouseEnter?: () => void): React.ReactNode {
-  if (!visible) return <span aria-hidden />;
+function menuLabel(label: string, shortcut?: string, onMouseEnter?: () => void): React.ReactNode {
   if (!shortcut) {
     return (
       <span style={{ display: 'block' }} onMouseEnter={onMouseEnter}>
@@ -1559,11 +1558,11 @@ function menuLabel(label: string, shortcut?: string, visible = true, onMouseEnte
 function menuItem(
   key: ContextMenuAction,
   label: string,
-  options: { shortcut?: string; disabled?: boolean; danger?: boolean; visible?: boolean; onMouseEnter?: () => void } = {},
+  options: { shortcut?: string; disabled?: boolean; danger?: boolean; onMouseEnter?: () => void } = {},
 ): ContextMenuItem {
   return {
     key,
-    label: menuLabel(label, options.shortcut, options.visible, options.onMouseEnter),
+    label: menuLabel(label, options.shortcut, options.onMouseEnter),
     disabled: options.disabled,
     danger: options.danger,
   };
@@ -1612,13 +1611,11 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
   const handleOpenChange = useCallback((keys: string[]) => {
     setOpenKeys((current) => areMenuKeysEqual(current, keys) ? current : keys);
   }, []);
-  const isSubmenuOpen = useCallback((key: string) => openKeys.includes(key), [openKeys]);
   const menuSubmenu = useCallback((
     key: string,
     label: string,
     children: ContextMenuItem[],
     disabled?: boolean,
-    visible = true,
     openPath: string[] = [key],
   ): ContextMenuItem => ({
     key,
@@ -1627,7 +1624,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
         style={{ display: 'block' }}
         onMouseEnter={() => openSubmenu(openPath)}
       >
-        {visible ? label : null}
+        {label}
       </span>
     ),
     children,
@@ -1668,7 +1665,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
   const topLevelMenuItem = useCallback((
     key: ContextMenuAction,
     label: string,
-    options: { shortcut?: string; disabled?: boolean; danger?: boolean; visible?: boolean } = {},
+    options: { shortcut?: string; disabled?: boolean; danger?: boolean } = {},
   ) => menuItem(key, label, { ...options, onMouseEnter: closeSubmenus }), [closeSubmenus]);
 
   const commonEditItems: ContextMenuItem[] = [
@@ -1695,14 +1692,14 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
     topLevelMenuItem('clearCell', t('contextMenu.table.clearContent'), { disabled: !tableCell }),
     divider('structure-divider'),
     menuSubmenu('insert', t('contextMenu.table.insert'), [
-      menuItem('insertRowAbove', t('contextMenu.table.insertRowAboveExcel'), { visible: isSubmenuOpen('insert') }),
-      menuItem('insertRowBelow', t('contextMenu.table.insertRowBelowExcel'), { visible: isSubmenuOpen('insert') }),
-      menuItem('insertColumnLeft', t('contextMenu.table.insertColumnLeftExcel'), { visible: isSubmenuOpen('insert') }),
-      menuItem('insertColumnRight', t('contextMenu.table.insertColumnRightExcel'), { visible: isSubmenuOpen('insert') }),
+      menuItem('insertRowAbove', t('contextMenu.table.insertRowAboveExcel')),
+      menuItem('insertRowBelow', t('contextMenu.table.insertRowBelowExcel')),
+      menuItem('insertColumnLeft', t('contextMenu.table.insertColumnLeftExcel')),
+      menuItem('insertColumnRight', t('contextMenu.table.insertColumnRightExcel')),
     ], !tableCell),
     menuSubmenu('deleteTablePart', t('contextMenu.table.delete'), [
-      menuItem('deleteRow', t('contextMenu.table.deleteCurrentRow'), { visible: isSubmenuOpen('deleteTablePart') }),
-      menuItem('deleteColumn', t('contextMenu.table.deleteCurrentColumn'), { visible: isSubmenuOpen('deleteTablePart') }),
+      menuItem('deleteRow', t('contextMenu.table.deleteCurrentRow')),
+      menuItem('deleteColumn', t('contextMenu.table.deleteCurrentColumn')),
     ], !tableCell),
     divider('cell-divider'),
     topLevelMenuItem('mergeCells', t('contextMenu.table.mergeCells'), { disabled: !tableCell }),
@@ -1712,18 +1709,18 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
     topLevelMenuItem('equalizeRows', t('contextMenu.table.distributeRows')),
     divider('style-divider'),
     menuSubmenu('cellStyle', t('contextMenu.table.cellStyle'), [
-      menuItem('copyCellStyle', t('contextMenu.table.copyStyle'), { visible: isSubmenuOpen('cellStyle') }),
-      menuItem('pasteCellStyle', t('contextMenu.table.pasteStyle'), { visible: isSubmenuOpen('cellStyle') }),
-      menuItem('clearCellStyle', t('contextMenu.table.clearStyle'), { visible: isSubmenuOpen('cellStyle') }),
+      menuItem('copyCellStyle', t('contextMenu.table.copyStyle')),
+      menuItem('pasteCellStyle', t('contextMenu.table.pasteStyle')),
+      menuItem('clearCellStyle', t('contextMenu.table.clearStyle')),
     ], !tableCell),
     divider('table-divider'),
     menuSubmenu('table', t('contextMenu.table.table'), [
-      menuItem('toggleBorder', t('contextMenu.table.toggleBorder'), { visible: isSubmenuOpen('table') }),
+      menuItem('toggleBorder', t('contextMenu.table.toggleBorder')),
       menuSubmenu('tableArrange', t('contextMenu.table.arrange'), [
-      menuItem('bringToFront', t('contextMenu.bringToFront'), { shortcut: 'Ctrl+Alt+↑', disabled: !hasSelection, visible: isSubmenuOpen('tableArrange') }),
-      menuItem('sendToBack', t('contextMenu.sendToBack'), { shortcut: 'Ctrl+Alt+↓', disabled: !hasSelection, visible: isSubmenuOpen('tableArrange') }),
-      ], !hasSelection, isSubmenuOpen('table'), ['table', 'tableArrange']),
-      menuItem('delete', t('contextMenu.table.deleteTable'), { disabled: !hasSelection, danger: true, visible: isSubmenuOpen('table') }),
+        menuItem('bringToFront', t('contextMenu.bringToFront'), { shortcut: 'Ctrl+Alt+↑', disabled: !hasSelection }),
+        menuItem('sendToBack', t('contextMenu.sendToBack'), { shortcut: 'Ctrl+Alt+↓', disabled: !hasSelection }),
+      ], !hasSelection, ['table', 'tableArrange']),
+      menuItem('delete', t('contextMenu.table.deleteTable'), { disabled: !hasSelection, danger: true }),
     ]),
   ];
 
@@ -1746,9 +1743,8 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
       menu={{
         items,
         openKeys,
-        forceSubMenuRender: true,
         subMenuOpenDelay: 0,
-        subMenuCloseDelay: 0,
+        subMenuCloseDelay: 0.2,
         onOpenChange: handleOpenChange,
         onClick: ({ key }) => {
           actionMap[key as ContextMenuAction]?.();

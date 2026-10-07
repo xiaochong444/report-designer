@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom/vitest';
 import type { ReportComponent, TableComponent } from '@report-designer/core';
@@ -75,7 +75,7 @@ function openCellMenu(row: number, column: number) {
 }
 
 describe('phase 34 table context menu', () => {
-  it('shows an Excel-like table cell menu and handles a submenu item click', () => {
+  it('shows an Excel-like table cell menu and handles a submenu item click', async () => {
     loadWith(tableComponent({ cells: [{ row: 2, column: 2, text: 'Tail' }] }));
     render(<Canvas />);
 
@@ -97,7 +97,7 @@ describe('phase 34 table context menu', () => {
     expect(screen.queryByText('设为表尾行')).not.toBeInTheDocument();
 
     fireEvent.mouseEnter(screen.getByText('插入'));
-    const insertRowBelow = screen.getByText('在下方插入行');
+    const insertRowBelow = await screen.findByText('在下方插入行');
     fireEvent.mouseDown(insertRowBelow);
     fireEvent.click(insertRowBelow);
 
@@ -105,53 +105,54 @@ describe('phase 34 table context menu', () => {
     expect(selectedCell(3, 2)).toMatchObject({ text: 'Tail' });
   });
 
-  it('keeps submenu actions available while moving from the parent menu item', () => {
+  it('keeps submenu actions available while moving from the parent menu item', async () => {
     loadWith(tableComponent({ cells: [{ row: 2, column: 2, text: 'Tail' }] }));
     render(<Canvas />);
 
     openCellMenu(1, 1);
     const insertMenuItem = screen.getByText('插入');
     fireEvent.mouseEnter(insertMenuItem);
+    const insertRowBelow = await screen.findByText('在下方插入行');
     fireEvent.mouseLeave(insertMenuItem);
-    const insertRowBelow = screen.getByText('在下方插入行');
-    fireEvent.mouseEnter(insertRowBelow);
+
+    expect(insertRowBelow).toBeInTheDocument();
     fireEvent.click(insertRowBelow);
 
     expect(selectedTable().rowCount).toBe(4);
     expect(selectedCell(3, 2)).toMatchObject({ text: 'Tail' });
   });
 
-  it('closes an open submenu when hovering another top-level menu item', () => {
+  it('closes an open submenu when hovering another top-level menu item', async () => {
     loadWith(tableComponent({ cells: [{ row: 2, column: 2, text: 'Tail' }] }));
     render(<Canvas />);
 
     openCellMenu(1, 1);
     fireEvent.mouseEnter(screen.getByText('插入'));
-    expect(screen.getByText('在下方插入行')).toBeInTheDocument();
+    expect(await screen.findByText('在下方插入行')).toBeInTheDocument();
 
     fireEvent.mouseEnter(screen.getByText('平均分布列宽'));
 
-    expect(screen.queryByText('在下方插入行')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('在下方插入行')).not.toBeVisible());
   });
 
-  it('inserts rows and columns before or after the clicked cell', () => {
+  it('inserts rows and columns before or after the clicked cell', async () => {
     loadWith(tableComponent({ cells: [{ row: 2, column: 2, text: 'Tail' }] }));
     render(<Canvas />);
 
     openCellMenu(1, 1);
     fireEvent.mouseEnter(screen.getByText('插入'));
-    fireEvent.click(screen.getByText('在左侧插入列'));
+    fireEvent.click(await screen.findByText('在左侧插入列'));
     expect(selectedTable().columnCount).toBe(4);
     expect(selectedCell(2, 3)).toMatchObject({ text: 'Tail' });
 
     openCellMenu(1, 1);
     fireEvent.mouseEnter(screen.getByText('插入'));
-    fireEvent.click(screen.getByText('在上方插入行'));
+    fireEvent.click(await screen.findByText('在上方插入行'));
     expect(selectedTable().rowCount).toBe(4);
     expect(selectedCell(3, 3)).toMatchObject({ text: 'Tail' });
   });
 
-  it('applies table context menu operations only to the right-clicked table', () => {
+  it('applies table context menu operations only to the right-clicked table', async () => {
     loadWithComponents([
       tableComponent({ id: 'table-1', x: 10 }),
       tableComponent({ id: 'table-2', x: 120 }),
@@ -165,31 +166,55 @@ describe('phase 34 table context menu', () => {
     });
     fireEvent.mouseDown(table2Cell, { button: 2, clientX: 20, clientY: 20 });
     fireEvent.mouseEnter(screen.getByText('插入'));
-    fireEvent.click(screen.getByText('在右侧插入列'));
+    fireEvent.click(await screen.findByText('在右侧插入列'));
 
     expect(tableById('table-1').columnCount).toBe(3);
     expect(tableById('table-2').columnCount).toBe(4);
   });
 
-  it('does not expose header or footer row actions in the table menu', () => {
+  it('does not expose header or footer row actions in the table menu', async () => {
     loadWith(tableComponent({ rowCount: 5 }));
     render(<Canvas />);
 
     openCellMenu(1, 0);
     fireEvent.mouseEnter(screen.getByText('表格'));
+    expect(await screen.findByText('切换表格边框')).toBeInTheDocument();
     expect(screen.queryByText('行设置')).not.toBeInTheDocument();
     expect(screen.queryByText('设为表头行')).not.toBeInTheDocument();
     expect(screen.queryByText('设为表尾行')).not.toBeInTheDocument();
   });
 
-  it('deletes the clicked column with undo support', () => {
+  it('applies actions reached through a third level submenu', async () => {
+    loadWithComponents([
+      tableComponent({ id: 'table-1', x: 10, zOrder: 5 }),
+      tableComponent({ id: 'table-2', x: 120, zOrder: 9 }),
+    ], ['table-1']);
+    render(<Canvas />);
+
+    const table1Cell = screen.getAllByTestId('designer-table-cell-1-1')[0];
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      value: vi.fn(() => table1Cell),
+    });
+    fireEvent.mouseDown(table1Cell, { button: 2, clientX: 20, clientY: 20 });
+
+    fireEvent.mouseEnter(screen.getByText('表格'));
+    expect(await screen.findByText('切换表格边框')).toBeInTheDocument();
+    fireEvent.mouseEnter(screen.getByText('排列'));
+    fireEvent.click(await screen.findByText('置于底层'));
+
+    expect(tableById('table-1').zOrder).toBeLessThan(tableById('table-2').zOrder ?? 0);
+    expect(screen.queryByText('剪切')).not.toBeInTheDocument();
+  });
+
+  it('deletes the clicked column with undo support', async () => {
     loadWith(tableComponent({ cells: [{ row: 2, column: 2, text: 'Tail' }] }));
     render(<Canvas />);
 
     openCellMenu(1, 1);
     const beforeColumnDelete = snapshotSelectedTable();
     fireEvent.mouseEnter(screen.getByText('删除'));
-    fireEvent.click(screen.getByText('删除当前列'));
+    fireEvent.click(await screen.findByText('删除当前列'));
     expect(selectedTable().columnCount).toBe(2);
     expect(selectedCell(2, 1)).toMatchObject({ text: 'Tail' });
 

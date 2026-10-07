@@ -72,7 +72,7 @@ describe('Phase 7 designer shortcuts and table context menu', () => {
     expect(component.font.underline).toBe(true);
   });
 
-  it('shows table row and column actions from the component context menu', () => {
+  it('shows table row and column actions from the component context menu', async () => {
     loadWith({
       id: 'table-1',
       type: 'table',
@@ -97,7 +97,7 @@ describe('Phase 7 designer shortcuts and table context menu', () => {
     });
     fireEvent.mouseDown(cell, { button: 2, clientX: 20, clientY: 20 });
     fireEvent.mouseEnter(screen.getByText('插入'));
-    fireEvent.click(screen.getByText('在右侧插入列'));
+    fireEvent.click(await screen.findByText('在右侧插入列'));
 
     const table = selectedComponent();
     expect(table.columnCount).toBe(2);

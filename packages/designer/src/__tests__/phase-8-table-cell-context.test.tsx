@@ -89,7 +89,7 @@ describe('Phase 8 table cell context menu', () => {
     expect(selectedTable().rows?.map(row => row.height)).toEqual([10, 10, 10]);
   });
 
-  it('copies, pastes, and clears table cell style from the context menu', () => {
+  it('copies, pastes, and clears table cell style from the context menu', async () => {
     loadWith(tableComponent({
       cells: [{
         row: 1,
@@ -105,11 +105,11 @@ describe('Phase 8 table cell context menu', () => {
 
     openCellMenu(1, 1);
     fireEvent.mouseEnter(screen.getByText('单元格样式'));
-    fireEvent.click(screen.getByText('复制样式'));
+    fireEvent.click(await screen.findByText('复制样式'));
 
     openCellMenu(2, 0);
     fireEvent.mouseEnter(screen.getByText('单元格样式'));
-    fireEvent.click(screen.getByText('粘贴样式'));
+    fireEvent.click(await screen.findByText('粘贴样式'));
     expect(selectedCell(2, 0)).toMatchObject({
       backgroundColor: '#ffeecc',
       font: expect.objectContaining({ bold: true, color: '#224466' }),
@@ -119,7 +119,7 @@ describe('Phase 8 table cell context menu', () => {
 
     openCellMenu(1, 1);
     fireEvent.mouseEnter(screen.getByText('单元格样式'));
-    fireEvent.click(screen.getByText('清除样式'));
+    fireEvent.click(await screen.findByText('清除样式'));
     expect(selectedCell(1, 1)).toEqual(expect.objectContaining({ text: 'Subtotal' }));
     expect(selectedCell(1, 1)?.backgroundColor).toBeUndefined();
   });
@@ -149,19 +149,19 @@ describe('Phase 8 table cell context menu', () => {
     expect(screen.queryByTestId('designer-table-cell-1-1')).not.toBeInTheDocument();
   });
 
-  it('inserts columns and rows relative to the right-clicked table cell', () => {
+  it('inserts columns and rows relative to the right-clicked table cell', async () => {
     loadWith(tableComponent({ cells: [{ row: 2, column: 2, text: 'Tail' }] }));
     render(<Canvas />);
 
     openCellMenu(1, 1);
     fireEvent.mouseEnter(screen.getByText('插入'));
-    fireEvent.click(screen.getByText('在右侧插入列'));
+    fireEvent.click(await screen.findByText('在右侧插入列'));
     expect(selectedTable().rows?.[0]?.cells).toHaveLength(4);
     expect(selectedCell(2, 3)?.text).toBe('Tail');
 
     openCellMenu(1, 1);
     fireEvent.mouseEnter(screen.getByText('插入'));
-    fireEvent.click(screen.getByText('在下方插入行'));
+    fireEvent.click(await screen.findByText('在下方插入行'));
     expect(selectedTable().rows).toHaveLength(4);
     expect(selectedCell(3, 3)?.text).toBe('Tail');
   });
