@@ -1151,6 +1151,7 @@ export interface TreeNodeData {
   onDragStart?: (event: DragEvent) => void;
   onClick?: (event: MouseEvent) => void;
   onDoubleClick?: (event: MouseEvent) => void;
+  onContextMenu?: (event: MouseEvent) => void;
 }
 
 export function createTree(options: {
@@ -1217,6 +1218,9 @@ export function createTree(options: {
       });
       if (node.onDoubleClick) {
         row.addEventListener('dblclick', node.onDoubleClick);
+      }
+      if (node.onContextMenu) {
+        row.addEventListener('contextmenu', node.onContextMenu);
       }
       if (node.onDragStart) {
         row.addEventListener('dragstart', node.onDragStart);
@@ -1400,6 +1404,8 @@ export interface ContextMenuEntry {
   type?: 'item' | 'divider';
   key: string;
   label?: string;
+  icon?: DesignerIconName;
+  checked?: boolean;
   content?: HTMLElement;
   shortcut?: string;
   disabled?: boolean;
@@ -1490,13 +1496,29 @@ export function openFloatingMenu(options: {
       if (entry.content) {
         btn.appendChild(entry.content);
       } else {
-        btn.appendChild(h('span', { text: entry.label ?? '' }));
+        const leftPart = h('span', { className: 'rd-ui-menu-item-main' });
+        if (entry.checked) {
+          leftPart.appendChild(h('span', { className: 'rd-ui-menu-icon is-checked' }, createIcon('check', 12)));
+        } else if (entry.icon) {
+          leftPart.appendChild(h('span', { className: 'rd-ui-menu-icon' }, createIcon(entry.icon, 13)));
+        }
+        leftPart.appendChild(h('span', { text: entry.label ?? '' }));
+        btn.appendChild(leftPart);
       }
       if (entry.shortcut) {
         btn.appendChild(h('span', { className: 'rd-ui-menu-shortcut', text: entry.shortcut }));
       } else if (hasSubmenu) {
         btn.appendChild(createIcon('right', 11));
       }
+
+      const openSubmenuAt = () => {
+        if (!hasSubmenu || !entry.children) return;
+        btn.classList.add('is-open');
+        const rect = btn.getBoundingClientRect();
+        const preferRight = rect.right + 180 <= window.innerWidth;
+        const subX = preferRight ? rect.right - 2 : Math.max(4, rect.left - 172);
+        buildMenuLevel(entry.children, subX, rect.top - 4, depth + 1);
+      };
 
       btn.addEventListener('mouseenter', () => {
         closeMenusFromDepth(depth + 1);
@@ -1505,9 +1527,7 @@ export function openFloatingMenu(options: {
         }
         if (entry.disabled) return;
         if (hasSubmenu && entry.children) {
-          btn.classList.add('is-open');
-          const rect = btn.getBoundingClientRect();
-          buildMenuLevel(entry.children, rect.right - 2, rect.top - 4, depth + 1);
+          openSubmenuAt();
         } else if (entry.onHover) {
           const rect = btn.getBoundingClientRect();
           const cleanup = entry.onHover(rect, () => closeMenusFromDepth(depth + 1));
@@ -1522,9 +1542,7 @@ export function openFloatingMenu(options: {
         if (entry.disabled) return;
         if (hasSubmenu && entry.children) {
           closeMenusFromDepth(depth + 1);
-          btn.classList.add('is-open');
-          const rect = btn.getBoundingClientRect();
-          buildMenuLevel(entry.children, rect.right - 2, rect.top - 4, depth + 1);
+          openSubmenuAt();
           return;
         }
         const cb = entry.onClick;

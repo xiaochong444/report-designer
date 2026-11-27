@@ -192,4 +192,131 @@ describe('Stimulsoft-inspired systematic designer upgrades', () => {
 
     designer.destroy();
   });
+
+  it('renders clean Dictionary field names without raw braces, live sample previews, and supports double-click smart insert', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    containers.push(host);
+    const tpl = createDefaultTemplate();
+    tpl.dataSources = [
+      {
+        id: 'order',
+        name: '订单主表',
+        type: 'json',
+        fields: [
+          { name: 'orderNo', type: 'string', label: '订单编号' },
+          { name: 'totalAmount', type: 'number', label: '订单总额' },
+        ],
+        calculatedColumns: [
+          { id: 'cc1', name: 'taxAmount', label: '税额', type: 'number', expression: 'totalAmount * 0.13' },
+        ],
+      },
+    ];
+    const dataBand = tpl.pages[0].bands.find(b => b.type === 'data') ?? tpl.pages[0].bands[0];
+    dataBand.components.push({
+      id: 'txt_target',
+      name: 'TargetText',
+      type: 'text',
+      x: 5,
+      y: 2,
+      width: 45,
+      height: 8,
+      text: 'OldText',
+    } as TextComponent);
+
+    const designer = createDesigner(host, {
+      template: tpl,
+      data: {
+        orderNo: 'SO-2026-001',
+        totalAmount: 1280,
+        items: [{ sku: 'SKU-01', qty: 4 }],
+      },
+      locale: 'zh-CN',
+    });
+
+    // Switch left panel to Dictionary tab
+    const dictTab = Array.from(designer.element.querySelectorAll('[role="tab"]'))
+      .find(el => el.textContent?.includes('字典')) as HTMLButtonElement | undefined;
+    expect(dictTab).toBeDefined();
+    dictTab!.click();
+
+    const fieldNodes = Array.from(designer.element.querySelectorAll('.rd-dictionary-node-field')) as HTMLElement[];
+    expect(fieldNodes.length).toBeGreaterThan(0);
+
+    // Every rendered field name must be clean without raw {…} braces
+    const visibleNames = fieldNodes.map(n => n.querySelector('.rd-dict-field-name')?.textContent?.trim() ?? '');
+    expect(visibleNames.some(v => v.includes('{') || v.includes('}'))).toBe(false);
+    // Preserved Chinese label & live sample preview
+    expect(visibleNames).toContain('订单编号');
+    const samples = fieldNodes.map(n => n.querySelector('.rd-dict-field-sample')?.textContent?.trim() ?? '');
+    expect(samples).toContain('SO-2026-001');
+    // Type badges should be rendered
+    const badges = fieldNodes.map(n => n.querySelector('.rd-dict-badge')?.textContent?.trim() ?? '');
+    expect(badges).toContain('Abc');
+    expect(badges).toContain('123');
+
+    // Double-click a field while TargetText is selected -> replaces text with clean expression
+    designer.store.getState().selectComponents(['txt_target']);
+    const orderNoNode = fieldNodes.find(n => n.querySelector('.rd-dict-field-name')?.textContent?.trim() === '订单编号');
+    expect(orderNoNode).toBeDefined();
+    orderNoNode!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    const updated = designer.store.getState().template.pages[0].bands.flatMap(b => b.components).find(c => c.id === 'txt_target') as TextComponent;
+    expect(updated.text).toBe('{orderNo}');
+
+    designer.destroy();
+  });
+
+  it('provides commercial context menus, localized object selector, and dynamic property help footer', () => {
+    const designer = mountTestDesigner();
+    const store = designer.store;
+
+    // Select component -> localized object selector & property help footer
+    store.getState().selectComponents(['txt_a']);
+    const selectorText = designer.element.querySelector('[data-testid="property-object-selector"]')?.textContent ?? '';
+    expect(selectorText).toContain('文本框 · TextA');
+
+    const helpBar = designer.element.querySelector('[data-testid="property-help-bar"]') as HTMLElement | null;
+    expect(helpBar).not.toBeNull();
+    // Hover over a property form item to trigger dynamic help bar update
+    const formItems = Array.from(designer.element.querySelectorAll('.rd-property-grid-body .rd-ui-form-item')) as HTMLElement[];
+    const coordItem = formItems.find(el => el.querySelector('.rd-ui-form-label')?.textContent?.includes('坐标'));
+    expect(coordItem).toBeDefined();
+    coordItem!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(helpBar!.textContent).toContain('坐标');
+
+    // Right-click a canvas component -> rich commercial context menu
+    const compEl = designer.element.querySelector('[data-component-id="txt_a"]') as HTMLElement | null;
+    expect(compEl).not.toBeNull();
+    compEl!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 120 }));
+    const compMenu = document.querySelector('.rd-ui-menu') as HTMLElement | null;
+    expect(compMenu).not.toBeNull();
+    expect(compMenu!.textContent).toContain('编辑表达式...');
+    expect(compMenu!.textContent).toContain('复制格式');
+    expect(compMenu!.textContent).toContain('快速外观');
+    expect(compMenu!.textContent).toContain('锁定组件位置');
+    expect(compMenu!.textContent).toContain('编辑脚本事件...');
+    compMenu!.remove();
+
+    // Right-click band header -> band context menu
+    const bandHeader = designer.element.querySelector('[data-band-sort-handle]') as HTMLElement | null;
+    expect(bandHeader).not.toBeNull();
+    bandHeader!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 140, clientY: 140 }));
+    const bandMenu = document.querySelector('.rd-ui-menu') as HTMLElement | null;
+    expect(bandMenu).not.toBeNull();
+    expect(bandMenu!.textContent).toContain('自适应内容高度');
+    expect(bandMenu!.textContent).toContain('编辑带区事件...');
+    bandMenu!.remove();
+
+    // Right-click empty band/page area -> insert-at-cursor & grid/page setup menu
+    const emptyBandEl = designer.element.querySelector('[data-band-id]:not([data-band-sort-handle])') as HTMLElement | null;
+    expect(emptyBandEl).not.toBeNull();
+    emptyBandEl!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 150, clientY: 150 }));
+    const pageMenu = document.querySelector('.rd-ui-menu') as HTMLElement | null;
+    expect(pageMenu).not.toBeNull();
+    expect(pageMenu!.textContent).toContain('在此处插入组件');
+    expect(pageMenu!.textContent).toContain('页面设置...');
+    pageMenu!.remove();
+
+    designer.destroy();
+  });
 });

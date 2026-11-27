@@ -180,7 +180,7 @@ export function createDefaultComponent(type: string, xMm: number, yMm: number): 
 }
 
 export function createFieldExpressionComponent(
-  field: { dataSourceId: string; fieldName: string; fieldType: string },
+  field: { dataSourceId: string; fieldName: string; fieldType: string; label?: string },
   xMm: number,
   yMm: number,
 ): ReportComponent {
@@ -188,6 +188,7 @@ export function createFieldExpressionComponent(
     return {
       ...createDefaultComponent('checkbox', xMm, yMm),
       checked: formatDataFieldExpression(field.dataSourceId, field.fieldName),
+      label: field.label ?? field.fieldName,
     } as ReportComponent;
   }
 

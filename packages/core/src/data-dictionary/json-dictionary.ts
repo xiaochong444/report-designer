@@ -221,6 +221,8 @@ function inferFieldType(samples: unknown[]): JsonFieldType {
   return 'string';
 }
 
+const STRICT_DATE_STRING_REGEX = /^(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T\s]\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}\/\d{1,2}\/\d{4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{4}\b.*)$/i;
+
 function isDateLikeValue(value: unknown): boolean {
   if (value instanceof Date) {
     return !Number.isNaN(value.getTime());
@@ -230,7 +232,8 @@ function isDateLikeValue(value: unknown): boolean {
     return false;
   }
 
-  return /[-/:T]/.test(value) && !Number.isNaN(Date.parse(value));
+  const trimmed = value.trim();
+  return STRICT_DATE_STRING_REGEX.test(trimmed) && !Number.isNaN(Date.parse(trimmed));
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

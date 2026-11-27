@@ -532,7 +532,7 @@
 
 .rd-property-grid {
   border-left: 1px solid var(--rd-border-strong);
-  grid-template-rows: 27px auto minmax(0, 1fr);
+  grid-template-rows: 27px auto minmax(0, 1fr) auto;
 }
 
 .rd-panel-title {
@@ -1879,4 +1879,190 @@
 .rd-designer-shell[data-theme="dark"] .rd-ui-segmented-item.is-active {
   background: #334155;
   color: #ffffff;
+}
+
+/* Mature Dictionary Field Display (No raw {}) */
+.rd-dict-hint {
+  font-size: 11px;
+  color: var(--rd-muted);
+  padding: 2px 4px;
+  background: var(--rd-command-bg);
+  border-radius: 3px;
+}
+.rd-dictionary-node {
+  width: 100%;
+  min-width: 0;
+}
+.rd-dict-folder-name {
+  font-weight: 500;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rd-dict-field-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--rd-text);
+  font-weight: 500;
+}
+.rd-dict-field-code {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--rd-muted);
+  font-family: Consolas, Monaco, monospace;
+}
+.rd-dict-field-sample {
+  margin-left: auto;
+  flex: 0 1 auto;
+  max-width: 78px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: #64748b;
+  background: rgba(148, 163, 184, 0.14);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+.rd-dict-badge {
+  flex: none;
+  margin-left: 3px;
+  padding: 0 4px;
+  height: 15px;
+  line-height: 15px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #475569;
+}
+.rd-dict-badge.is-str { background: #eff6ff; color: #1d4ed8; }
+.rd-dict-badge.is-num { background: #ecfdf5; color: #047857; }
+.rd-dict-badge.is-date { background: #fffbeb; color: #b45309; }
+.rd-dict-badge.is-bool { background: #f5f3ff; color: #6d28d9; }
+.rd-dict-badge.is-arr { background: #e0f2fe; color: #0369a1; }
+.rd-dictionary-node-field > .rd-dict-badge {
+  margin-left: 4px;
+}
+.rd-dictionary-node-field:not(:has(.rd-dict-field-sample)) > .rd-dict-badge {
+  margin-left: auto;
+}
+
+/* Mature Compact Property Grid Controls */
+.rd-prop-pair-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  width: 100%;
+}
+.rd-prop-quad-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  width: 100%;
+}
+.rd-prop-compact-cell {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  background: var(--rd-surface);
+  overflow: hidden;
+}
+.rd-prop-compact-cell:focus-within {
+  border-color: #1677ff;
+  box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.14);
+}
+.rd-prop-compact-tag {
+  height: 22px;
+  line-height: 22px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--rd-muted);
+  background: var(--rd-command-bg);
+  border-right: 1px solid var(--rd-border);
+  user-select: none;
+}
+.rd-prop-compact-cell .rd-ui-input {
+  border: 0;
+  border-radius: 0;
+  height: 22px;
+  padding: 0 5px;
+  box-shadow: none !important;
+}
+.rd-border-sides-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  align-items: center;
+}
+.rd-border-sides-grid .rd-ui-checkbox {
+  gap: 3px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.rd-border-preview-box {
+  width: 64px;
+  height: 30px;
+  margin: 4px auto 0;
+  border-radius: 2px;
+  background: #fafafa;
+}
+.rd-prop-hint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--rd-muted);
+  background: var(--rd-command-bg);
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+
+/* Stimulsoft-style Property Help Footer */
+.rd-property-help-bar {
+  padding: 7px 10px;
+  border-top: 1px solid var(--rd-border-strong);
+  background: var(--rd-command-bg);
+  min-height: 54px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rd-property-help-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--rd-text);
+}
+.rd-property-help-desc {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--rd-muted);
+}
+
+/* Dark theme refinements for new compact cells & help bar */
+.rd-designer-shell[data-theme="dark"] .rd-prop-compact-cell {
+  border-color: #334155;
+  background: #1e293b;
+}
+.rd-designer-shell[data-theme="dark"] .rd-prop-compact-tag {
+  background: #0f172a;
+  border-right-color: #334155;
+}
+.rd-designer-shell[data-theme="dark"] .rd-border-preview-box {
+  background: #0f172a;
+}
+.rd-designer-shell[data-theme="dark"] .rd-dict-field-sample {
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.2);
 }

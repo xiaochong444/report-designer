@@ -79,53 +79,51 @@ function renderMultiSelectPropertyEditor(
     h('span', { text: label(`已多选 ${selectedComps.length} 个组件（修改将批量应用并支持一步撤销）`, `${selectedComps.length} components selected (batch edit)`) }),
   );
 
+  const compactCell = (tagText: string, control: HTMLElement) => h(
+    'div',
+    { className: 'rd-prop-compact-cell' },
+    h('span', { className: 'rd-prop-compact-tag', text: tagText }),
+    control,
+  );
+
   const layoutForm = h('div', { className: 'rd-ui-form' });
-  layoutForm.appendChild(
-    createFormItem(
-      'X',
-      createNumberInput({
-        ariaLabel: 'X',
-        value: sameVal(c => c.x) !== undefined ? formatUnitValue(sameVal(c => c.x)!, reportUnit) : undefined,
-        step: unitStep,
-        onChange: v => { if (v != null) batchUpdate({ x: parseUnitValue(v, reportUnit, 0) }); },
-      }),
-    ),
+  const posPair = h(
+    'div',
+    { className: 'rd-prop-pair-grid' },
+    compactCell('X', createNumberInput({
+      ariaLabel: 'X',
+      value: sameVal(c => c.x) !== undefined ? formatUnitValue(sameVal(c => c.x)!, reportUnit) : undefined,
+      step: unitStep,
+      onChange: v => { if (v != null) batchUpdate({ x: parseUnitValue(v, reportUnit, 0) }); },
+    })),
+    compactCell('Y', createNumberInput({
+      ariaLabel: 'Y',
+      value: sameVal(c => c.y) !== undefined ? formatUnitValue(sameVal(c => c.y)!, reportUnit) : undefined,
+      step: unitStep,
+      onChange: v => { if (v != null) batchUpdate({ y: parseUnitValue(v, reportUnit, 0) }); },
+    })),
   );
-  layoutForm.appendChild(
-    createFormItem(
-      'Y',
-      createNumberInput({
-        ariaLabel: 'Y',
-        value: sameVal(c => c.y) !== undefined ? formatUnitValue(sameVal(c => c.y)!, reportUnit) : undefined,
-        step: unitStep,
-        onChange: v => { if (v != null) batchUpdate({ y: parseUnitValue(v, reportUnit, 0) }); },
-      }),
-    ),
+  layoutForm.appendChild(createFormItem(label(`坐标 (${reportUnit})`, `Position (${reportUnit})`), posPair));
+
+  const sizePair = h(
+    'div',
+    { className: 'rd-prop-pair-grid' },
+    compactCell(label('宽', 'W'), createNumberInput({
+      ariaLabel: label('宽度', 'Width'),
+      value: sameVal(c => c.width) !== undefined ? formatUnitValue(sameVal(c => c.width)!, reportUnit) : undefined,
+      min: formatUnitValue(1, reportUnit),
+      step: unitStep,
+      onChange: v => { if (v != null) batchUpdate({ width: Math.max(1, parseUnitValue(v, reportUnit, 10)) }); },
+    })),
+    compactCell(label('高', 'H'), createNumberInput({
+      ariaLabel: label('高度', 'Height'),
+      value: sameVal(c => c.height) !== undefined ? formatUnitValue(sameVal(c => c.height)!, reportUnit) : undefined,
+      min: formatUnitValue(1, reportUnit),
+      step: unitStep,
+      onChange: v => { if (v != null) batchUpdate({ height: Math.max(1, parseUnitValue(v, reportUnit, 8)) }); },
+    })),
   );
-  layoutForm.appendChild(
-    createFormItem(
-      label('宽度', 'Width'),
-      createNumberInput({
-        ariaLabel: label('宽度', 'Width'),
-        value: sameVal(c => c.width) !== undefined ? formatUnitValue(sameVal(c => c.width)!, reportUnit) : undefined,
-        min: formatUnitValue(1, reportUnit),
-        step: unitStep,
-        onChange: v => { if (v != null) batchUpdate({ width: Math.max(1, parseUnitValue(v, reportUnit, 10)) }); },
-      }),
-    ),
-  );
-  layoutForm.appendChild(
-    createFormItem(
-      label('高度', 'Height'),
-      createNumberInput({
-        ariaLabel: label('高度', 'Height'),
-        value: sameVal(c => c.height) !== undefined ? formatUnitValue(sameVal(c => c.height)!, reportUnit) : undefined,
-        min: formatUnitValue(1, reportUnit),
-        step: unitStep,
-        onChange: v => { if (v != null) batchUpdate({ height: Math.max(1, parseUnitValue(v, reportUnit, 8)) }); },
-      }),
-    ),
-  );
+  layoutForm.appendChild(createFormItem(label(`尺寸 (${reportUnit})`, `Size (${reportUnit})`), sizePair));
   layoutForm.appendChild(
     createFormItem(
       label('锁定', 'Locked'),
@@ -335,97 +333,104 @@ export function renderComponentPropertyEditor(
       { error: nameError },
     ),
   );
+  const compactPairCell = (tagText: string, control: HTMLElement) => h(
+    'div',
+    { className: 'rd-prop-compact-cell' },
+    h('span', { className: 'rd-prop-compact-tag', text: tagText }),
+    control,
+  );
   layoutForm.appendChild(
     createFormItem(
-      'X',
-      createNumberInput({
-        ariaLabel: 'X',
-        value: formatUnitValue(comp.x, reportUnit),
-        step: unitStep,
-        onChange: v => updateField('x', parseUnitValue(v, reportUnit, comp.x)),
-      }),
+      label(`坐标 (${reportUnit})`, `Pos (${reportUnit})`),
+      h(
+        'div',
+        { className: 'rd-prop-pair-grid' },
+        compactPairCell('X', createNumberInput({
+          ariaLabel: 'X',
+          value: formatUnitValue(comp.x, reportUnit),
+          step: unitStep,
+          onChange: v => updateField('x', parseUnitValue(v, reportUnit, comp.x)),
+        })),
+        compactPairCell('Y', createNumberInput({
+          ariaLabel: 'Y',
+          value: formatUnitValue(comp.y, reportUnit),
+          step: unitStep,
+          onChange: v => updateField('y', parseUnitValue(v, reportUnit, comp.y)),
+        })),
+      ),
     ),
   );
   layoutForm.appendChild(
     createFormItem(
-      'Y',
-      createNumberInput({
-        ariaLabel: 'Y',
-        value: formatUnitValue(comp.y, reportUnit),
-        step: unitStep,
-        onChange: v => updateField('y', parseUnitValue(v, reportUnit, comp.y)),
-      }),
+      label(`尺寸 (${reportUnit})`, `Size (${reportUnit})`),
+      h(
+        'div',
+        { className: 'rd-prop-pair-grid' },
+        compactPairCell(label('宽', 'W'), createNumberInput({
+          ariaLabel: label('宽度', 'Width'),
+          value: formatUnitValue(comp.width, reportUnit),
+          min: formatUnitValue(1, reportUnit),
+          step: unitStep,
+          onChange: v => updateField('width', Math.max(1, parseUnitValue(v, reportUnit, comp.width))),
+        })),
+        compactPairCell(label('高', 'H'), createNumberInput({
+          ariaLabel: label('高度', 'Height'),
+          value: formatUnitValue(comp.height, reportUnit),
+          min: formatUnitValue(1, reportUnit),
+          step: unitStep,
+          onChange: v => updateField('height', Math.max(1, parseUnitValue(v, reportUnit, comp.height))),
+        })),
+      ),
     ),
   );
   layoutForm.appendChild(
     createFormItem(
-      label('宽度', 'Width'),
-      createNumberInput({
-        ariaLabel: label('宽度', 'Width'),
-        value: formatUnitValue(comp.width, reportUnit),
-        min: formatUnitValue(1, reportUnit),
-        step: unitStep,
-        onChange: v => updateField('width', Math.max(1, parseUnitValue(v, reportUnit, comp.width))),
-      }),
+      label('变换', 'Transform'),
+      h(
+        'div',
+        { className: 'rd-prop-pair-grid' },
+        compactPairCell(label('旋转', 'Rot'), createNumberInput({
+          ariaLabel: label('旋转角度', 'Rotation'),
+          value: comp.rotation ?? 0,
+          min: -360,
+          max: 360,
+          step: 15,
+          onChange: v => updateField('rotation', v ?? 0),
+        })),
+        compactPairCell(label('透明', 'Opa'), createNumberInput({
+          ariaLabel: label('不透明度', 'Opacity'),
+          value: comp.opacity ?? 1,
+          min: 0,
+          max: 1,
+          step: 0.05,
+          onChange: v => updateField('opacity', v == null ? 1 : Math.max(0, Math.min(1, v))),
+        })),
+      ),
     ),
   );
   layoutForm.appendChild(
     createFormItem(
-      label('高度', 'Height'),
-      createNumberInput({
-        ariaLabel: label('高度', 'Height'),
-        value: formatUnitValue(comp.height, reportUnit),
-        min: formatUnitValue(1, reportUnit),
-        step: unitStep,
-        onChange: v => updateField('height', Math.max(1, parseUnitValue(v, reportUnit, comp.height))),
-      }),
-    ),
-  );
-  layoutForm.appendChild(
-    createFormItem(
-      label('旋转角度 (°)', 'Rotation'),
-      createNumberInput({
-        ariaLabel: label('旋转角度', 'Rotation'),
-        value: comp.rotation ?? 0,
-        min: -360,
-        max: 360,
-        step: 15,
-        onChange: v => updateField('rotation', v ?? 0),
-      }),
-    ),
-  );
-  layoutForm.appendChild(
-    createFormItem(
-      label('不透明度', 'Opacity'),
-      createNumberInput({
-        ariaLabel: label('不透明度', 'Opacity'),
-        value: comp.opacity ?? 1,
-        min: 0,
-        max: 1,
-        step: 0.05,
-        onChange: v => updateField('opacity', v == null ? 1 : Math.max(0, Math.min(1, v))),
-      }),
-    ),
-  );
-  layoutForm.appendChild(
-    createFormItem(
-      label('层级 (Z-Order)', 'Z-Order'),
-      createNumberInput({
-        ariaLabel: label('层级', 'Z-Order'),
-        value: comp.zOrder ?? 0,
-        step: 1,
-        onChange: v => updateField('zOrder', Math.round(v ?? 0)),
-      }),
-    ),
-  );
-  layoutForm.appendChild(
-    createFormItem(
-      label('锁定组件', 'Locked'),
-      createSwitch({
-        ariaLabel: label('锁定组件', 'Locked'),
-        checked: Boolean(comp.locked),
-        onChange: locked => updateField('locked', locked),
-      }),
+      label('层级与锁定', 'Z & Lock'),
+      h(
+        'div',
+        { className: 'rd-prop-pair-grid', style: { alignItems: 'center' } },
+        compactPairCell('Z', createNumberInput({
+          ariaLabel: label('层级', 'Z-Order'),
+          value: comp.zOrder ?? 0,
+          step: 1,
+          onChange: v => updateField('zOrder', Math.round(v ?? 0)),
+        })),
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, paddingLeft: 4 } },
+          h('span', { text: label('锁定', 'Lock'), style: { fontSize: 11, color: 'var(--rd-muted)' } }),
+          createSwitch({
+            ariaLabel: label('锁定组件', 'Locked'),
+            checked: Boolean(comp.locked),
+            onChange: locked => updateField('locked', locked),
+          }),
+        ),
+      ),
     ),
   );
   layoutForm.appendChild(

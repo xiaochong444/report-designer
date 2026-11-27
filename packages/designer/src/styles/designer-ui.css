@@ -1061,6 +1061,35 @@
   cursor: not-allowed;
 }
 
+.rd-ui-menu-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.rd-ui-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: #64748b;
+}
+
+.rd-ui-menu-item:hover:not(.is-disabled) .rd-ui-menu-icon {
+  color: #0f4c9c;
+}
+
+.rd-ui-menu-item.is-danger .rd-ui-menu-icon {
+  color: #dc2626;
+}
+
+.rd-ui-menu-icon.is-checked {
+  color: #1677ff;
+}
+
 .rd-ui-menu-shortcut {
   color: #9ca3af;
   font-size: 11px;

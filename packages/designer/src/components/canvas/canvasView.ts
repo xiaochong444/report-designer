@@ -1,13 +1,19 @@
-import type { Band, ComponentType, Page, PanelComponent, ReportComponent, TableComponent } from '@report-designer/core';
+import type { Band, BandType, ComponentType, Page, PanelComponent, ReportComponent, TableComponent } from '@report-designer/core';
 import type { TableCellSelection } from '../../store/designer-store';
 import { normalizeTable } from '../../table/table-structure';
 import { createDefaultComponent, createFieldExpressionComponent, createTextExpressionComponent } from '../../component-factory';
 import { createArrayPathOptions } from '../../data-source-paths';
 import { formatDataFieldExpression } from '../../data-source-fields';
-import { BAND_COLORS, BAND_LABEL_KEYS } from '../../band-metadata';
+import { BAND_COLORS, BAND_LABEL_KEYS, SUPPORTED_INSERT_BAND_TYPES } from '../../band-metadata';
+import { buildEventEditorDataContext } from '../events/event-editor-utils';
+import { openEventEditorDialog } from '../events/eventEditorDialog';
+import { openExpressionEditorDialog } from '../expressionEditorDialog';
+import { openPageSetupDialog } from '../dialogs/pageSetupDialog';
+import { openReportCheckerDialog } from '../dialogs/reportCheckerDialog';
 import { createRichTextInlineEditor, type RichTextInlineEditorInstance } from '../richtext/richTextInlineEditor';
 import { applyStyles, DisposableStore, h, type DesignerContext } from '../../ui/dom';
 import { createButton, createFormItem, createInput, createSelect, openFloatingMenu, openModal, type ContextMenuEntry } from '../../ui/controls';
+import type { DesignerIconName } from '../../ui/icons';
 import {
   createComponentBorderOverlay,
   getCompBoxStyle,
@@ -327,28 +333,226 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
     activeRichTextModalClose = modalClose;
   };
 
-  const openComponentContextMenu = (x: number, y: number, selectedComp?: ReportComponent, tableCell?: { row: number; column: number }) => {
+  const openBandQuickWizard = (band: Band) => {
+    const isEn = ctx.getLocale() === 'en-US';
+    const lbl = (zh: string, en: string) => (isEn ? en : zh);
+    const stNow = ctx.store.getState();
+    const page = getCurrentPage();
+    if (!page) return;
+    if (band.type !== 'data' && band.type !== 'hierarchicalData' && band.type !== 'groupHeader') return;
+    const form = h('div', { className: 'rd-ui-form' });
+    let nextDs = band.dataBand?.dataSourceId ?? band.dataSource ?? '';
+    let nextFilter = band.dataBand?.filterExpression ?? '';
+    let nextGroupExpr = band.group?.conditionExpression ?? band.groupField ?? '';
+    let nextGroupSort: 'none' | 'asc' | 'desc' = band.group?.sortDirection ?? 'none';
+
+    if (band.type === 'data' || band.type === 'hierarchicalData') {
+      const dsOptions = createArrayPathOptions(stNow.template.dataSources, stNow.dataSources, nextDs ? [nextDs] : []);
+      form.appendChild(
+        createFormItem(
+          lbl('数据源', 'Data Source'),
+          createSelect({
+            ariaLabel: lbl('数据源', 'Data Source'),
+            value: nextDs || undefined,
+            allowClear: true,
+            options: dsOptions,
+            onChange: v => { nextDs = v ?? ''; },
+          }),
+        ),
+      );
+      form.appendChild(
+        createFormItem(
+          lbl('过滤表达式', 'Filter Expression'),
+          createInput({
+            ariaLabel: lbl('过滤表达式', 'Filter Expression'),
+            value: nextFilter,
+            placeholder: 'e.g. {amount} > 100',
+            onChange: v => { nextFilter = v; },
+          }),
+        ),
+      );
+    } else {
+      form.appendChild(
+        createFormItem(
+          lbl('分组表达式', 'Group Expression'),
+          createInput({
+            ariaLabel: lbl('分组表达式', 'Group Expression'),
+            value: nextGroupExpr,
+            placeholder: 'e.g. {category}',
+            onChange: v => { nextGroupExpr = v; },
+          }),
+        ),
+      );
+      form.appendChild(
+        createFormItem(
+          lbl('分组排序', 'Group Sort'),
+          createSelect<'none' | 'asc' | 'desc'>({
+            ariaLabel: lbl('分组排序', 'Group Sort'),
+            value: nextGroupSort,
+            searchable: false,
+            options: [
+              { value: 'none', label: lbl('不排序', 'None') },
+              { value: 'asc', label: lbl('升序', 'Ascending') },
+              { value: 'desc', label: lbl('降序', 'Descending') },
+            ],
+            onChange: v => { if (v) nextGroupSort = v; },
+          }),
+        ),
+      );
+    }
+
+    const modal = openModal({
+      title: band.type === 'groupHeader' ? lbl('分组带快速配置', 'Group Band Setup') : lbl('数据带快速配置', 'Data Band Setup'),
+      width: 420,
+      body: form,
+      onClose: () => modal.close(),
+      footer: [
+        createButton({ label: lbl('取消', 'Cancel'), onClick: () => modal.close() }),
+        createButton({
+          label: lbl('确定', 'Apply'),
+          variant: 'primary',
+          onClick: () => {
+            if (band.type === 'groupHeader') {
+              ctx.store.getState().updateBand(page.id, band.id, {
+                group: { ...(band.group ?? {}), conditionExpression: nextGroupExpr || undefined, sortDirection: nextGroupSort },
+              });
+            } else {
+              ctx.store.getState().updateBand(page.id, band.id, {
+                dataSource: nextDs || undefined,
+                dataBand: { ...(band.dataBand ?? {}), dataSourceId: nextDs || undefined, filterExpression: nextFilter || undefined },
+              });
+            }
+            modal.close();
+          },
+        }),
+      ],
+    });
+  };
+
+  const openComponentContextMenu = (
+    x: number,
+    y: number,
+    selectedComp?: ReportComponent,
+    tableCell?: { row: number; column: number },
+    bandIdForComp?: string,
+    canvasPointMm?: { bandId: string; xMm: number; yMm: number },
+  ) => {
     const t = ctx.t;
+    const isEn = ctx.getLocale() === 'en-US';
+    const lbl = (zh: string, en: string) => (isEn ? en : zh);
     const st = ctx.store.getState();
+    const page = getCurrentPage();
     const hasSelection = st.selectedComponentIds.length > 0;
+    const hasMulti = st.selectedComponentIds.length >= 2;
+    const hasDist = st.selectedComponentIds.length >= 3;
     const hasClipboard = st.clipboard.length > 0;
+    const hasFormatPainter = Boolean(st.formatPainterStyle);
     const isTableCellMenu = selectedComp?.type === 'table' && Boolean(tableCell);
+    const fontInfo = st.getSelectedFont();
+    const textAlign = st.getSelectedTextAlign();
 
     const commonEdit: ContextMenuEntry[] = [
-      { key: 'cut', label: t('contextMenu.cut'), shortcut: 'Ctrl+X', disabled: !hasSelection, onClick: () => st.cutSelected() },
-      { key: 'copy', label: t('contextMenu.copy'), shortcut: 'Ctrl+C', disabled: !hasSelection, onClick: () => st.copySelected() },
-      { key: 'paste', label: t('contextMenu.paste'), shortcut: 'Ctrl+V', disabled: !hasClipboard, onClick: () => st.pasteClipboard() },
+      { key: 'cut', label: t('contextMenu.cut'), icon: 'cut', shortcut: 'Ctrl+X', disabled: !hasSelection, onClick: () => st.cutSelected() },
+      { key: 'copy', label: t('contextMenu.copy'), icon: 'copy', shortcut: 'Ctrl+C', disabled: !hasSelection, onClick: () => st.copySelected() },
+      { key: 'paste', label: t('contextMenu.paste'), icon: 'paste', shortcut: 'Ctrl+V', disabled: !hasClipboard, onClick: () => st.pasteClipboard() },
     ];
+
+    // Empty page / band area right-click menu
+    if (!selectedComp && !isTableCellMenu) {
+      const targetBandId = canvasPointMm?.bandId ?? page?.bands.find(b => b.type === 'data')?.id ?? page?.bands[0]?.id;
+      const insertAtPoint = (type: ComponentType) => {
+        if (!page || !targetBandId) return;
+        const comp = createDefaultComponent(type, canvasPointMm?.xMm ?? 10, canvasPointMm?.yMm ?? 6);
+        st.addComponent(page.id, targetBandId, comp);
+        st.selectBand(null);
+        st.selectComponents([comp.id]);
+      };
+      const quickCompEntries: ContextMenuEntry[] = [
+        { key: 'ins-text', label: lbl('文本框', 'Text'), icon: 'fontSize', onClick: () => insertAtPoint('text') },
+        { key: 'ins-table', label: lbl('表格', 'Table'), icon: 'table', onClick: () => insertAtPoint('table') },
+        { key: 'ins-image', label: lbl('图片', 'Image'), icon: 'picture', onClick: () => insertAtPoint('image') },
+        { key: 'ins-chart', label: lbl('图表', 'Chart'), icon: 'barChart', onClick: () => insertAtPoint('chart') },
+        { key: 'ins-crosstab', label: lbl('交叉透视表', 'Cross-Tab'), icon: 'crosstab', onClick: () => insertAtPoint('crosstab') },
+        { key: 'ins-sparkline', label: lbl('迷你图', 'Sparkline'), icon: 'sparkline', onClick: () => insertAtPoint('sparkline') },
+        { key: 'ins-gauge', label: lbl('仪表盘', 'Gauge'), icon: 'gauge', onClick: () => insertAtPoint('gauge') },
+        { type: 'divider', key: 'ins-d1' },
+        { key: 'ins-barcode', label: lbl('条形码', 'Barcode'), icon: 'barcode', onClick: () => insertAtPoint('barcode') },
+        { key: 'ins-qrcode', label: lbl('二维码', 'QR Code'), icon: 'qrcode', onClick: () => insertAtPoint('qrcode') },
+        { key: 'ins-line', label: lbl('线条', 'Line'), icon: 'line', onClick: () => insertAtPoint('line') },
+        { key: 'ins-shape', label: lbl('形状', 'Shape'), icon: 'border', onClick: () => insertAtPoint('shape') },
+      ];
+      const bandInsertEntries: ContextMenuEntry[] = SUPPORTED_INSERT_BAND_TYPES.map((type: BandType) => ({
+        key: `ins-band-${type}`,
+        label: t(BAND_LABEL_KEYS[type]),
+        onClick: () => {
+          if (!page) return;
+          const afterId = targetBandId ?? page.bands[page.bands.length - 1]?.id ?? '';
+          st.insertBandAfter(page.id, afterId, type);
+        },
+      }));
+      const emptyItems: ContextMenuEntry[] = [
+        { key: 'paste', label: t('contextMenu.paste'), icon: 'paste', shortcut: 'Ctrl+V', disabled: !hasClipboard, onClick: () => st.pasteClipboard() },
+        { type: 'divider', key: 'ed1' },
+        { key: 'insertComp', label: lbl('在此处插入组件', 'Insert Component Here'), icon: 'plus', children: quickCompEntries },
+        { key: 'insertBand', label: lbl('插入带区', 'Insert Band'), icon: 'apartment', children: bandInsertEntries },
+        { type: 'divider', key: 'ed2' },
+        {
+          key: 'selectAll',
+          label: lbl('全选当前页组件', 'Select All'),
+          icon: 'appstore',
+          shortcut: 'Ctrl+A',
+          onClick: () => { if (page) st.selectComponents(page.bands.flatMap(b => b.components.map(c => c.id))); },
+        },
+        { key: 'grid', label: lbl('显示画布网格', 'Show Grid'), checked: st.gridVisible !== false, onClick: () => st.setGridVisible(!(st.gridVisible !== false)) },
+        { key: 'snap', label: lbl('开启网格吸附', 'Snap to Grid'), checked: st.snapToGrid !== false, onClick: () => st.setSnapToGrid(!(st.snapToGrid !== false)) },
+        { type: 'divider', key: 'ed3' },
+        { key: 'pageSetup', label: lbl('页面设置...', 'Page Setup...'), icon: 'setting', onClick: () => openPageSetupDialog(ctx) },
+        { key: 'checker', label: lbl('报表体检...', 'Report Checker...'), icon: 'checker', onClick: () => openReportCheckerDialog(ctx) },
+      ];
+      openFloatingMenu({ x, y, items: emptyItems, testId: 'designer-context-menu' });
+      return;
+    }
 
     const items: ContextMenuEntry[] = isTableCellMenu && tableCell
       ? [
+          {
+            key: 'editCellText',
+            label: lbl('编辑单元格文本', 'Edit Cell Text'),
+            icon: 'edit',
+            shortcut: '双击',
+            onClick: () => {
+              const tbl = selectedComp as TableComponent;
+              const cell = normalizeTable(tbl).rows?.[tableCell.row]?.cells[tableCell.column];
+              editingCompId = tbl.id;
+              editingKind = 'tableCell';
+              editingCell = { tableId: tbl.id, bandId: bandIdForComp ?? '', startRow: tableCell.row, startColumn: tableCell.column, endRow: tableCell.row, endColumn: tableCell.column };
+              editText = cell?.text ?? '';
+              render();
+            },
+          },
+          {
+            key: 'editCellExpr',
+            label: lbl('编辑单元格表达式...', 'Cell Expression...'),
+            icon: 'fontSize',
+            onClick: () => {
+              const tbl = selectedComp as TableComponent;
+              const cell = normalizeTable(tbl).rows?.[tableCell.row]?.cells[tableCell.column];
+              openExpressionEditorDialog({
+                ctx,
+                title: lbl('单元格表达式', 'Cell Expression'),
+                value: cell?.text ?? '',
+                onConfirm: text => ctx.store.getState().updateSelectedTableCell({ text }),
+              });
+            },
+          },
+          { type: 'divider', key: 'd0' },
           ...commonEdit,
-          { type: 'divider', key: 'd1' },
-          { key: 'clearCell', label: t('contextMenu.table.clearContent'), onClick: () => st.clearSelectedTableCell(tableCell.row, tableCell.column) },
+          { key: 'clearCell', label: t('contextMenu.table.clearContent'), icon: 'clear', shortcut: 'Del', onClick: () => st.clearSelectedTableCell(tableCell.row, tableCell.column) },
           { type: 'divider', key: 'd2' },
           {
             key: 'insert',
             label: t('contextMenu.table.insert'),
+            icon: 'plus',
             children: [
               { key: 'insertRowAbove', label: t('contextMenu.table.insertRowAboveExcel'), onClick: () => st.insertSelectedTableRow(tableCell.row - 1) },
               { key: 'insertRowBelow', label: t('contextMenu.table.insertRowBelowExcel'), onClick: () => st.insertSelectedTableRow(tableCell.row) },
@@ -359,16 +563,17 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
           {
             key: 'deletePart',
             label: t('contextMenu.table.delete'),
+            icon: 'delete',
             children: [
               { key: 'delRow', label: t('contextMenu.table.deleteCurrentRow'), onClick: () => st.deleteSelectedTableRow() },
               { key: 'delCol', label: t('contextMenu.table.deleteCurrentColumn'), onClick: () => st.deleteSelectedTableColumn() },
               { key: 'delTable', label: t('contextMenu.table.deleteTable'), danger: true, onClick: () => st.deleteSelected() },
             ],
           },
-          { type: 'divider', key: 'd3' },
           {
             key: 'mergeCells',
             label: t('contextMenu.table.mergeCells'),
+            icon: 'appstore',
             onClick: () => {
               const sel = ctx.store.getState().selectedTableCell;
               if (sel && (sel.startRow !== sel.endRow || sel.startColumn !== sel.endColumn)) {
@@ -378,10 +583,49 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
               }
             },
           },
-          { key: 'splitCell', label: t('contextMenu.table.splitCell'), onClick: () => st.splitSelectedTableCell(tableCell.row, tableCell.column) },
+          { key: 'splitCell', label: t('contextMenu.table.splitCell'), icon: 'partition', onClick: () => st.splitSelectedTableCell(tableCell.row, tableCell.column) },
+          { type: 'divider', key: 'd3' },
+          {
+            key: 'cellAlign',
+            label: lbl('对齐方式', 'Alignment'),
+            icon: 'alignLeft',
+            children: [
+              { key: 'al-l', label: lbl('水平靠左', 'Align Left'), icon: 'alignLeft', checked: textAlign === 'left', onClick: () => st.updateSelectedTableCell({ textAlign: 'left' }) },
+              { key: 'al-c', label: lbl('水平居中', 'Align Center'), icon: 'alignCenter', checked: textAlign === 'center', onClick: () => st.updateSelectedTableCell({ textAlign: 'center' }) },
+              { key: 'al-r', label: lbl('水平靠右', 'Align Right'), icon: 'alignRight', checked: textAlign === 'right', onClick: () => st.updateSelectedTableCell({ textAlign: 'right' }) },
+              { type: 'divider', key: 'al-d' },
+              { key: 'va-t', label: lbl('顶端对齐', 'Top'), icon: 'valignTop', onClick: () => st.updateSelectedTableCell({ verticalAlign: 'top' }) },
+              { key: 'va-m', label: lbl('垂直居中', 'Middle'), icon: 'valignMiddle', onClick: () => st.updateSelectedTableCell({ verticalAlign: 'middle' }) },
+              { key: 'va-b', label: lbl('底端对齐', 'Bottom'), icon: 'valignBottom', onClick: () => st.updateSelectedTableCell({ verticalAlign: 'bottom' }) },
+            ],
+          },
+          {
+            key: 'cellBorder',
+            label: lbl('快速边框', 'Quick Borders'),
+            icon: 'borderOuter',
+            children: [
+              { key: 'cb-all', label: lbl('单元格全框线', 'All Borders'), onClick: () => st.updateSelectedTableCell({ border: { style: 'solid', width: 0.2, color: '#333333', sides: { top: true, right: true, bottom: true, left: true } } }) },
+              { key: 'cb-bottom', label: lbl('仅下边框', 'Bottom Border'), onClick: () => st.updateSelectedTableCell({ border: { style: 'solid', width: 0.2, color: '#333333', sides: { top: false, right: false, bottom: true, left: false } } }) },
+              { key: 'cb-none', label: lbl('无边框', 'No Border'), onClick: () => st.updateSelectedTableCell({ border: { style: 'none', width: 0, color: '#333333', sides: { top: false, right: false, bottom: false, left: false } } }) },
+              { key: 'cb-inherit', label: lbl('恢复继承边框', 'Inherit Border'), onClick: () => st.updateSelectedTableCell({ border: undefined }) },
+            ],
+          },
+          {
+            key: 'cellFormat',
+            label: lbl('数据格式', 'Data Format'),
+            icon: 'fieldNumber',
+            children: [
+              { key: 'cf-none', label: lbl('常规 (无格式)', 'General'), onClick: () => st.updateSelectedTableCell({ format: { type: 'none' } }) },
+              { key: 'cf-currency', label: lbl('货币 (¥1,234.56)', 'Currency'), onClick: () => st.updateSelectedTableCell({ format: { type: 'currency', currencySymbol: '¥', decimalDigits: 2, useGroupSeparator: true } }) },
+              { key: 'cf-number', label: lbl('千分位数字 (1,234.56)', 'Number'), onClick: () => st.updateSelectedTableCell({ format: { type: 'number', decimalDigits: 2, useGroupSeparator: true } }) },
+              { key: 'cf-percent', label: lbl('百分比 (25.6%)', 'Percent'), onClick: () => st.updateSelectedTableCell({ format: { type: 'percent', decimalDigits: 1, percentMultiplier: 100 } }) },
+              { key: 'cf-date', label: lbl('日期 (yyyy-MM-dd)', 'Date'), onClick: () => st.updateSelectedTableCell({ format: { type: 'date', dateFormat: 'yyyy-MM-dd' } }) },
+            ],
+          },
           {
             key: 'cellStyle',
             label: t('contextMenu.table.cellStyle'),
+            icon: 'formatPainter',
             children: [
               { key: 'copyStyle', label: t('contextMenu.table.copyStyle'), onClick: () => st.copySelectedTableCellStyle(tableCell.row, tableCell.column) },
               { key: 'pasteStyle', label: t('contextMenu.table.pasteStyle'), onClick: () => st.pasteSelectedTableCellStyle(tableCell.row, tableCell.column) },
@@ -391,12 +635,16 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
           {
             key: 'tableTools',
             label: t('contextMenu.table.table'),
+            icon: 'table',
             children: [
-              { key: 'eqCols', label: t('contextMenu.table.distributeColumns'), onClick: () => st.equalizeSelectedTableColumns() },
-              { key: 'eqRows', label: t('contextMenu.table.distributeRows'), onClick: () => st.equalizeSelectedTableRows() },
+              { key: 'selWholeTable', label: lbl('选中整张表格', 'Select Whole Table'), icon: 'table', onClick: () => { st.selectTableCell(null); st.selectComponents([selectedComp.id]); } },
+              { type: 'divider', key: 'tt-d1' },
+              { key: 'eqCols', label: t('contextMenu.table.distributeColumns'), icon: 'colWidth', onClick: () => st.equalizeSelectedTableColumns() },
+              { key: 'eqRows', label: t('contextMenu.table.distributeRows'), icon: 'colHeight', onClick: () => st.equalizeSelectedTableRows() },
               {
                 key: 'toggleBorder',
                 label: t('contextMenu.table.toggleBorder'),
+                icon: 'borderOuter',
                 onClick: () => {
                   const tbl = selectedComp as TableComponent;
                   const hasVisibleBorder = Boolean(
@@ -427,20 +675,142 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
           },
         ]
       : [
+          ...(selectedComp?.type === 'text' && page && bandIdForComp
+            ? [
+                {
+                  key: 'editText',
+                  label: lbl('编辑文本', 'Edit Text'),
+                  icon: 'edit' as const,
+                  shortcut: '双击',
+                  onClick: () => {
+                    editingCompId = selectedComp.id;
+                    editingKind = 'text';
+                    editText = (selectedComp as any).text ?? '';
+                    render();
+                  },
+                },
+                {
+                  key: 'editExpr',
+                  label: lbl('编辑表达式...', 'Expression Editor...'),
+                  icon: 'fontSize' as const,
+                  onClick: () => openExpressionEditorDialog({
+                    ctx,
+                    title: lbl('文本表达式', 'Text Expression'),
+                    value: (selectedComp as any).text ?? '',
+                    onConfirm: text => ctx.store.getState().updateComponent(page.id, bandIdForComp, selectedComp.id, { text }),
+                  }),
+                },
+                { type: 'divider' as const, key: 'd-edit' },
+              ]
+            : selectedComp?.type === 'richtext' && bandIdForComp
+              ? [
+                  { key: 'editRich', label: t('richText.edit'), icon: 'edit' as const, onClick: () => openRichTextModal(bandIdForComp, selectedComp) },
+                  { type: 'divider' as const, key: 'd-edit' },
+                ]
+              : []),
           ...commonEdit,
-          { key: 'duplicate', label: t('contextMenu.duplicate'), shortcut: 'Ctrl+D', disabled: !hasSelection, onClick: () => st.duplicateSelected() },
+          { key: 'duplicate', label: t('contextMenu.duplicate'), icon: 'duplicate', shortcut: 'Ctrl+D', disabled: !hasSelection, onClick: () => st.duplicateSelected() },
           { type: 'divider', key: 'd1' },
+          {
+            key: 'formatPainterCopy',
+            label: lbl('复制格式 (格式刷)', 'Copy Format'),
+            icon: 'formatPainter',
+            onClick: () => st.copyFormatPainter(),
+          },
+          ...(hasFormatPainter
+            ? [{ key: 'formatPainterApply', label: lbl('粘贴格式到选中项', 'Paste Format'), icon: 'check' as const, onClick: () => st.applyFormatPainter() }]
+            : []),
+          {
+            key: 'quickStyle',
+            label: lbl('快速外观', 'Quick Style'),
+            icon: 'palette',
+            children: [
+              { key: 'qs-bold', label: lbl('加粗', 'Bold'), icon: 'bold', shortcut: 'Ctrl+B', checked: Boolean(fontInfo?.bold), onClick: () => st.setFontBold(!fontInfo?.bold) },
+              { key: 'qs-italic', label: lbl('斜体', 'Italic'), icon: 'italic', shortcut: 'Ctrl+I', checked: Boolean(fontInfo?.italic), onClick: () => st.toggleSelectedFontStyle('italic') },
+              { key: 'qs-underline', label: lbl('下划线', 'Underline'), icon: 'underline', shortcut: 'Ctrl+U', checked: Boolean(fontInfo?.underline), onClick: () => st.toggleSelectedFontStyle('underline') },
+              { type: 'divider', key: 'qs-d1' },
+              { key: 'qs-al', label: lbl('左对齐', 'Align Left'), icon: 'alignLeft', checked: textAlign === 'left', onClick: () => st.setTextAlign('left') },
+              { key: 'qs-ac', label: lbl('水平居中', 'Align Center'), icon: 'alignCenter', checked: textAlign === 'center', onClick: () => st.setTextAlign('center') },
+              { key: 'qs-ar', label: lbl('右对齐', 'Align Right'), icon: 'alignRight', checked: textAlign === 'right', onClick: () => st.setTextAlign('right') },
+              { type: 'divider', key: 'qs-d2' },
+              { key: 'qs-border-on', label: lbl('添加全框线', 'All Borders'), icon: 'borderOuter', onClick: () => st.setBorderAll(true) },
+              { key: 'qs-border-off', label: lbl('清除边框', 'Clear Borders'), icon: 'clear', onClick: () => st.setBorderAll(false) },
+              ...(selectedComp?.style
+                ? [
+                    { type: 'divider' as const, key: 'qs-d3' },
+                    { key: 'qs-unbind', label: lbl('解除样式锁定', 'Unbind Style'), icon: 'disconnect' as const, onClick: () => st.unbindSelectedStyle() },
+                  ]
+                : []),
+            ],
+          },
+          {
+            key: 'condFmt',
+            label: lbl('条件格式...', 'Conditional Formatting...'),
+            icon: 'partition',
+            onClick: () => st.openConditionalFormatLibrary(),
+          },
+          { type: 'divider', key: 'd-arr' },
           {
             key: 'arrange',
             label: t('contextMenu.table.arrange'),
+            icon: 'layout',
             disabled: !hasSelection,
             children: [
-              { key: 'front', label: t('contextMenu.bringToFront'), shortcut: 'Ctrl+Alt+↑', onClick: () => st.bringToFront() },
-              { key: 'back', label: t('contextMenu.sendToBack'), shortcut: 'Ctrl+Alt+↓', onClick: () => st.sendToBack() },
+              { key: 'front', label: t('contextMenu.bringToFront'), icon: 'arrowUp', shortcut: 'Ctrl+Alt+↑', onClick: () => st.bringToFront() },
+              { key: 'back', label: t('contextMenu.sendToBack'), icon: 'arrowDown', shortcut: 'Ctrl+Alt+↓', onClick: () => st.sendToBack() },
             ],
           },
+          ...(hasMulti
+            ? [{
+                key: 'alignGroup',
+                label: lbl('对齐与等大', 'Align & Size'),
+                icon: 'alignLeft' as const,
+                children: [
+                  { key: 'al-left', label: lbl('左对齐', 'Align Left'), icon: 'alignLeft' as const, onClick: () => st.alignComponents('left') },
+                  { key: 'al-ch', label: lbl('水平居中', 'Center Horizontally'), icon: 'alignCenter' as const, onClick: () => st.alignComponents('center-h') },
+                  { key: 'al-right', label: lbl('右对齐', 'Align Right'), icon: 'alignRight' as const, onClick: () => st.alignComponents('right') },
+                  { type: 'divider' as const, key: 'al-d1' },
+                  { key: 'al-top', label: lbl('顶端对齐', 'Align Top'), icon: 'valignTop' as const, onClick: () => st.alignComponents('top') },
+                  { key: 'al-cv', label: lbl('垂直居中', 'Center Vertically'), icon: 'valignMiddle' as const, onClick: () => st.alignComponents('center-v') },
+                  { key: 'al-bottom', label: lbl('底端对齐', 'Align Bottom'), icon: 'valignBottom' as const, onClick: () => st.alignComponents('bottom') },
+                  { type: 'divider' as const, key: 'al-d2' },
+                  { key: 'sz-w', label: lbl('等宽', 'Same Width'), icon: 'colWidth' as const, onClick: () => st.sizeComponents('same-width') },
+                  { key: 'sz-h', label: lbl('等高', 'Same Height'), icon: 'colHeight' as const, onClick: () => st.sizeComponents('same-height') },
+                  { key: 'sz-b', label: lbl('相同尺寸', 'Same Size'), icon: 'compress' as const, onClick: () => st.sizeComponents('same-size') },
+                  ...(hasDist
+                    ? [
+                        { type: 'divider' as const, key: 'al-d3' },
+                        { key: 'dist-h', label: lbl('水平等距分布', 'Distribute Horizontally'), onClick: () => st.alignComponents('distribute-h') },
+                        { key: 'dist-v', label: lbl('垂直等距分布', 'Distribute Vertically'), onClick: () => st.alignComponents('distribute-v') },
+                      ]
+                    : []),
+                ],
+              }]
+            : []),
+          ...(selectedComp
+            ? [{
+                key: 'toggleLock',
+                label: selectedComp.locked ? lbl('解锁组件', 'Unlock Component') : lbl('锁定组件位置', 'Lock Component'),
+                icon: (selectedComp.locked ? 'unlock' : 'lock') as DesignerIconName,
+                onClick: () => st.updateSelectedComponentsBatch({ locked: !selectedComp.locked }),
+              }]
+            : []),
+          ...(selectedComp && page && bandIdForComp
+            ? [{
+                key: 'compEvents',
+                label: lbl('编辑脚本事件...', 'Edit Events...'),
+                icon: 'edit' as const,
+                onClick: () => openEventEditorDialog({
+                  ctx,
+                  targetType: 'component',
+                  events: selectedComp.events,
+                  dataContext: buildEventEditorDataContext(ctx.store.getState().template, { targetType: 'component', pageId: page.id, bandId: bandIdForComp, componentId: selectedComp.id }),
+                  onSave: events => ctx.store.getState().replaceComponentEvents(page.id, bandIdForComp, selectedComp.id, events as any),
+                }),
+              }]
+            : []),
           { type: 'divider', key: 'd2' },
-          { key: 'delete', label: t('contextMenu.delete'), shortcut: 'Del', disabled: !hasSelection, danger: true, onClick: () => st.deleteSelected() },
+          { key: 'delete', label: t('contextMenu.delete'), icon: 'delete', shortcut: 'Del', disabled: !hasSelection, danger: true, onClick: () => st.deleteSelected() },
         ];
 
     openFloatingMenu({ x, y, items, testId: 'designer-context-menu' });
@@ -448,16 +818,87 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
 
   const openBandContextMenu = (x: number, y: number, bandId: string) => {
     const t = ctx.t;
+    const isEn = ctx.getLocale() === 'en-US';
+    const lbl = (zh: string, en: string) => (isEn ? en : zh);
     const st = ctx.store.getState();
-    const pageId = st.currentPageId;
-    if (!pageId) return;
+    const page = getCurrentPage();
+    if (!page) return;
+    const bandIndex = page.bands.findIndex(b => b.id === bandId);
+    const band = page.bands[bandIndex];
+    if (!band) return;
+
+    const isConfigurable = band.type === 'data' || band.type === 'hierarchicalData' || band.type === 'groupHeader';
+    const isEnabled = band.behavior?.enabled !== false;
+
+    const insertAfterEntries: ContextMenuEntry[] = SUPPORTED_INSERT_BAND_TYPES.map((type: BandType) => ({
+      key: `after-${type}`,
+      label: t(BAND_LABEL_KEYS[type]),
+      onClick: () => st.insertBandAfter(page.id, bandId, type),
+    }));
+
     openFloatingMenu({
       x,
       y,
       testId: 'designer-band-context-menu',
       items: [
-        { key: 'duplicate', label: t('contextMenu.band.copy'), onClick: () => st.duplicateBandAfter(pageId, bandId) },
-        { key: 'delete', label: t('contextMenu.band.delete'), danger: true, onClick: () => st.deleteBand(pageId, bandId) },
+        ...(isConfigurable
+          ? [
+              { key: 'quickSetup', label: lbl('快速配置数据源/分组...', 'Quick Setup...'), icon: 'setting' as const, shortcut: '双击', onClick: () => openBandQuickWizard(band) },
+              { type: 'divider' as const, key: 'bd0' },
+            ]
+          : []),
+        { key: 'insertAfter', label: lbl('在下方插入带区', 'Insert Band Below'), icon: 'apartment', children: insertAfterEntries },
+        { key: 'moveUp', label: lbl('上移带区', 'Move Band Up'), icon: 'arrowUp', disabled: bandIndex <= 0, onClick: () => st.moveBand(page.id, bandId, bandIndex - 1) },
+        { key: 'moveDown', label: lbl('下移带区', 'Move Band Down'), icon: 'arrowDown', disabled: bandIndex >= page.bands.length - 1, onClick: () => st.moveBand(page.id, bandId, bandIndex + 1) },
+        { type: 'divider', key: 'bd1' },
+        { key: 'duplicate', label: t('contextMenu.band.copy'), icon: 'duplicate', onClick: () => st.duplicateBandAfter(page.id, bandId) },
+        {
+          key: 'fitHeight',
+          label: lbl('自适应内容高度', 'Fit Height to Content'),
+          icon: 'colHeight',
+          disabled: band.components.length === 0,
+          onClick: () => {
+            const maxBottom = band.components.reduce((max, c) => Math.max(max, c.y + c.height), 6);
+            st.resizeBand(page.id, bandId, Math.max(6, Math.round((maxBottom + 2) * 10) / 10), band.height);
+          },
+        },
+        {
+          key: 'toggleEnable',
+          label: isEnabled ? lbl('禁用此带区', 'Disable Band') : lbl('启用此带区', 'Enable Band'),
+          checked: isEnabled,
+          onClick: () => st.updateBand(page.id, bandId, {
+            behavior: {
+              printOn: 'allPages',
+              printIfEmpty: false,
+              printOnAllPages: false,
+              printAtBottom: false,
+              ...(band.behavior ?? {}),
+              enabled: !isEnabled,
+            },
+          }),
+        },
+        {
+          key: 'bandEvents',
+          label: lbl('编辑带区事件...', 'Edit Band Events...'),
+          icon: 'edit',
+          onClick: () => openEventEditorDialog({
+            ctx,
+            targetType: 'band',
+            events: band.events,
+            dataContext: buildEventEditorDataContext(ctx.store.getState().template, { targetType: 'band', pageId: page.id, bandId }),
+            onSave: events => ctx.store.getState().replaceBandEvents(page.id, bandId, events as any),
+          }),
+        },
+        { type: 'divider', key: 'bd2' },
+        {
+          key: 'clearBand',
+          label: lbl('清空带区内组件', 'Clear Band Components'),
+          icon: 'clear',
+          disabled: band.components.length === 0,
+          danger: true,
+          onClick: () => st.updateBand(page.id, bandId, { components: [] }),
+        },
+        { key: 'delete', label: t('contextMenu.band.delete'), icon: 'delete', danger: true, onClick: () => st.deleteBand(page.id, bandId) },
       ],
     });
   };
@@ -898,99 +1339,6 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
     stage.appendChild(buildRuler('horizontal', page.width, marginLeftPx * zoom, RULER_SIZE + 20, 0, zoom));
     stage.appendChild(buildRuler('vertical', page.height, marginTopPx * zoom, RULER_SIZE + 20, 0, zoom));
 
-    const openBandQuickWizard = (band: Band) => {
-      const isEn = ctx.getLocale() === 'en-US';
-      const lbl = (zh: string, en: string) => (isEn ? en : zh);
-      if (band.type !== 'data' && band.type !== 'hierarchicalData' && band.type !== 'groupHeader') return;
-      const form = h('div', { className: 'rd-ui-form' });
-      let nextDs = band.dataBand?.dataSourceId ?? band.dataSource ?? '';
-      let nextFilter = band.dataBand?.filterExpression ?? '';
-      let nextGroupExpr = band.group?.conditionExpression ?? band.groupField ?? '';
-      let nextGroupSort: 'none' | 'asc' | 'desc' = band.group?.sortDirection ?? 'none';
-
-      if (band.type === 'data' || band.type === 'hierarchicalData') {
-        const dsOptions = createArrayPathOptions(st.template.dataSources, st.dataSources, nextDs ? [nextDs] : []);
-        form.appendChild(
-          createFormItem(
-            lbl('数据源', 'Data Source'),
-            createSelect({
-              ariaLabel: lbl('数据源', 'Data Source'),
-              value: nextDs || undefined,
-              allowClear: true,
-              options: dsOptions,
-              onChange: v => { nextDs = v ?? ''; },
-            }),
-          ),
-        );
-        form.appendChild(
-          createFormItem(
-            lbl('过滤表达式', 'Filter Expression'),
-            createInput({
-              ariaLabel: lbl('过滤表达式', 'Filter Expression'),
-              value: nextFilter,
-              placeholder: 'e.g. amount > 100',
-              onChange: v => { nextFilter = v; },
-            }),
-          ),
-        );
-      } else {
-        form.appendChild(
-          createFormItem(
-            lbl('分组表达式', 'Group Expression'),
-            createInput({
-              ariaLabel: lbl('分组表达式', 'Group Expression'),
-              value: nextGroupExpr,
-              placeholder: 'e.g. category',
-              onChange: v => { nextGroupExpr = v; },
-            }),
-          ),
-        );
-        form.appendChild(
-          createFormItem(
-            lbl('分组排序', 'Group Sort'),
-            createSelect<'none' | 'asc' | 'desc'>({
-              ariaLabel: lbl('分组排序', 'Group Sort'),
-              value: nextGroupSort,
-              searchable: false,
-              options: [
-                { value: 'none', label: lbl('不排序', 'None') },
-                { value: 'asc', label: lbl('升序', 'Ascending') },
-                { value: 'desc', label: lbl('降序', 'Descending') },
-              ],
-              onChange: v => { if (v) nextGroupSort = v; },
-            }),
-          ),
-        );
-      }
-
-      const modal = openModal({
-        title: band.type === 'groupHeader' ? lbl('分组带快速配置', 'Group Band Setup') : lbl('数据带快速配置', 'Data Band Setup'),
-        width: 420,
-        body: form,
-        onClose: () => modal.close(),
-        footer: [
-          createButton({ label: lbl('取消', 'Cancel'), onClick: () => modal.close() }),
-          createButton({
-            label: lbl('确定', 'Apply'),
-            variant: 'primary',
-            onClick: () => {
-              if (band.type === 'groupHeader') {
-                ctx.store.getState().updateBand(page.id, band.id, {
-                  group: { ...(band.group ?? {}), conditionExpression: nextGroupExpr || undefined, sortDirection: nextGroupSort },
-                });
-              } else {
-                ctx.store.getState().updateBand(page.id, band.id, {
-                  dataSource: nextDs || undefined,
-                  dataBand: { ...(band.dataBand ?? {}), dataSourceId: nextDs || undefined, filterExpression: nextFilter || undefined },
-                });
-              }
-              modal.close();
-            },
-          }),
-        ],
-      });
-    };
-
     // Page paper
     const paper = h('div', {
       attrs: { 'data-page': page.id, 'data-testid': 'designer-page' },
@@ -1231,7 +1579,7 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
             st.selectComponents([tableId]);
             st.selectTableCell({ tableId, bandId, startRow: row, startColumn: column, endRow: row, endColumn: column });
             const tableComp = page.bands.find(b => b.id === bandId)?.components.find(c => c.id === tableId);
-            openComponentContextMenu(ev.clientX, ev.clientY, tableComp, { row, column });
+            openComponentContextMenu(ev.clientX, ev.clientY, tableComp, { row, column }, bandId);
             return;
           }
           if (compEl?.dataset.componentId) {
@@ -1239,11 +1587,26 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
             if (!st.selectedComponentIds.includes(compId)) {
               st.selectComponents([compId]);
             }
-            const comp = page.bands.flatMap(b => b.components).find(c => c.id === compId);
-            openComponentContextMenu(ev.clientX, ev.clientY, comp);
+            let foundBandId = '';
+            let comp: ReportComponent | undefined;
+            for (const b of page.bands) {
+              const hit = b.components.find(c => c.id === compId);
+              if (hit) { foundBandId = b.id; comp = hit; break; }
+            }
+            openComponentContextMenu(ev.clientX, ev.clientY, comp, undefined, foundBandId);
             return;
           }
-          openComponentContextMenu(ev.clientX, ev.clientY);
+          const bandWrapEl = target.closest('[data-band-id]') as HTMLElement | null;
+          const clickedBandId = bandWrapEl?.dataset.bandId ?? page.bands.find(b => b.type === 'data')?.id ?? page.bands[0]?.id ?? '';
+          const rect = paper.getBoundingClientRect();
+          const pageXMm = pxToMm(ev.clientX - rect.left, zoom);
+          const pageYMm = pxToMm(ev.clientY - rect.top, zoom);
+          const hitLayout = bandLayouts.find(item => item.band.id === clickedBandId);
+          const localXMm = Math.max(0, Math.round((pageXMm - (margins.left ?? 0)) * 10) / 10);
+          const localYMm = hitLayout
+            ? Math.max(0, Math.round((pageYMm - (margins.top ?? 0) - hitLayout.visualY - BAND_HEADER_MM) * 10) / 10)
+            : 4;
+          openComponentContextMenu(ev.clientX, ev.clientY, undefined, undefined, undefined, { bandId: clickedBandId, xMm: localXMm, yMm: localYMm });
         },
       },
     });

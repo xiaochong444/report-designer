@@ -126,7 +126,46 @@ export function createDesigner(container: HTMLElement, initialOptions: DesignerO
   const syncTemplateAndData = (forceTemplate = false) => {
     const dataSig = computeDataSignature(options.data);
     const baseDefs = options.template?.dataSources ?? store.getState().template.dataSources;
-    const runtimeDataSources = mergeInferredDataSources({ dataSources: baseDefs } as ReportTemplate, options.data).dataSources;
+    const inferredDefs = mergeInferredDataSources({ dataSources: baseDefs } as ReportTemplate, options.data).dataSources;
+    // Preserve Chinese field labels, explicit types, and calculatedColumns defined on named template dataSources
+    const labelMap = new Map<string, string>();
+    const typeMap = new Map<string, NonNullable<ReportTemplate['dataSources'][number]['fields']>[number]['type']>();
+    const preservedCalcs: NonNullable<ReportTemplate['dataSources'][number]['calculatedColumns']> = [];
+    for (const ds of baseDefs) {
+      for (const f of ds.fields ?? []) {
+        if (f.label) {
+          labelMap.set(f.name, f.label);
+          if (ds.id && ds.id !== 'root') labelMap.set(`${ds.id}.${f.name}`, f.label);
+        }
+        if (f.type) {
+          typeMap.set(f.name, f.type);
+          if (ds.id && ds.id !== 'root') typeMap.set(`${ds.id}.${f.name}`, f.type);
+        }
+      }
+      if (ds.calculatedColumns?.length) {
+        for (const col of ds.calculatedColumns) {
+          if (!preservedCalcs.some(c => c.id === col.id || c.name === col.name)) {
+            preservedCalcs.push({ ...col });
+          }
+        }
+      }
+    }
+    const runtimeDataSources = inferredDefs.map((ds, idx) => ({
+      ...ds,
+      fields: (ds.fields ?? []).map(f => ({
+        ...f,
+        label: f.label || labelMap.get(f.name),
+        type: typeMap.get(f.name) ?? f.type,
+      })),
+      ...(idx === 0 && preservedCalcs.length > 0
+        ? {
+            calculatedColumns: [
+              ...(ds.calculatedColumns ?? []),
+              ...preservedCalcs.filter(c => !(ds.calculatedColumns ?? []).some(e => e.id === c.id || e.name === c.name)),
+            ],
+          }
+        : {}),
+    }));
 
     if (options.template && (forceTemplate || loadedTemplateId !== options.template.id || loadedDataSignature !== dataSig)) {
       loadedTemplateId = options.template.id;

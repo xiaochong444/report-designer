@@ -144,7 +144,7 @@ export function createFontEditor(options: FontEditorOptions): HTMLDivElement {
         }),
       );
     }
-    form.appendChild(createFormItem('', row));
+    form.appendChild(createFormItem(labels.bold === 'Bold' ? 'Style' : '字形', row));
   }
 
   return form;

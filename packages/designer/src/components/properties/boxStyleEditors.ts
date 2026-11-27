@@ -280,7 +280,7 @@ export function createBorderEditor(options: {
 
   const sidesRow = h('div', {
     attrs: { 'data-testid': 'border-editor-sides' },
-    style: { display: 'flex', flexWrap: 'nowrap', gap: 8, alignItems: 'center', whiteSpace: 'nowrap' },
+    className: 'rd-border-sides-grid',
   });
   for (const side of SIDE_ORDER) {
     sidesRow.appendChild(
@@ -296,19 +296,19 @@ export function createBorderEditor(options: {
   root.appendChild(createFormItem(labels.sides, sidesRow));
 
   if (labels.sideHint) {
-    root.appendChild(h('div', { text: labels.sideHint, style: { color: '#6b7280', fontSize: 11 } }));
+    root.appendChild(h('div', { text: labels.sideHint, className: 'rd-prop-hint' }));
   }
 
   const previewBorder = effectiveBorder;
   const previewValue = previewBorder.style !== 'none' && previewBorder.width > 0
     ? `${previewBorder.width}mm ${previewBorder.style} ${previewBorder.color}`
-    : '1px solid #eee';
-  const preview = h('div', { style: { width: 60, height: 36, margin: '6px auto 0' } });
+    : '1px dashed #cbd5e1';
+  const preview = h('div', { className: 'rd-border-preview-box' });
   applyStyles(preview, {
-    borderTop: previewBorder.sides.top ? previewValue : '1px solid #eee',
-    borderRight: previewBorder.sides.right ? previewValue : '1px solid #eee',
-    borderBottom: previewBorder.sides.bottom ? previewValue : '1px solid #eee',
-    borderLeft: previewBorder.sides.left ? previewValue : '1px solid #eee',
+    borderTop: previewBorder.sides.top ? previewValue : '1px dashed #e2e8f0',
+    borderRight: previewBorder.sides.right ? previewValue : '1px dashed #e2e8f0',
+    borderBottom: previewBorder.sides.bottom ? previewValue : '1px dashed #e2e8f0',
+    borderLeft: previewBorder.sides.left ? previewValue : '1px dashed #e2e8f0',
   });
   root.appendChild(preview);
 
@@ -346,9 +346,7 @@ export function createPaddingEditor(options: {
     onChange(Object.keys(padding).length > 0 ? (padding as Padding) : undefined);
   };
 
-  const root = h('div', { className: 'rd-ui-form' });
-  root.appendChild(h('div', { text: labels.title, style: { fontSize: 12, color: '#6b7280', fontWeight: 600 } }));
-
+  const grid = h('div', { className: 'rd-prop-quad-grid' });
   const fields: Array<{ key: keyof Padding; label: string; aria: string }> = [
     { key: 'top', label: labels.top, aria: labels.ariaTop },
     { key: 'right', label: labels.right, aria: labels.ariaRight },
@@ -357,9 +355,11 @@ export function createPaddingEditor(options: {
   ];
 
   for (const field of fields) {
-    root.appendChild(
-      createFormItem(
-        field.label,
+    grid.appendChild(
+      h(
+        'div',
+        { className: 'rd-prop-compact-cell' },
+        h('span', { className: 'rd-prop-compact-tag', text: field.label }),
         createNumberInput({
           ariaLabel: field.aria,
           value: value?.[field.key] == null ? undefined : formatValue(value[field.key]),
@@ -371,5 +371,6 @@ export function createPaddingEditor(options: {
       ),
     );
   }
-  return root;
+
+  return createFormItem(labels.title, grid, { vertical: true });
 }

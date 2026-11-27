@@ -55,6 +55,70 @@ const STANDARD_HIDDEN_SECTIONS = new Set([
   'interaction',
 ]);
 
+const COMPONENT_TYPE_LABELS: Record<string, [string, string]> = {
+  text: ['文本框', 'Text'],
+  richtext: ['富文本', 'RichText'],
+  image: ['图片', 'Image'],
+  table: ['表格', 'Table'],
+  crosstab: ['交叉表', 'CrossTab'],
+  chart: ['图表', 'Chart'],
+  sparkline: ['迷你图', 'Sparkline'],
+  gauge: ['仪表盘', 'Gauge'],
+  barcode: ['条形码', 'Barcode'],
+  qrcode: ['二维码', 'QRCode'],
+  checkbox: ['复选框', 'CheckBox'],
+  pagenumber: ['页码', 'PageNumber'],
+  datetime: ['日期时间', 'DateTime'],
+  line: ['线条', 'Line'],
+  shape: ['形状', 'Shape'],
+  panel: ['面板', 'Panel'],
+  subreport: ['子报表', 'Subreport'],
+};
+
+const PROPERTY_HELP_ZH: Record<string, string> = {
+  '名称': '组件或带区的唯一标识名称，可在脚本事件与表达式中引用。',
+  '坐标': '组件相对于所属带区左上角的 X / Y 定位坐标。',
+  '尺寸': '组件的宽度与高度，按当前报表单位（mm / cm）计量。',
+  '变换': '设置组件的旋转角度（°）以及视觉不透明度（0 ~ 1）。',
+  '层级与锁定': '调整叠加前后顺序（Z-Order），锁定后可防止画布误拖拽或缩放。',
+  '可见条件': '填写布尔表达式（如 {status} == "已审核"），为 false 时自动隐藏。',
+  '文本内容': '支持静态文字、字段 {field} 及内置函数，点击右侧按钮可打开表达式编辑器。',
+  '自动增高': '开启后文本内容超出高度时自动向下撑高组件与所在带区。',
+  '自动收缩': '开启后当内容较短时自动收紧多余空白高度。',
+  '自动缩小适应': '文本超出固定宽度或高度时自动按比例缩小字号，避免被截断。',
+  '重复值处理': '相邻数据行文本完全相同时，可选择「合并重复项」纵向合并或「隐藏重复项」。',
+  '行高倍数': '控制多行文本的行距倍数，默认 1.2。',
+  '字间距': '调整字符之间的额外间距（px）。',
+  '文本样式': '绑定全局样式库中的复用样式，修改样式可批量同步全报表。',
+  '条件格式': '根据运行时数据条件动态变更字体颜色、加粗或背景高亮。',
+  '绑定模式': '「固定表格」按静态结构输出；「明细数据绑定」可按数据源自动循环扩展行。',
+  '数据源': '绑定 JSON 数组数据源路径，驱动数据带或交叉表/迷你图循环渲染。',
+  '主数据带': '指定上级主数据带，实现主从嵌套明细（Master-Detail）输出。',
+  '主从关系': '关联字典中定义的主外键关系，自动按主行过滤对应明细子行。',
+  '排序规则': '配置多级排序字段及升序/降序，决定数据行渲染顺序。',
+  '无限长页': '开启后页面高度随内容自动延展且不强制分页，适合热敏小票或连续表单。',
+  '双遍渲染': '第一遍预计算总页数与汇总值，第二遍回填 {TotalPages}/{TotalPageCount}。',
+  '快速预设': '一键切换常用边框组合（全框 / 底边 / 无边框），下方可细调各边与线宽。',
+  '应用边': '分别控制上、右、下、左四条边的显示与隐藏。',
+  '内边距': '控制内容区域与组件边框之间的上/右/下/左留白距离。',
+  '页边距': '控制打印纸张四边不可打印留白距离，影响内容区可用宽度。',
+  '打印条件表达式': '控制组件仅在满足条件时打印输出，支持访问当前行字段与参数。',
+  '目录书签表达式': '生成预览器左侧「书签目录」导航节点，点击可直接跳转到对应页。',
+  '下钻目标页 ID': '配置交互点击时跳转或触发下钻回调的目标页面标识。',
+};
+
+function resolvePropertyHelp(labelText: string, isEn: boolean): { title: string; desc: string } {
+  const clean = labelText.replace(/\s*\([^)]*\)\s*/g, '').trim();
+  if (!isEn) {
+    if (PROPERTY_HELP_ZH[clean]) return { title: clean, desc: PROPERTY_HELP_ZH[clean] };
+    for (const [k, v] of Object.entries(PROPERTY_HELP_ZH)) {
+      if (clean.includes(k) || k.includes(clean)) return { title: clean, desc: v };
+    }
+    return { title: clean || '属性说明', desc: '调整当前选中对象的配置项；修改自动进入撤销栈，支持 Ctrl+Z 撤销。' };
+  }
+  return { title: clean || 'Property Info', desc: 'Configure the selected object property. All changes support Undo/Redo (Ctrl+Z).' };
+}
+
 export function createDesignerPropertyPanel(
   ctx: DesignerContext,
   initialOptions: DesignerPropertyPanelOptions = {},
@@ -81,9 +145,27 @@ export function createDesignerPropertyPanel(
   inspectorBar.append(objectSelectorHost, toolbarRow);
 
   const bodyEl = h('div', { className: 'rd-property-grid-body' });
+  const helpTitleEl = h('div', { className: 'rd-property-help-title', text: '属性说明' });
+  const helpDescEl = h('div', { className: 'rd-property-help-desc', text: '悬停或聚焦任意属性项可查看说明；所有修改均支持 Ctrl+Z 撤销。' });
+  const helpBar = h('div', { className: 'rd-property-help-bar', attrs: { 'data-testid': 'property-help-bar' } }, helpTitleEl, helpDescEl);
+
   root.appendChild(titleEl);
   root.appendChild(inspectorBar);
   root.appendChild(bodyEl);
+  root.appendChild(helpBar);
+
+  const updateHelpFromTarget = (target: EventTarget | null) => {
+    if (!(target instanceof HTMLElement)) return;
+    const item = target.closest('.rd-ui-form-item') as HTMLElement | null;
+    if (!item) return;
+    const lblText = item.querySelector('.rd-ui-form-label')?.textContent?.trim() ?? '';
+    if (!lblText) return;
+    const info = resolvePropertyHelp(lblText, ctx.getLocale() === 'en-US');
+    helpTitleEl.textContent = info.title;
+    helpDescEl.textContent = info.desc;
+  };
+  disposables.on(bodyEl, 'mouseover', ev => updateHelpFromTarget(ev.target));
+  disposables.on(bodyEl, 'focusin', ev => updateHelpFromTarget(ev.target));
 
   // Persistent search input so typing never loses focus
   const searchInput = createInput({
@@ -175,16 +257,18 @@ export function createDesignerPropertyPanel(
       searchInput.value = currentSearch;
     }
 
-    // Object selector options
+    // Object selector options with clean localized type names
     const objOptions: Array<{ value: string; label: string }> = [];
     if (page) {
-      objOptions.push({ value: `page:${page.id}`, label: `📄 ${page.name || (isEn ? 'Page' : '页面')}` });
+      objOptions.push({ value: `page:${page.id}`, label: `${isEn ? 'Page' : '页面'} · ${page.name || (isEn ? 'Page 1' : '页面 1')}` });
       page.bands.forEach((band, idx) => {
         const bLabel = getBandDisplayName(band, idx + 1);
-        objOptions.push({ value: `band:${band.id}`, label: `▬ ${bLabel}` });
+        objOptions.push({ value: `band:${band.id}`, label: `${isEn ? 'Band' : '带区'} · ${bLabel}` });
         for (const comp of band.components) {
           const cName = comp.name || `${getComponentNamePrefix(comp.type)}${comp.id.slice(0, 4)}`;
-          objOptions.push({ value: `comp:${comp.id}`, label: `  ▪ ${cName} (${comp.type})` });
+          const typePair = COMPONENT_TYPE_LABELS[comp.type];
+          const typeLabel = typePair ? (isEn ? typePair[1] : typePair[0]) : comp.type;
+          objOptions.push({ value: `comp:${comp.id}`, label: `  ${typeLabel} · ${cName}` });
         }
       });
     }
@@ -582,8 +666,27 @@ export function createDesignerPropertyPanel(
         }),
       ),
     );
-    pageForm.appendChild(createFormItem(t('pageSettings.width'), createNumberInput({ ariaLabel: t('pageSettings.width'), value: formatUnitValue(page.width, unit), step, onChange: v => updatePage({ width: parseUnitValue(v, unit, page.width) }) })));
-    pageForm.appendChild(createFormItem(t('pageSettings.height'), createNumberInput({ ariaLabel: t('pageSettings.height'), value: formatUnitValue(page.height, unit), step, onChange: v => updatePage({ height: parseUnitValue(v, unit, page.height) }) })));
+    pageForm.appendChild(
+      createFormItem(
+        isEn ? `Size (${unit})` : `纸张尺寸 (${unit})`,
+        h(
+          'div',
+          { className: 'rd-prop-pair-grid' },
+          h(
+            'div',
+            { className: 'rd-prop-compact-cell' },
+            h('span', { className: 'rd-prop-compact-tag', text: isEn ? 'W' : '宽' }),
+            createNumberInput({ ariaLabel: t('pageSettings.width'), value: formatUnitValue(page.width, unit), step, onChange: v => updatePage({ width: parseUnitValue(v, unit, page.width) }) }),
+          ),
+          h(
+            'div',
+            { className: 'rd-prop-compact-cell' },
+            h('span', { className: 'rd-prop-compact-tag', text: isEn ? 'H' : '高' }),
+            createNumberInput({ ariaLabel: t('pageSettings.height'), value: formatUnitValue(page.height, unit), step, onChange: v => updatePage({ height: parseUnitValue(v, unit, page.height) }) }),
+          ),
+        ),
+      ),
+    );
     pageForm.appendChild(
       createFormItem(
         isEn ? 'Unlimited Height' : '无限长页 (小票模式)',
@@ -606,11 +709,14 @@ export function createDesignerPropertyPanel(
     );
 
     const marginsForm = h('div', { className: 'rd-ui-form' });
+    const marginsGrid = h('div', { className: 'rd-prop-quad-grid' });
     for (const side of ['top', 'right', 'bottom', 'left'] as Array<keyof Margins>) {
       const lbl = t(`pageSettings.${side}` as const);
-      marginsForm.appendChild(
-        createFormItem(
-          lbl,
+      marginsGrid.appendChild(
+        h(
+          'div',
+          { className: 'rd-prop-compact-cell' },
+          h('span', { className: 'rd-prop-compact-tag', text: lbl }),
           createNumberInput({
             ariaLabel: lbl,
             value: formatUnitValue(page.margins[side], unit),
@@ -621,6 +727,7 @@ export function createDesignerPropertyPanel(
         ),
       );
     }
+    marginsForm.appendChild(createFormItem(isEn ? `Margins (${unit})` : `页边距 (${unit})`, marginsGrid, { vertical: true }));
 
     const wmForm = h('div', { className: 'rd-ui-form' });
     wmForm.appendChild(createFormItem(t('pageSettings.watermarkEnabled'), createSwitch({ ariaLabel: t('pageSettings.watermarkEnabled'), checked: watermark.enabled, onChange: enabled => updatePage({ watermark: { ...watermark, enabled } }) })));
