@@ -2,7 +2,9 @@
   "extends": "./tsconfig.base.json",
   "references": [
     { "path": "packages/core" },
+    { "path": "packages/viewer" },
     { "path": "packages/designer" },
-    { "path": "packages/viewer" }
+    { "path": "packages/react" },
+    { "path": "packages/vue" }
   ]
 }

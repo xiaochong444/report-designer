@@ -3,13 +3,21 @@ import { installBrowserTextMetrics } from './renderers/text-metrics';
 // 消费方可能直接调用 core 的 renderReport（如自行组装打印文档），入口装一次度量器即可全覆盖。
 installBrowserTextMetrics();
 
-export { Viewer } from './components/Viewer';
-export { ViewerToolbar } from './components/ViewerToolbar';
-export { EventLogPanel } from './components/EventLogPanel';
+export { createViewer, mountViewer } from './components/viewer';
+export type { ViewerInstance, ViewerOptions, ViewerStateSnapshot } from './components/viewer';
+export { createViewerToolbar } from './components/viewerToolbar';
+export type { ViewerToolbarInstance, ViewerToolbarOptions } from './components/viewerToolbar';
+export { createEventLogPanel } from './components/eventLogPanel';
+export type { EventLogPanelInstance, EventLogPanelOptions } from './components/eventLogPanel';
+export { createRenderDocumentView, renderDocumentToDom } from './renderers/dom/renderDocumentView';
+export type { RenderDocumentViewInstance, RenderDocumentViewOptions, RenderedDocumentDom } from './renderers/dom/renderDocumentView';
+export { MM_TO_PX, renderComponentToDom, toAbsoluteStyle } from './renderers/dom/renderComponent';
+export type { CssStyleMap, RenderComponentDomOptions } from './renderers/dom/renderComponent';
+export { ensureViewerStyles, VIEWER_BASE_CSS } from './styles/inject-styles';
+export { installBrowserTextMetrics } from './renderers/text-metrics';
+export { ensureReportFontsLoaded } from './renderers/font-loading';
 export { exportToPDF, printReport, downloadPDF } from './export';
 export { buildChromePrintRequest, printRenderDocumentWithChromeExtension, sendChromePrintRequest } from './print/chrome-extension-print';
-export { RenderDocumentView } from './renderers/dom/RenderDocumentView';
-export { RenderComponent } from './renderers/dom/renderComponent';
 export { exportRenderDocumentToPDF } from './export/pdf/export-render-document';
 export { buildPrintHtml, printRenderDocument } from './print/print-frame';
 export { BARCODE_FORMATS, QR_CODE_FORMATS, renderCodeSymbolSvg } from './code-symbols';

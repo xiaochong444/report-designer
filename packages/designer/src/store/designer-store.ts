@@ -1,7 +1,8 @@
-import { create } from 'zustand';
+import { createVanillaStore, type VanillaStore } from './vanilla-store';
 import type {
   Band,
   BandType,
+  BorderConfig,
   BandEventName,
   ComponentEventName,
   ConditionalFormat,
@@ -42,6 +43,7 @@ import {
   syncTextComponentStyle,
 } from '../text-style-application';
 import {
+  applyBorderToTableAndCells,
   clearTableCell,
   clearTableCellStyle,
   copyTableCellStyle,
@@ -58,6 +60,7 @@ import {
   setTableStructure,
   splitTableCell,
   normalizeTable,
+  resolveTableCellStyle,
   updateTableRow,
   type TableCellStyleClipboard,
   type TableRowUpdate,
@@ -177,6 +180,7 @@ export interface DesignerState {
   resizeSelectedBy: (dw: number, dh: number) => void;
   toggleSelectedFontStyle: (style: 'bold' | 'italic' | 'underline' | 'strikethrough') => void;
   updateSelectedTable: (updates: Parameters<typeof setTableStructure>[1]) => void;
+  applySelectedTableBorder: (border: BorderConfig | undefined, options?: { showBorder?: boolean; clearCellOverrides?: boolean }) => void;
   updateSelectedTableRow: (updates: TableRowUpdate) => void;
   updateSelectedTableCell: (updates: Partial<TableCell>) => void;
   setSelectedTableCellWidth: (row: number, column: number, width: number | undefined) => void;
@@ -219,12 +223,16 @@ export interface DesignerState {
   setPageSettings: (pageId: string, settings: Partial<Page>) => void;
 
   // Font / text helpers (for toolbar)
+  setFontFamily: (family: string) => void;
   setFontBold: (bold: boolean) => void;
   setFontSize: (size: number) => void;
+  setFontColor: (color: string) => void;
+  setBackgroundColor: (color: string | undefined) => void;
   setTextAlign: (align: 'left' | 'center' | 'right') => void;
   setBorderAll: (enabled: boolean) => void;
   getSelectedFont: () => { family?: string; size?: number; bold?: boolean; italic?: boolean; underline?: boolean; strikethrough?: boolean; color?: string } | null;
   getSelectedTextAlign: () => ('left' | 'center' | 'right') | null;
+  getSelectedBackgroundColor: () => string | null;
 }
 
 const DEFAULT_PAGE_WIDTH = 210; // A4
@@ -331,7 +339,13 @@ if (!CommandDispatcher.isAllowed(MOVE_COMPONENT_TO_BAND_COMMAND)) {
   );
 }
 
-export const useDesignerStore = create<DesignerState>((set, get) => {
+export type DesignerStore = VanillaStore<DesignerState>;
+
+export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerStore {
+  const seedTemplate = ensureTemplateComponentNames(
+    ensureTemplateBandNames(initialTemplate ? normalizeTemplate(initialTemplate) : createDefaultTemplate()),
+  );
+  return createVanillaStore<DesignerState>((set, get) => {
   const dispatcher = new CommandDispatcher();
   const updateSelectedTableComponents = (updater: (table: TableComponent) => TableComponent) => {
     const { template, currentPageId, selectedComponentIds, dispatcher } = get();
@@ -407,9 +421,91 @@ export const useDesignerStore = create<DesignerState>((set, get) => {
     set({ template: nextTemplate });
   };
 
+  const getSelectedTableCellContext = () => {
+    const { template, currentPageId, selectedTableCell } = get();
+    if (!selectedTableCell) return null;
+    const normalizedSel = normalizeTableCellSelection(selectedTableCell);
+    const band = findBand(template, currentPageId, normalizedSel.bandId);
+    const comp = band?.components.find(item => item.id === normalizedSel.tableId);
+    if (!comp || comp.type !== 'table') return null;
+    const table = normalizeTable(comp as TableComponent);
+    const row = table.rows?.[normalizedSel.startRow];
+    const cell = row?.cells[normalizedSel.startColumn];
+    if (!row || !cell) return null;
+    return {
+      selection: normalizedSel,
+      table,
+      row,
+      cell,
+      style: resolveTableCellStyle(table, row, cell),
+    };
+  };
+
+  const updateSelectedTableCellFont = (
+    updater: (currentFont: NonNullable<TableCell['font']>) => NonNullable<TableCell['font']>,
+  ): boolean => {
+    const { template, currentPageId, selectedTableCell, dispatcher } = get();
+    if (!selectedTableCell) return false;
+    const normalizedSel = normalizeTableCellSelection(selectedTableCell);
+    const band = findBand(template, currentPageId, normalizedSel.bandId);
+    const comp = band?.components.find(item => item.id === normalizedSel.tableId);
+    if (!comp || comp.type !== 'table') return false;
+    const table = normalizeTable(comp as TableComponent);
+    const rows = (table.rows ?? []).map((row, rowIndex) => ({
+      ...row,
+      cells: row.cells.map((cell, columnIndex) => {
+        const inRange = rowIndex >= normalizedSel.startRow
+          && rowIndex <= normalizedSel.endRow
+          && columnIndex >= normalizedSel.startColumn
+          && columnIndex <= normalizedSel.endColumn;
+        if (!inRange) return cell;
+        const resolvedFont = resolveTableCellStyle(table, row, cell).font;
+        const baseFont = {
+          family: 'Microsoft YaHei',
+          size: 10,
+          bold: false,
+          italic: false,
+          underline: false,
+          strikethrough: false,
+          color: '#000000',
+          ...(resolvedFont ?? {}),
+          ...(cell.font ?? {}),
+        };
+        return { ...cell, font: updater(baseFont) };
+      }),
+    }));
+    const nextTable = normalizeTable({ ...table, rows });
+    if (JSON.stringify(nextTable) === JSON.stringify(comp)) return true;
+    const nextTemplate = dispatcher.execute(template, {
+      type: 'update-component',
+      payload: {
+        pageId: currentPageId,
+        bandId: normalizedSel.bandId,
+        componentId: normalizedSel.tableId,
+        updates: tableHistorySnapshot(nextTable),
+        previous: tableHistorySnapshot(comp as TableComponent),
+      },
+      execute: () => template,
+      undo: () => template,
+    });
+    set({ template: nextTemplate });
+    return true;
+  };
+
+  const defaultFontForComponent = (comp: ReportComponent) => ({
+    family: 'Microsoft YaHei',
+    size: 10,
+    bold: false,
+    italic: false,
+    underline: false,
+    strikethrough: false,
+    color: '#000000',
+    ...((comp as any).font ?? {}),
+  });
+
   return {
-    template: ensureTemplateComponentNames(ensureTemplateBandNames(createDefaultTemplate())),
-    currentPageId: '',
+    template: seedTemplate,
+    currentPageId: seedTemplate.pages[0]?.id || '',
     mode: 'design',
     textStyleLibraryOpen: false,
   conditionalFormatLibraryOpen: false,
@@ -1243,21 +1339,32 @@ export const useDesignerStore = create<DesignerState>((set, get) => {
   },
 
   toggleSelectedFontStyle: (style) => {
+    const cellCtx = getSelectedTableCellContext();
+    if (cellCtx) {
+      const nextValue = !cellCtx.style.font?.[style];
+      updateSelectedTableCellFont(font => ({ ...font, [style]: nextValue }));
+      return;
+    }
     const { template, currentPageId, selectedComponentIds } = get();
     const newTemplate = mapSelectedComponents(template, currentPageId, selectedComponentIds, comp => {
       const font = (comp as any).font;
-      if (!font) return comp;
-      const fontUpdates = { [style]: !font[style] };
+      if (!font && comp.type !== 'table') return comp;
+      const base = defaultFontForComponent(comp);
+      const fontUpdates = { [style]: !base[style] };
       if (isTextComponent(comp)) {
         return applyLocalTextComponentUpdates(comp, { font: fontUpdates });
       }
-      return { ...comp, font: { ...font, ...fontUpdates } };
+      return { ...comp, font: { ...base, ...fontUpdates } };
     });
     set({ template: newTemplate });
   },
 
   updateSelectedTable: (updates) => {
     updateSelectedTableComponents(table => setTableStructure(table, updates));
+  },
+
+  applySelectedTableBorder: (border, options) => {
+    updateSelectedTableComponents(table => applyBorderToTableAndCells(table, border, options));
   },
 
   updateSelectedTableRow: (updates) => {
@@ -1576,36 +1683,89 @@ export const useDesignerStore = create<DesignerState>((set, get) => {
     set({ template: newTemplate });
   },
 
-  setFontBold: (bold) => {
+  setFontFamily: (family) => {
+    if (updateSelectedTableCellFont(font => ({ ...font, family }))) return;
     const { template, currentPageId, selectedComponentIds } = get();
     const newTemplate = mapSelectedComponents(template, currentPageId, selectedComponentIds, comp => {
       const font = (comp as any).font;
-      if (!font) return comp;
+      if (!font && comp.type !== 'table') return comp;
+      if (isTextComponent(comp)) {
+        return applyLocalTextComponentUpdates(comp, { font: { family } });
+      }
+      return { ...comp, font: { ...defaultFontForComponent(comp), family } };
+    });
+    set({ template: newTemplate });
+  },
+
+  setFontBold: (bold) => {
+    if (updateSelectedTableCellFont(font => ({ ...font, bold }))) return;
+    const { template, currentPageId, selectedComponentIds } = get();
+    const newTemplate = mapSelectedComponents(template, currentPageId, selectedComponentIds, comp => {
+      const font = (comp as any).font;
+      if (!font && comp.type !== 'table') return comp;
       if (isTextComponent(comp)) {
         return applyLocalTextComponentUpdates(comp, { font: { bold } });
       }
-      return { ...comp, font: { ...font, bold } };
+      return { ...comp, font: { ...defaultFontForComponent(comp), bold } };
     });
     set({ template: newTemplate });
   },
 
   setFontSize: (size) => {
+    if (updateSelectedTableCellFont(font => ({ ...font, size }))) return;
     const { template, currentPageId, selectedComponentIds } = get();
     const newTemplate = mapSelectedComponents(template, currentPageId, selectedComponentIds, comp => {
       const font = (comp as any).font;
-      if (!font) return comp;
+      if (!font && comp.type !== 'table') return comp;
       if (isTextComponent(comp)) {
         return applyLocalTextComponentUpdates(comp, { font: { size } });
       }
-      return { ...comp, font: { ...font, size } };
+      return { ...comp, font: { ...defaultFontForComponent(comp), size } };
+    });
+    set({ template: newTemplate });
+  },
+
+  setFontColor: (color) => {
+    if (updateSelectedTableCellFont(font => ({ ...font, color }))) return;
+    const { template, currentPageId, selectedComponentIds } = get();
+    const newTemplate = mapSelectedComponents(template, currentPageId, selectedComponentIds, comp => {
+      const font = (comp as any).font;
+      if (!font && comp.type !== 'table') return comp;
+      if (isTextComponent(comp)) {
+        return applyLocalTextComponentUpdates(comp, { font: { color } });
+      }
+      return { ...comp, font: { ...defaultFontForComponent(comp), color } };
+    });
+    set({ template: newTemplate });
+  },
+
+  setBackgroundColor: (color) => {
+    if (get().selectedTableCell) {
+      updateSelectedTableCellComponent({ backgroundColor: color || undefined });
+      return;
+    }
+    const { template, currentPageId, selectedComponentIds } = get();
+    const newTemplate = mapSelectedComponents(template, currentPageId, selectedComponentIds, comp => {
+      if (comp.type === 'line') return comp;
+      if (comp.type === 'shape') {
+        return { ...comp, fillColor: color || 'transparent' };
+      }
+      if (isTextComponent(comp)) {
+        return applyLocalTextComponentUpdates(comp, { backgroundColor: color || undefined });
+      }
+      return { ...comp, backgroundColor: color || undefined };
     });
     set({ template: newTemplate });
   },
 
   setTextAlign: (align) => {
+    if (get().selectedTableCell) {
+      updateSelectedTableCellComponent({ textAlign: align });
+      return;
+    }
     const { template, currentPageId, selectedComponentIds } = get();
     const newTemplate = mapSelectedComponents(template, currentPageId, selectedComponentIds, comp => {
-      if ((comp as any).textAlign === undefined) return comp;
+      if ((comp as any).textAlign === undefined && comp.type !== 'table') return comp;
       if (isTextComponent(comp)) {
         return applyLocalTextComponentUpdates(comp, { textAlign: align });
       }
@@ -1615,13 +1775,50 @@ export const useDesignerStore = create<DesignerState>((set, get) => {
   },
 
   setBorderAll: (enabled) => {
+    const cellCtx = getSelectedTableCellContext();
+    if (cellCtx) {
+      const prevBorder = cellCtx.cell.border ?? cellCtx.style.border;
+      const nextBorder: BorderConfig = enabled
+        ? {
+            style: prevBorder?.style && prevBorder.style !== 'none' ? prevBorder.style : 'solid',
+            width: prevBorder?.width && prevBorder.width > 0 ? prevBorder.width : 0.2,
+            color: prevBorder?.color || '#333333',
+            sides: { top: true, right: true, bottom: true, left: true },
+          }
+        : {
+            style: 'none',
+            width: 0,
+            color: prevBorder?.color || '#333333',
+            sides: { top: false, right: false, bottom: false, left: false },
+          };
+      updateSelectedTableCellComponent({ border: nextBorder });
+      return;
+    }
     const { template, currentPageId, selectedComponentIds } = get();
     const newTemplate = mapSelectedComponents(template, currentPageId, selectedComponentIds, comp => {
-      const border = (comp as any).border;
-      if (!border) return comp;
-      const borderUpdates = {
-        style: enabled ? 'solid' : 'none',
-        width: enabled ? (border.width || 0.2) : 0,
+      if (comp.type === 'line' || comp.type === 'shape') return comp;
+      if (comp.type === 'table') {
+        const prevBorder = comp.border;
+        const nextBorder: BorderConfig = enabled
+          ? {
+              style: prevBorder?.style && prevBorder.style !== 'none' ? prevBorder.style : 'solid',
+              width: prevBorder?.width && prevBorder.width > 0 ? prevBorder.width : 0.2,
+              color: prevBorder?.color || '#333333',
+              sides: { top: true, right: true, bottom: true, left: true },
+            }
+          : {
+              style: 'none',
+              width: 0,
+              color: prevBorder?.color || '#333333',
+              sides: { top: false, right: false, bottom: false, left: false },
+            };
+        return applyBorderToTableAndCells(comp as TableComponent, nextBorder, { showBorder: enabled, clearCellOverrides: true });
+      }
+      const border = (comp as any).border as BorderConfig | undefined;
+      const borderUpdates: BorderConfig = {
+        style: enabled ? (border?.style && border.style !== 'none' ? border.style : 'solid') : 'none',
+        width: enabled ? (border?.width && border.width > 0 ? border.width : 0.2) : 0,
+        color: border?.color || '#000000',
         sides: { top: enabled, right: enabled, bottom: enabled, left: enabled },
       };
       if (isTextComponent(comp)) {
@@ -1629,25 +1826,39 @@ export const useDesignerStore = create<DesignerState>((set, get) => {
       }
       return {
         ...comp,
-        border: {
-          ...border,
-          ...borderUpdates,
-        },
+        border: borderUpdates,
       };
     });
     set({ template: newTemplate });
   },
 
   getSelectedFont: () => {
+    const cellCtx = getSelectedTableCellContext();
+    if (cellCtx) {
+      const f = cellCtx.style.font;
+      return {
+        family: f?.family ?? 'Microsoft YaHei',
+        size: f?.size ?? 10,
+        bold: f?.bold ?? false,
+        italic: f?.italic ?? false,
+        underline: f?.underline ?? false,
+        strikethrough: f?.strikethrough ?? false,
+        color: f?.color ?? '#000000',
+      };
+    }
     const { template, currentPageId, selectedComponentIds } = get();
     if (selectedComponentIds.length !== 1) return null;
     const page = template.pages.find(p => p.id === currentPageId);
     if (!page) return null;
     for (const band of page.bands) {
-      for (const comp of band.components) {
-        if (selectedComponentIds.includes(comp.id) && (comp as any).font) {
+      const comp = findComponentInTree(band.components, selectedComponentIds[0]);
+      if (comp) {
+        if ((comp as any).font) {
           const f = (comp as any).font;
           return { family: f.family, size: f.size, bold: f.bold, italic: f.italic, underline: f.underline, strikethrough: f.strikethrough, color: f.color };
+        }
+        if (comp.type === 'table') {
+          return { family: 'Microsoft YaHei', size: 10, bold: false, italic: false, underline: false, strikethrough: false, color: '#000000' };
         }
       }
     }
@@ -1655,21 +1866,52 @@ export const useDesignerStore = create<DesignerState>((set, get) => {
   },
 
   getSelectedTextAlign: () => {
+    const cellCtx = getSelectedTableCellContext();
+    if (cellCtx) {
+      return (cellCtx.style.textAlign ?? 'left') as 'left' | 'center' | 'right';
+    }
     const { template, currentPageId, selectedComponentIds } = get();
     if (selectedComponentIds.length !== 1) return null;
     const page = template.pages.find(p => p.id === currentPageId);
     if (!page) return null;
     for (const band of page.bands) {
-      for (const comp of band.components) {
-        if (selectedComponentIds.includes(comp.id) && (comp as any).textAlign !== undefined) {
+      const comp = findComponentInTree(band.components, selectedComponentIds[0]);
+      if (comp) {
+        if ((comp as any).textAlign !== undefined) {
           return (comp as any).textAlign as 'left' | 'center' | 'right';
+        }
+        if (comp.type === 'table') {
+          return 'left';
         }
       }
     }
     return null;
   },
+
+  getSelectedBackgroundColor: () => {
+    const cellCtx = getSelectedTableCellContext();
+    if (cellCtx) {
+      return cellCtx.style.backgroundColor ?? null;
+    }
+    const { template, currentPageId, selectedComponentIds } = get();
+    if (selectedComponentIds.length !== 1) return null;
+    const page = template.pages.find(p => p.id === currentPageId);
+    if (!page) return null;
+    for (const band of page.bands) {
+      const comp = findComponentInTree(band.components, selectedComponentIds[0]);
+      if (comp) {
+        if (comp.type === 'shape') return (comp as any).fillColor ?? null;
+        return (comp as any).backgroundColor ?? null;
+      }
+    }
+    return null;
+  },
   };
-});
+  });
+}
+
+export const designerStore = createDesignerStore();
+export const useDesignerStore = designerStore;
 
 function findBand(template: ReportTemplate, pageId: string, bandId: string): Band | undefined {
   const page = template.pages.find(p => p.id === pageId);

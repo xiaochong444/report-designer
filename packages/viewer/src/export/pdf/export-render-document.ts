@@ -1,8 +1,8 @@
 import { degrees, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
-import type { PageBorder, PageWatermark, RenderDocument } from '@report-designer/core';
+import { DEFAULT_REPORT_FONT_FAMILY, type PageBorder, type PageWatermark, type RenderDocument } from '@report-designer/core';
 import { drawRenderComponent, normalizeFontFamilyKey, type PdfFontSet, type PdfFontVariants } from './pdf-draw-component';
-import { safePdfText } from './pdf-component-rendering';
+import { dataUrlToUint8Array, safePdfText } from './pdf-component-rendering';
 import { resolveChartSnapshots } from '../../renderers/chart/chart-snapshot';
 import { printableBorderWidthPt } from '../../renderers/border-width';
 
@@ -44,7 +44,7 @@ export async function exportRenderDocumentToPDF(
       });
     }
     if (renderPage.watermark?.showBehind !== false) {
-      drawPageWatermark(page, renderPage.width, renderPage.height, renderPage.watermark, fonts.regular);
+      await drawPageWatermark(pdfDoc, page, renderPage.width, renderPage.height, renderPage.watermark, fonts.regular);
     }
     for (const band of renderPage.items) {
       if (band.backgroundColor) {
@@ -61,7 +61,7 @@ export async function exportRenderDocumentToPDF(
       }
     }
     if (renderPage.watermark?.showBehind === false) {
-      drawPageWatermark(page, renderPage.width, renderPage.height, renderPage.watermark, fonts.regular);
+      await drawPageWatermark(pdfDoc, page, renderPage.width, renderPage.height, renderPage.watermark, fonts.regular);
     }
     drawPageBorder(page, renderPage.width, renderPage.height, renderPage.pageBorder);
   }
@@ -168,10 +168,35 @@ function hasFamilyFontBytes(sources: PdfExportOptions['fontBytesByFamily']): boo
   return Object.keys(sources ?? {}).length > 0;
 }
 
-function drawPageWatermark(page: ReturnType<PDFDocument['addPage']>, pageWidthMm: number, pageHeightMm: number, watermark?: PageWatermark, font?: Awaited<ReturnType<PDFDocument['embedFont']>>): void {
+async function drawPageWatermark(
+  pdfDoc: PDFDocument,
+  page: ReturnType<PDFDocument['addPage']>,
+  pageWidthMm: number,
+  pageHeightMm: number,
+  watermark?: PageWatermark,
+  font?: Awaited<ReturnType<PDFDocument['embedFont']>>,
+): Promise<void> {
   if (!watermark?.enabled || !watermark.text || !font) return;
   const text = safePdfText(watermark.text, font);
   const fontSize = watermark.fontSize * MM_TO_PT;
+  if (text !== watermark.text && typeof globalThis.document?.createElement === 'function') {
+    const rasterized = rasterizeWatermarkText(watermark.text, fontSize, watermark.color, watermark.fontFamily);
+    if (rasterized) {
+      const image = await pdfDoc.embedPng(rasterized.bytes);
+      const centerX = watermarkTextCenterX(pageWidthMm * MM_TO_PT, rasterized.width, watermark.horizontalAlign);
+      const centerY = watermarkTextCenterY(pageHeightMm * MM_TO_PT, rasterized.height, watermark.verticalAlign);
+      const { x, y } = rotatedWatermarkOrigin(centerX, centerY, rasterized.width, rasterized.height, watermark.angle);
+      page.drawImage(image, {
+        x,
+        y,
+        width: rasterized.width,
+        height: rasterized.height,
+        opacity: watermark.opacity,
+        rotate: degrees(watermark.angle),
+      });
+      return;
+    }
+  }
   const textWidth = font.widthOfTextAtSize(text, fontSize);
   const textHeight = font.heightAtSize(fontSize, { descender: false });
   const centerX = watermarkTextCenterX(pageWidthMm * MM_TO_PT, textWidth, watermark.horizontalAlign);
@@ -187,6 +212,32 @@ function drawPageWatermark(page: ReturnType<PDFDocument['addPage']>, pageWidthMm
     opacity: watermark.opacity,
     rotate: degrees(watermark.angle),
   });
+}
+
+function rasterizeWatermarkText(
+  text: string,
+  fontSize: number,
+  color: string,
+  fontFamily?: string,
+): { bytes: Uint8Array; width: number; height: number } | undefined {
+  const canvas = globalThis.document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  if (!context) return undefined;
+  const scale = 2;
+  const family = fontFamily?.trim() || DEFAULT_REPORT_FONT_FAMILY;
+  context.font = `600 ${fontSize * scale}px ${family}`;
+  const width = Math.max(1, context.measureText(text).width / scale);
+  const height = Math.max(1, fontSize * 1.3);
+  canvas.width = Math.ceil(width * scale);
+  canvas.height = Math.ceil(height * scale);
+  context.scale(scale, scale);
+  context.clearRect(0, 0, width, height);
+  context.font = `600 ${fontSize}px ${family}`;
+  context.fillStyle = color || '#000000';
+  context.textBaseline = 'middle';
+  context.fillText(text, 0, height / 2);
+  const bytes = dataUrlToUint8Array(canvas.toDataURL('image/png'));
+  return bytes.byteLength > 0 ? { bytes, width, height } : undefined;
 }
 
 function drawPageBorder(page: ReturnType<PDFDocument['addPage']>, pageWidthMm: number, pageHeightMm: number, pageBorder?: PageBorder): void {

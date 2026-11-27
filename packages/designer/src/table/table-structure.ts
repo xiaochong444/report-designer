@@ -282,19 +282,99 @@ export function resolveInheritedBorder(table: TableComponent, row?: TableRow): B
   }).border;
 }
 
+function isSameVisibleTableEdge(
+  a: BorderConfig | undefined,
+  b: BorderConfig | undefined,
+  sideOnA: keyof BorderConfig['sides'],
+): boolean {
+  if (!a || !b || a.style === 'none' || b.style === 'none' || !a.width || !b.width) return false;
+  if (!a.sides?.[sideOnA]) return false;
+  return a.style === b.style
+    && Math.abs(a.width - b.width) < 0.001
+    && (a.color ?? '').trim().toLowerCase() === (b.color ?? '').trim().toLowerCase();
+}
+
+function resolveRawCellBorderAt(table: TableComponent, rowIndex: number, columnIndex: number): BorderConfig | undefined {
+  const rows = table.rows ?? [];
+  if (rowIndex < 0 || rowIndex >= rows.length) return undefined;
+  const covered = new Set<string>();
+  for (let r = 0; r <= rowIndex; r += 1) {
+    const row = rows[r];
+    if (!row) continue;
+    for (let c = 0; c < row.cells.length; c += 1) {
+      if (covered.has(`${r}-${c}`)) continue;
+      const cell = row.cells[c];
+      const rowSpan = Math.max(1, Math.min(cell.rowSpan ?? 1, rows.length - r));
+      const colSpan = Math.max(1, Math.min(cell.colSpan ?? 1, row.cells.length - c));
+      if (rowIndex >= r && rowIndex < r + rowSpan && columnIndex >= c && columnIndex < c + colSpan) {
+        return resolveTableCellStyle(table, row, cell).border;
+      }
+      for (let rr = r; rr < r + rowSpan; rr += 1) {
+        for (let cc = c; cc < c + colSpan; cc += 1) {
+          if (rr !== r || cc !== c) covered.add(`${rr}-${cc}`);
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
 export function resolveCollapsedCellBorder(table: TableComponent, row: TableRow, cell: TableCell, rowIndex: number, columnIndex: number): BorderConfig | undefined {
   const style = resolveTableCellStyle(table, row, cell);
   const border = style.border;
   if (!border || border.style === 'none' || !border.width) return undefined;
+  const aboveBorder = rowIndex > 0 ? resolveRawCellBorderAt(table, rowIndex - 1, columnIndex) : undefined;
+  const leftBorder = columnIndex > 0 ? resolveRawCellBorderAt(table, rowIndex, columnIndex - 1) : undefined;
+  const collapseTop = rowIndex > 0 && isSameVisibleTableEdge(aboveBorder, border, 'bottom');
+  const collapseLeft = columnIndex > 0 && isSameVisibleTableEdge(leftBorder, border, 'right');
   return {
     ...border,
     sides: {
-      top: rowIndex === 0 ? Boolean(border.sides.top) : false,
-      left: columnIndex === 0 ? Boolean(border.sides.left) : false,
+      top: Boolean(border.sides.top) && !collapseTop,
+      left: Boolean(border.sides.left) && !collapseLeft,
       right: Boolean(border.sides.right),
       bottom: Boolean(border.sides.bottom),
     },
   };
+}
+
+export function applyBorderToTableAndCells(
+  table: TableComponent,
+  border: BorderConfig | undefined,
+  options: { showBorder?: boolean; clearCellOverrides?: boolean } = {},
+): TableComponent {
+  const normalized = normalizeTable(table);
+  const hasBorder = Boolean(
+    border && border.style !== 'none' && border.width > 0
+    && (border.sides.top || border.sides.right || border.sides.bottom || border.sides.left),
+  );
+  const clearOverrides = options.clearCellOverrides !== false;
+  const rows = clearOverrides
+    ? normalized.rows!.map(row => {
+        const nextRow: TableRow = { ...row };
+        delete nextRow.border;
+        if (nextRow.style) {
+          const { border: _rb, ...restStyle } = nextRow.style;
+          nextRow.style = Object.keys(restStyle).length > 0 ? restStyle : undefined;
+        }
+        nextRow.cells = row.cells.map(cell => {
+          const nextCell: TableCell = { ...cell };
+          delete nextCell.border;
+          if (nextCell.style) {
+            const { border: _cb, ...restStyle } = nextCell.style;
+            nextCell.style = Object.keys(restStyle).length > 0 ? restStyle : undefined;
+          }
+          return nextCell;
+        });
+        return nextRow;
+      })
+    : normalized.rows;
+  return normalizeTable({
+    ...normalized,
+    border: border ? clone(border) : undefined,
+    showBorder: options.showBorder ?? hasBorder,
+    rows,
+  });
 }
 
 export function resolveTableAutoRowHeights(table: TableComponent): number[] {

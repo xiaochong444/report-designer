@@ -2,7 +2,7 @@
 
 [中文](./README.zh-CN.md) | [User Guide](./docs/user-guide/README.md)
 
-Report Designer is an embeddable React report designer, previewer, and print/PDF toolkit for business documents. It helps product teams build report templates visually, bind them to JSON data, preview paginated output in the browser, and integrate printing workflows into ERP, CRM, WMS, retail, and back-office systems.
+Report Designer is an embeddable, **framework-agnostic** report designer, previewer, and print/PDF toolkit for business documents. Built in pure JavaScript/TypeScript with **zero UI framework lock-in**, it ships first-class packages for **Vanilla JS/TS**, **React 18/19**, and **Vue 3**. It helps product teams build report templates visually, bind them to JSON data, preview paginated output in the browser, and integrate printing workflows into ERP, CRM, WMS, retail, and back-office systems.
 
 ## Screenshots
 
@@ -16,12 +16,13 @@ Report Designer is an embeddable React report designer, previewer, and print/PDF
 
 ## Product Highlights
 
+- **Framework-agnostic pure JS/TS core, viewer, and designer**: zero React, Vue, Ant Design, or Zustand dependencies in `@report-designer/core`, `@report-designer/viewer`, and `@report-designer/designer`.
+- **Official React & Vue 3 wrappers**: thin, ergonomic packages (`@report-designer/react` and `@report-designer/vue`) with reactive prop syncing, `v-model:template`, hooks/composables, imperative refs/exposed methods, and zero UI library peer dependencies.
 - Visual report design with a canvas, rulers, bands, report tree, component palette, and property panels.
 - Business-document layout primitives for headers, data bands, tables, rich text, barcodes, QR codes, charts, page numbers, and watermarks.
 - Data-driven rendering from JSON dictionaries, expressions, grouping, aggregates, conditional formats, and event scripts.
-- Browser preview with pagination that is designed to match print and PDF output.
+- Browser preview with pagination designed to match print and PDF output.
 - PDF export, browser print, and Chrome extension printing flow for controlled environments.
-- React component packages that can be embedded into existing applications instead of shipping a separate designer product.
 - Chinese and English UI support for product teams serving mixed-language users.
 
 ## Use Cases
@@ -36,58 +37,112 @@ Report Designer is a good fit when your application needs editable, printable bu
 
 ## Packages
 
-| Package | Purpose |
-| --- | --- |
-| `@report-designer/core` | Template model, data dictionary, expression engine, pagination, layout, rendering, events, charts, tables, and shared runtime logic. |
-| `@report-designer/designer` | React visual designer components and designer state. |
-| `@report-designer/viewer` | React preview components, DOM rendering, print helpers, PDF export, and Chrome extension print integration. |
-| `@report-designer/example` | Local Vite example app with sample templates and integration demos. |
+| Package | Purpose | Peer Dependencies |
+| --- | --- | --- |
+| `@report-designer/core` | Pure TypeScript template model, data dictionary, expression engine, pagination, layout, rendering, events, charts, tables, and shared runtime logic. | None |
+| `@report-designer/viewer` | Pure JS/TS report previewer (`createViewer`), DOM renderer, print helpers, PDF export, and Chrome extension print integration. | `@report-designer/core` |
+| `@report-designer/designer` | Pure JS/TS visual designer (`createDesigner`), native UI shell, canvas, panels, dialogs, and reactive store. | `@report-designer/core` |
+| `@report-designer/react` | Thin React 18/19 wrapper (`<ReportDesigner />`, `<ReportViewer />`, `useReportDesigner`, `useReportViewer`). | `react >=18`, `react-dom >=18` |
+| `@report-designer/vue` | Thin Vue 3 wrapper (`<ReportDesigner />`, `<ReportViewer />`, `useReportDesigner`, `useReportViewer`, `ReportDesignerPlugin`). | `vue ^3.3.0` |
+| `@report-designer/example` | React + Vite example app using `@report-designer/react`. | — |
+| `@report-designer/example-vue` | Vue 3 + Vite example app using `@report-designer/vue`. | — |
+| `@report-designer/example-vanilla` | Zero-framework Vanilla JS/TS + Vite example app. | — |
 
 ## Quick Start
 
 ```bash
 pnpm install
+
+# Run the React example
 pnpm --filter @report-designer/example dev
+
+# Run the Vue 3 example
+pnpm --filter @report-designer/example-vue dev
+
+# Run the pure Vanilla JS/TS example
+pnpm --filter @report-designer/example-vanilla dev
 ```
 
 Open the local Vite URL, choose a sample template, switch between preview and designer, then edit the template and return to preview to see the rendered result.
 
 ## Install In Your App
 
-`@report-designer/core`, `@report-designer/designer`, and `@report-designer/viewer` declare React, React DOM, Ant Design, and Zustand as **peer dependencies**. They are never bundled into the packages, so you must install them yourself in your application. This lets Report Designer reuse the versions your app already ships instead of duplicating them.
+### Vanilla JS / TS (Framework-Agnostic)
 
 ```bash
 pnpm add @report-designer/core @report-designer/designer @report-designer/viewer
-pnpm add react react-dom antd zustand
 ```
 
-If you only use the `core` package (for example to render reports server-side), you do not need Ant Design or Zustand — only `core` and React.
+```ts
+import { createDesigner } from '@report-designer/designer';
+import { createViewer } from '@report-designer/viewer';
 
-| Package | Required peer dependencies |
-| --- | --- |
-| `@report-designer/core` | — |
-| `@report-designer/designer` | `react`, `react-dom`, `antd@^6`, `zustand@^5` |
-| `@report-designer/viewer` | `react`, `react-dom`, `antd@^6` |
+const designer = createDesigner(document.getElementById('designer')!, {
+  template,
+  data,
+  locale: 'en-US',
+  onTemplateChange: (next) => {
+    viewer.setTemplate(next);
+  },
+});
+
+const viewer = createViewer(document.getElementById('viewer')!, {
+  template,
+  data,
+  locale: 'en-US',
+});
+
+// Clean up when unmounting
+designer.destroy();
+viewer.destroy();
+```
+
+### React (18 / 19)
+
+No Ant Design or Zustand required:
+
+```bash
+pnpm add @report-designer/core @report-designer/react
+```
 
 ```tsx
 import { useState } from 'react';
 import type { ReportTemplate } from '@report-designer/core';
-import { Designer } from '@report-designer/designer';
-import { Viewer } from '@report-designer/viewer';
+import { ReportDesigner, ReportViewer } from '@report-designer/react';
 
 function ReportWorkspace({ initialTemplate, data }: { initialTemplate: ReportTemplate; data: unknown }) {
   const [template, setTemplate] = useState(initialTemplate);
 
   return (
     <>
-      <Designer template={template} data={data} onTemplateChange={setTemplate} />
-      <Viewer template={template} data={data} />
+      <ReportDesigner template={template} data={data} onTemplateChange={setTemplate} />
+      <ReportViewer template={template} data={data} />
     </>
   );
 }
 ```
 
-The exact integration depends on whether you want a designer-only screen, a preview-only screen, or a combined editing workflow. See the [User Guide](./docs/user-guide/README.md) for the planned documentation structure.
+### Vue 3
+
+```bash
+pnpm add @report-designer/core @report-designer/vue
+```
+
+```vue
+<script setup lang="ts">
+import { ref } from 'vue';
+import type { ReportTemplate } from '@report-designer/core';
+import { ReportDesigner, ReportViewer } from '@report-designer/vue';
+
+const props = defineProps<{ initialTemplate: ReportTemplate; data: unknown }>();
+const template = ref<ReportTemplate>(props.initialTemplate);
+</script>
+
+<template>
+  <ReportDesigner v-model:template="template" :data="data" locale="en-US" />
+  <ReportViewer :template="template" :data="data" locale="en-US" />
+</template>
+```
 
 ## Chrome Extension and Silent Printing
 
@@ -105,7 +160,7 @@ Typical flow:
 4. Chrome sends the job to a configured printer.
 
 ```tsx
-<Viewer
+<ReportViewer
   template={template}
   data={data}
   printOptions={{
@@ -149,11 +204,15 @@ Useful package-level commands:
 
 ```bash
 pnpm --filter @report-designer/core test
-pnpm --filter @report-designer/designer test
 pnpm --filter @report-designer/viewer test
+pnpm --filter @report-designer/designer test
+pnpm --filter @report-designer/react test
+pnpm --filter @report-designer/vue test
 pnpm --filter @report-designer/example dev
+pnpm --filter @report-designer/example-vue dev
+pnpm --filter @report-designer/example-vanilla dev
 ```
 
 ## Release Status
 
-The package version is currently `0.1.0`. The project is being prepared for GitHub and npm publication, so APIs may still change before the first stable release.
+The packages are under active preparation for public npm release (`core`, `viewer`, `designer`, `react`, `vue`), so APIs may still evolve before `1.0.0`.

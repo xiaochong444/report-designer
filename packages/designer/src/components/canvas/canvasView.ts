@@ -1,0 +1,1535 @@
+import type { Band, Page, PanelComponent, ReportComponent, TableComponent } from '@report-designer/core';
+import type { TableCellSelection } from '../../store/designer-store';
+import { normalizeTable } from '../../table/table-structure';
+import { createDefaultComponent, createFieldExpressionComponent, createTextExpressionComponent } from '../../component-factory';
+import { formatDataFieldExpression } from '../../data-source-fields';
+import { BAND_COLORS, BAND_LABEL_KEYS } from '../../band-metadata';
+import { createRichTextInlineEditor, type RichTextInlineEditorInstance } from '../richtext/richTextInlineEditor';
+import { applyStyles, DisposableStore, h, type DesignerContext } from '../../ui/dom';
+import { createButton, openFloatingMenu, openModal, type ContextMenuEntry } from '../../ui/controls';
+import {
+  createComponentBorderOverlay,
+  getCompBoxStyle,
+  MM_TO_PX,
+  mmToPx,
+  renderComponentCanvasContent,
+  safeCssNumber,
+} from './canvasPreviewRenderers';
+
+const SNAP_THRESHOLD = 5;
+const HANDLE_SIZE = 8;
+const GRID_MM = 5;
+const BAND_HEADER_MM = 7;
+const RULER_SIZE = 24;
+const DRAG_THRESHOLD = 3;
+
+type ResizeHandle = 'nw' | 'n' | 'ne' | 'w' | 'e' | 'sw' | 's' | 'se';
+const RESIZE_HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se'];
+
+type InteractionMode =
+  | { type: 'idle' }
+  | { type: 'move'; compIds: string[]; bandMap: Record<string, string>; origPositions: Record<string, { x: number; y: number }>; startClientX: number; startClientY: number; dragStarted: boolean }
+  | { type: 'resize'; compId: string; bandId: string; handle: ResizeHandle; startX: number; startY: number; origX: number; origY: number; origW: number; origH: number }
+  | { type: 'table-cell-resize'; tableId: string; bandId: string; row: number; column: number; startX: number; origWidth: number }
+  | { type: 'select'; startX: number; startY: number }
+  | { type: 'band-resize'; bandId: string; startY: number; origHeight: number }
+  | { type: 'band-sort'; bandId: string; startClientY: number; startPointerContentY: number; startVisualTop: number; fromIndex: number; targetIndex: number; dragStarted: boolean };
+
+interface BandLayout {
+  band: Band;
+  cumY: number;
+  visualY: number;
+}
+
+interface GuideLine {
+  type: 'horizontal' | 'vertical';
+  position: number;
+}
+
+function pxToMm(px: number, zoom = 1): number {
+  return Math.round((px / (MM_TO_PX * zoom)) * 10) / 10;
+}
+
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.isContentEditable || target.closest('[contenteditable="true"]')) return true;
+  if (target.closest('[role="textbox"]')) return true;
+  return Boolean(target.closest('.rd-ui-modal-backdrop'));
+}
+
+function getHandlePos(handle: ResizeHandle, w: number, hVal: number): Record<string, number> {
+  const half = HANDLE_SIZE / 2;
+  switch (handle) {
+    case 'nw': return { left: -half, top: -half };
+    case 'n': return { left: w / 2 - half, top: -half };
+    case 'ne': return { right: -half, top: -half };
+    case 'w': return { left: -half, top: hVal / 2 - half };
+    case 'e': return { right: -half, top: hVal / 2 - half };
+    case 'sw': return { left: -half, bottom: -half };
+    case 's': return { left: w / 2 - half, bottom: -half };
+    case 'se': return { right: -half, bottom: -half };
+  }
+}
+
+function getCursorForHandle(handle: ResizeHandle): string {
+  return { nw: 'nw-resize', n: 'n-resize', ne: 'ne-resize', w: 'w-resize', e: 'e-resize', sw: 'sw-resize', s: 's-resize', se: 'se-resize' }[handle];
+}
+
+function findPanelDropTarget(band: Band, xMm: number, yMm: number): { panelId: string; xMm: number; yMm: number } | null {
+  const panels = band.components
+    .filter((component): component is PanelComponent => component.type === 'panel')
+    .slice()
+    .sort((a, b) => (b.zOrder ?? 0) - (a.zOrder ?? 0));
+
+  for (const panel of panels) {
+    if (xMm >= panel.x && xMm <= panel.x + panel.width && yMm >= panel.y && yMm <= panel.y + panel.height) {
+      const padding = panel.padding ?? { top: 0, right: 0, bottom: 0, left: 0 };
+      const contentWidth = Math.max(0, panel.width - padding.left - padding.right);
+      const contentHeight = Math.max(0, panel.height - padding.top - padding.bottom);
+      return {
+        panelId: panel.id,
+        xMm: Math.max(0, Math.min(contentWidth, Math.round((xMm - panel.x - padding.left) * 10) / 10)),
+        yMm: Math.max(0, Math.min(contentHeight, Math.round((yMm - panel.y - padding.top) * 10) / 10)),
+      };
+    }
+  }
+  return null;
+}
+
+function computeGuides(
+  compId: string,
+  xMm: number,
+  yMm: number,
+  wMm: number,
+  hMm: number,
+  others: Array<{ id: string; x: number; y: number; w: number; h: number }>,
+): GuideLine[] {
+  const guides: GuideLine[] = [];
+  for (const o of others) {
+    if (o.id === compId) continue;
+    const yChecks = [
+      { a: yMm, b: o.y },
+      { a: yMm + hMm, b: o.y + o.h },
+      { a: yMm + hMm / 2, b: o.y + o.h / 2 },
+      { a: yMm, b: o.y + o.h },
+      { a: yMm + hMm, b: o.y },
+    ];
+    for (const c of yChecks) {
+      if (Math.abs(mmToPx(c.a) - mmToPx(c.b)) <= SNAP_THRESHOLD) {
+        guides.push({ type: 'horizontal', position: mmToPx(c.a) });
+      }
+    }
+    const xChecks = [
+      { a: xMm, b: o.x },
+      { a: xMm + wMm, b: o.x + o.w },
+      { a: xMm + wMm / 2, b: o.x + o.w / 2 },
+      { a: xMm, b: o.x + o.w },
+      { a: xMm + wMm, b: o.x },
+    ];
+    for (const c of xChecks) {
+      if (Math.abs(mmToPx(c.a) - mmToPx(c.b)) <= SNAP_THRESHOLD) {
+        guides.push({ type: 'vertical', position: mmToPx(c.a) });
+      }
+    }
+  }
+  return guides;
+}
+
+function formatBandTitle(baseLabel: string, labelIndex: number, band: Band): string {
+  const bandLabel = `${baseLabel}${labelIndex}`;
+  if (band.type !== 'data' && band.type !== 'hierarchicalData') return bandLabel;
+  const ds = band.dataBand?.dataSourceId ?? band.dataSource;
+  return ds ? `${bandLabel}; 数据源: ${ds}` : bandLabel;
+}
+
+function getBandReorderTargetIndex(bandLayouts: BandLayout[], draggedBandId: string, pointerContentY: number): number {
+  const withoutDragged = bandLayouts.filter(item => item.band.id !== draggedBandId);
+  let targetIndex = 0;
+  for (const item of withoutDragged) {
+    const centerY = mmToPx(item.visualY + (BAND_HEADER_MM + item.band.height) / 2);
+    if (pointerContentY > centerY) targetIndex += 1;
+  }
+  return targetIndex;
+}
+
+function getBandReorderLineTop(bandLayouts: BandLayout[], draggedBandId: string, targetIndex: number): number {
+  const withoutDragged = bandLayouts.filter(item => item.band.id !== draggedBandId);
+  if (withoutDragged.length === 0 || targetIndex <= 0) return 0;
+  const previous = withoutDragged[Math.min(targetIndex - 1, withoutDragged.length - 1)];
+  return mmToPx(previous.visualY + BAND_HEADER_MM + previous.band.height);
+}
+
+function updateTableCellText(table: TableComponent, rowIndex: number, columnIndex: number, text: string): TableComponent {
+  const normalized = normalizeTable(table);
+  return {
+    ...normalized,
+    rows: normalized.rows?.map((row, rIdx) => (
+      rIdx !== rowIndex
+        ? row
+        : {
+            ...row,
+            cells: row.cells.map((cell, cIdx) => (cIdx === columnIndex ? { ...cell, text } : cell)),
+          }
+    )),
+  };
+}
+
+export interface CanvasViewInstance {
+  readonly element: HTMLDivElement;
+  destroy: () => void;
+}
+
+export function createCanvasView(ctx: DesignerContext, options: { className?: string } = {}): CanvasViewInstance {
+  const disposables = new DisposableStore();
+  let mode: InteractionMode = { type: 'idle' };
+  let selBox: { x: number; y: number; w: number; h: number } | null = null;
+  let guides: GuideLine[] = [];
+  let bandReorderTarget: { bandId: string; targetIndex: number } | null = null;
+  let bandDragPreview: { bandId: string; top: number } | null = null;
+  let componentMoveTargetBandId: string | null = null;
+
+  // Inline editing state
+  let editingCompId: string | null = null;
+  let editingKind: 'text' | 'richtext' | 'tableCell' | null = null;
+  let editingCell: TableCellSelection | null = null;
+  let editText = '';
+  let activeRichTextEditor: RichTextInlineEditorInstance | null = null;
+  let activeRichTextModalClose: (() => void) | null = null;
+
+  let pageEl: HTMLDivElement | null = null;
+
+  const root = h('div', {
+    className: options.className ? `rd-canvas-scroll ${options.className}` : 'rd-canvas-scroll',
+    attrs: { 'data-testid': 'designer-canvas' },
+    style: {
+      position: 'relative',
+      width: '100%',
+      height: '100%',
+      overflow: 'auto',
+      backgroundColor: '#dfe4eb',
+      userSelect: 'none',
+    },
+  });
+
+  const getCurrentPage = (): Page | undefined => {
+    const st = ctx.store.getState();
+    return st.template.pages.find(p => p.id === st.currentPageId) ?? st.template.pages[0];
+  };
+
+  const getBandLayouts = (page?: Page): BandLayout[] => {
+    if (!page) return [];
+    let cumY = 0;
+    let visualY = 0;
+    return page.bands.map(band => {
+      const r = { band, cumY, visualY };
+      cumY += band.height;
+      visualY += band.height + BAND_HEADER_MM;
+      return r;
+    });
+  };
+
+  const getPointerContentY = (clientY: number): number => {
+    const page = getCurrentPage();
+    if (!pageEl || !page) return 0;
+    const zoom = ctx.store.getState().zoom;
+    const rect = pageEl.getBoundingClientRect();
+    const marginTop = mmToPx(page.margins?.top ?? 0);
+    return (clientY - rect.top) / zoom - marginTop;
+  };
+
+  const findBandAtComponentCenter = (bandLayouts: BandLayout[], sourceBandId: string, compY: number, compH: number): BandLayout | null => {
+    const src = bandLayouts.find(item => item.band.id === sourceBandId);
+    if (!src) return null;
+    const centerY = src.visualY + BAND_HEADER_MM + compY + compH / 2;
+    return bandLayouts.find(item => {
+      const bodyTop = item.visualY + BAND_HEADER_MM;
+      return centerY >= bodyTop && centerY <= bodyTop + item.band.height;
+    }) ?? null;
+  };
+
+  const convertComponentYToBand = (bandLayouts: BandLayout[], sourceBandId: string, targetBandId: string, compY: number): number => {
+    const src = bandLayouts.find(item => item.band.id === sourceBandId);
+    const dst = bandLayouts.find(item => item.band.id === targetBandId);
+    if (!src || !dst) return compY;
+    const pageTop = src.visualY + BAND_HEADER_MM + compY;
+    const dstBodyTop = dst.visualY + BAND_HEADER_MM;
+    return Math.round((pageTop - dstBodyTop) * 10) / 10;
+  };
+
+  const finishTextEdit = (bandId: string, compId: string, text: string) => {
+    const st = ctx.store.getState();
+    if (st.currentPageId) {
+      st.updateComponent(st.currentPageId, bandId, compId, { text });
+    }
+    editingCompId = null;
+    editingKind = null;
+    render();
+  };
+
+  const finishTableCellEdit = (text: string) => {
+    if (!editingCell) return;
+    const st = ctx.store.getState();
+    const page = getCurrentPage();
+    const band = page?.bands.find(b => b.id === editingCell!.bandId);
+    const table = band?.components.find(c => c.id === editingCell!.tableId && c.type === 'table') as TableComponent | undefined;
+    if (page && table) {
+      const nextTable = updateTableCellText(table, editingCell.startRow, editingCell.startColumn, text);
+      st.updateComponent(page.id, editingCell.bandId, table.id, { rows: nextTable.rows });
+    }
+    editingCompId = null;
+    editingKind = null;
+    editingCell = null;
+    render();
+  };
+
+  const openRichTextModal = (bandId: string, comp: ReportComponent) => {
+    activeRichTextEditor?.destroy();
+    activeRichTextModalClose?.();
+
+    const st = ctx.store.getState();
+    let modalClose = () => {};
+    const editor = createRichTextInlineEditor({
+      html: (comp as any).html || '',
+      document: (comp as any).document,
+      fonts: st.template.fonts,
+      i18n: ctx.getI18n(),
+      onSave: ({ html, document: richDoc }) => {
+        if (st.currentPageId) {
+          ctx.store.getState().updateComponent(st.currentPageId, bandId, comp.id, { html, document: richDoc });
+        }
+        editor.destroy();
+        activeRichTextEditor = null;
+        modalClose();
+      },
+      onCancel: () => {
+        editor.destroy();
+        activeRichTextEditor = null;
+        modalClose();
+      },
+    });
+    activeRichTextEditor = editor;
+    const bodyHost = h('div', { style: { height: 340 } }, editor.element);
+    const modal = openModal({
+      title: ctx.t('richText.edit'),
+      width: 680,
+      body: bodyHost,
+      onClose: () => {
+        editor.destroy();
+        activeRichTextEditor = null;
+        modal.close();
+      },
+    });
+    modalClose = () => modal.close();
+    activeRichTextModalClose = modalClose;
+  };
+
+  const openComponentContextMenu = (x: number, y: number, selectedComp?: ReportComponent, tableCell?: { row: number; column: number }) => {
+    const t = ctx.t;
+    const st = ctx.store.getState();
+    const hasSelection = st.selectedComponentIds.length > 0;
+    const hasClipboard = st.clipboard.length > 0;
+    const isTableCellMenu = selectedComp?.type === 'table' && Boolean(tableCell);
+
+    const commonEdit: ContextMenuEntry[] = [
+      { key: 'cut', label: t('contextMenu.cut'), shortcut: 'Ctrl+X', disabled: !hasSelection, onClick: () => st.cutSelected() },
+      { key: 'copy', label: t('contextMenu.copy'), shortcut: 'Ctrl+C', disabled: !hasSelection, onClick: () => st.copySelected() },
+      { key: 'paste', label: t('contextMenu.paste'), shortcut: 'Ctrl+V', disabled: !hasClipboard, onClick: () => st.pasteClipboard() },
+    ];
+
+    const items: ContextMenuEntry[] = isTableCellMenu && tableCell
+      ? [
+          ...commonEdit,
+          { type: 'divider', key: 'd1' },
+          { key: 'clearCell', label: t('contextMenu.table.clearContent'), onClick: () => st.clearSelectedTableCell(tableCell.row, tableCell.column) },
+          { type: 'divider', key: 'd2' },
+          {
+            key: 'insert',
+            label: t('contextMenu.table.insert'),
+            children: [
+              { key: 'insertRowAbove', label: t('contextMenu.table.insertRowAboveExcel'), onClick: () => st.insertSelectedTableRow(tableCell.row - 1) },
+              { key: 'insertRowBelow', label: t('contextMenu.table.insertRowBelowExcel'), onClick: () => st.insertSelectedTableRow(tableCell.row) },
+              { key: 'insertColLeft', label: t('contextMenu.table.insertColumnLeftExcel'), onClick: () => st.insertSelectedTableColumn(tableCell.column - 1) },
+              { key: 'insertColRight', label: t('contextMenu.table.insertColumnRightExcel'), onClick: () => st.insertSelectedTableColumn(tableCell.column) },
+            ],
+          },
+          {
+            key: 'deletePart',
+            label: t('contextMenu.table.delete'),
+            children: [
+              { key: 'delRow', label: t('contextMenu.table.deleteCurrentRow'), onClick: () => st.deleteSelectedTableRow() },
+              { key: 'delCol', label: t('contextMenu.table.deleteCurrentColumn'), onClick: () => st.deleteSelectedTableColumn() },
+              { key: 'delTable', label: t('contextMenu.table.deleteTable'), danger: true, onClick: () => st.deleteSelected() },
+            ],
+          },
+          { type: 'divider', key: 'd3' },
+          {
+            key: 'mergeCells',
+            label: t('contextMenu.table.mergeCells'),
+            onClick: () => {
+              const sel = ctx.store.getState().selectedTableCell;
+              if (sel && (sel.startRow !== sel.endRow || sel.startColumn !== sel.endColumn)) {
+                ctx.store.getState().mergeSelectedTableCellRange();
+              } else {
+                ctx.store.getState().mergeSelectedTableCellRight(tableCell.row, tableCell.column);
+              }
+            },
+          },
+          { key: 'splitCell', label: t('contextMenu.table.splitCell'), onClick: () => st.splitSelectedTableCell(tableCell.row, tableCell.column) },
+          {
+            key: 'cellStyle',
+            label: t('contextMenu.table.cellStyle'),
+            children: [
+              { key: 'copyStyle', label: t('contextMenu.table.copyStyle'), onClick: () => st.copySelectedTableCellStyle(tableCell.row, tableCell.column) },
+              { key: 'pasteStyle', label: t('contextMenu.table.pasteStyle'), onClick: () => st.pasteSelectedTableCellStyle(tableCell.row, tableCell.column) },
+              { key: 'clearStyle', label: t('contextMenu.table.clearStyle'), onClick: () => st.clearSelectedTableCellStyle(tableCell.row, tableCell.column) },
+            ],
+          },
+          {
+            key: 'tableTools',
+            label: t('contextMenu.table.table'),
+            children: [
+              { key: 'eqCols', label: t('contextMenu.table.distributeColumns'), onClick: () => st.equalizeSelectedTableColumns() },
+              { key: 'eqRows', label: t('contextMenu.table.distributeRows'), onClick: () => st.equalizeSelectedTableRows() },
+              {
+                key: 'toggleBorder',
+                label: t('contextMenu.table.toggleBorder'),
+                onClick: () => {
+                  const tbl = selectedComp as TableComponent;
+                  const hasVisibleBorder = Boolean(
+                    tbl.border && tbl.border.style !== 'none' && tbl.border.width > 0
+                    && (tbl.border.sides.top || tbl.border.sides.right || tbl.border.sides.bottom || tbl.border.sides.left),
+                  ) || (tbl.rows ?? []).some(row => (
+                    (row.border && row.border.style !== 'none' && row.border.width > 0)
+                    || row.cells.some(cell => cell.border && cell.border.style !== 'none' && cell.border.width > 0)
+                  ));
+                  const nextShow = !hasVisibleBorder;
+                  const nextBorder = nextShow
+                    ? {
+                        style: (tbl.border?.style && tbl.border.style !== 'none' ? tbl.border.style : 'solid') as 'solid' | 'dashed' | 'dotted' | 'double',
+                        width: tbl.border?.width && tbl.border.width > 0 ? tbl.border.width : 0.2,
+                        color: tbl.border?.color || '#333333',
+                        sides: { top: true, right: true, bottom: true, left: true },
+                      }
+                    : {
+                        style: 'none' as const,
+                        width: 0,
+                        color: tbl.border?.color || '#333333',
+                        sides: { top: false, right: false, bottom: false, left: false },
+                      };
+                  st.applySelectedTableBorder(nextBorder, { showBorder: nextShow, clearCellOverrides: true });
+                },
+              },
+            ],
+          },
+        ]
+      : [
+          ...commonEdit,
+          { key: 'duplicate', label: t('contextMenu.duplicate'), shortcut: 'Ctrl+D', disabled: !hasSelection, onClick: () => st.duplicateSelected() },
+          { type: 'divider', key: 'd1' },
+          {
+            key: 'arrange',
+            label: t('contextMenu.table.arrange'),
+            disabled: !hasSelection,
+            children: [
+              { key: 'front', label: t('contextMenu.bringToFront'), shortcut: 'Ctrl+Alt+↑', onClick: () => st.bringToFront() },
+              { key: 'back', label: t('contextMenu.sendToBack'), shortcut: 'Ctrl+Alt+↓', onClick: () => st.sendToBack() },
+            ],
+          },
+          { type: 'divider', key: 'd2' },
+          { key: 'delete', label: t('contextMenu.delete'), shortcut: 'Del', disabled: !hasSelection, danger: true, onClick: () => st.deleteSelected() },
+        ];
+
+    openFloatingMenu({ x, y, items, testId: 'designer-context-menu' });
+  };
+
+  const openBandContextMenu = (x: number, y: number, bandId: string) => {
+    const t = ctx.t;
+    const st = ctx.store.getState();
+    const pageId = st.currentPageId;
+    if (!pageId) return;
+    openFloatingMenu({
+      x,
+      y,
+      testId: 'designer-band-context-menu',
+      items: [
+        { key: 'duplicate', label: t('contextMenu.band.copy'), onClick: () => st.duplicateBandAfter(pageId, bandId) },
+        { key: 'delete', label: t('contextMenu.band.delete'), danger: true, onClick: () => st.deleteBand(pageId, bandId) },
+      ],
+    });
+  };
+
+  // Drag & Drop handlers on canvas
+  const getDropPosition = (event: DragEvent) => {
+    const page = getCurrentPage();
+    if (!pageEl || !page) return null;
+    const zoom = ctx.store.getState().zoom;
+    const rect = pageEl.getBoundingClientRect();
+    const pageX = pxToMm(event.clientX - rect.left, zoom);
+    const pageY = pxToMm(event.clientY - rect.top, zoom);
+    const margins = page.margins ?? { top: 0, right: 0, bottom: 0, left: 0 };
+    const printableWidth = Math.max(0, page.width - margins.left - margins.right);
+    const xMm = Math.max(0, Math.min(printableWidth, Math.round((pageX - margins.left) * 10) / 10));
+    const yMm = Math.round((pageY - margins.top) * 10) / 10;
+
+    const bandLayouts = getBandLayouts(page);
+    for (const { band, visualY } of bandLayouts) {
+      const bodyTop = visualY + BAND_HEADER_MM;
+      if (yMm >= visualY && yMm <= bodyTop + band.height) {
+        const bandY = Math.max(0, Math.min(band.height, Math.round((yMm - bodyTop) * 10) / 10));
+        const panelTarget = findPanelDropTarget(band, xMm, bandY);
+        if (panelTarget) {
+          return { targetBandId: band.id, targetPanelId: panelTarget.panelId, xMm: panelTarget.xMm, yMm: panelTarget.yMm };
+        }
+        return { targetBandId: band.id, xMm, yMm: bandY };
+      }
+    }
+    const fallbackBand = page.bands.find(b => b.type === 'data') ?? page.bands[0];
+    return fallbackBand ? { targetBandId: fallbackBand.id, xMm, yMm: 0 } : null;
+  };
+
+  disposables.on(root, 'dragover', (event: DragEvent) => {
+    const types = Array.from(event.dataTransfer?.types ?? []).map(s => s.toLowerCase());
+    if (types.includes('componenttype') || types.includes('fieldbinding') || types.includes('expressionbinding')) {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    }
+  });
+
+  disposables.on(root, 'drop', (event: DragEvent) => {
+    const pos = getDropPosition(event);
+    const st = ctx.store.getState();
+    if (!pos || !st.currentPageId) return;
+    const fieldBinding = event.dataTransfer?.getData('fieldBinding') || event.dataTransfer?.getData('fieldbinding');
+    const exprBinding = event.dataTransfer?.getData('expressionBinding') || event.dataTransfer?.getData('expressionbinding');
+    const compType = event.dataTransfer?.getData('componentType') || event.dataTransfer?.getData('componenttype');
+    if (!fieldBinding && !exprBinding && !compType) return;
+
+    event.preventDefault();
+    const targetEl = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(event.clientX, event.clientY) : null;
+    const cellEl = targetEl?.closest('[data-table-row][data-table-column]') as HTMLElement | null;
+
+    if (fieldBinding) {
+      try {
+        const field = JSON.parse(fieldBinding);
+        if (cellEl) {
+          const tableId = cellEl.dataset.tableId!;
+          const bandId = cellEl.dataset.bandId!;
+          const row = Number(cellEl.dataset.tableRow);
+          const col = Number(cellEl.dataset.tableColumn);
+          st.selectComponents([tableId]);
+          st.selectTableCell({ tableId, bandId, startRow: row, startColumn: col, endRow: row, endColumn: col });
+          st.updateSelectedTableCell({ text: formatDataFieldExpression(field.dataSourceId, field.fieldName) });
+          return;
+        }
+        const comp = createFieldExpressionComponent(field, pos.xMm, pos.yMm);
+        if ('targetPanelId' in pos && pos.targetPanelId) st.addComponentToPanel(st.currentPageId, pos.targetBandId, pos.targetPanelId, comp);
+        else st.addComponent(st.currentPageId, pos.targetBandId, comp);
+        return;
+      } catch {
+        return;
+      }
+    }
+
+    if (exprBinding) {
+      if (cellEl) {
+        const tableId = cellEl.dataset.tableId!;
+        const bandId = cellEl.dataset.bandId!;
+        const row = Number(cellEl.dataset.tableRow);
+        const col = Number(cellEl.dataset.tableColumn);
+        st.selectComponents([tableId]);
+        st.selectTableCell({ tableId, bandId, startRow: row, startColumn: col, endRow: row, endColumn: col });
+        st.updateSelectedTableCell({ text: exprBinding });
+        return;
+      }
+      const comp = createTextExpressionComponent(exprBinding, pos.xMm, pos.yMm);
+      if ('targetPanelId' in pos && pos.targetPanelId) st.addComponentToPanel(st.currentPageId, pos.targetBandId, pos.targetPanelId, comp);
+      else st.addComponent(st.currentPageId, pos.targetBandId, comp);
+      return;
+    }
+
+    if (compType) {
+      const comp = createDefaultComponent(compType as any, pos.xMm, pos.yMm);
+      if ('targetPanelId' in pos && pos.targetPanelId) st.addComponentToPanel(st.currentPageId, pos.targetBandId, pos.targetPanelId, comp);
+      else st.addComponent(st.currentPageId, pos.targetBandId, comp);
+    }
+  });
+
+  // Ctrl + Wheel Zoom
+  disposables.on(root, 'wheel', (e: WheelEvent) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const zoom = ctx.store.getState().zoom;
+      const next = Math.min(4, Math.max(0.25, zoom + (e.deltaY > 0 ? -0.1 : 0.1)));
+      ctx.store.getState().setZoom(Math.round(next * 100) / 100);
+    }
+  }, { passive: false });
+
+  // Global mousemove / mouseup for drag/resize/select/band-sort
+  disposables.on(window, 'mousemove', (e: MouseEvent) => {
+    if (mode.type === 'idle') return;
+    const st = ctx.store.getState();
+    const zoom = st.zoom;
+    const page = getCurrentPage();
+    if (!page) return;
+    const bandLayouts = getBandLayouts(page);
+
+    if (mode.type === 'move') {
+      const moveMode = mode;
+      const dxPx = e.clientX - moveMode.startClientX;
+      const dyPx = e.clientY - moveMode.startClientY;
+      if (!moveMode.dragStarted && Math.hypot(dxPx, dyPx) < DRAG_THRESHOLD) return;
+      moveMode.dragStarted = true;
+      const dxMm = pxToMm(dxPx, zoom);
+      const dyMm = pxToMm(dyPx, zoom);
+      for (const compId of moveMode.compIds) {
+        const orig = moveMode.origPositions[compId];
+        if (!orig) continue;
+        st.moveComponentSilent(page.id, moveMode.bandMap[compId], compId, Math.max(0, orig.x + dxMm), orig.y + dyMm);
+      }
+      const firstId = moveMode.compIds[0];
+      const firstOrig = moveMode.origPositions[firstId];
+      const firstBandId = moveMode.bandMap[firstId];
+      const firstBand = page.bands.find(b => b.id === firstBandId);
+      const firstComp = firstBand?.components.find(c => c.id === firstId);
+      if (firstComp && firstOrig) {
+        const targetBand = findBandAtComponentCenter(bandLayouts, firstBandId, firstOrig.y + dyMm, firstComp.height);
+        componentMoveTargetBandId = targetBand && targetBand.band.id !== firstBandId ? targetBand.band.id : null;
+        const others = page.bands.flatMap(b => b.components.map(c => ({ id: c.id, x: c.x, y: c.y, w: c.width, h: c.height })));
+        guides = computeGuides(firstId, Math.max(0, firstOrig.x + dxMm), firstOrig.y + dyMm, firstComp.width, firstComp.height, others);
+      }
+    } else if (mode.type === 'resize') {
+      const dx = pxToMm(e.clientX - mode.startX, zoom);
+      const dy = pxToMm(e.clientY - mode.startY, zoom);
+      let nx = mode.origX;
+      let ny = mode.origY;
+      let nw = mode.origW;
+      let nh = mode.origH;
+      if (mode.handle.includes('e')) nw = Math.max(5, mode.origW + dx);
+      if (mode.handle.includes('w')) { nw = Math.max(5, mode.origW - dx); nx = mode.origX + dx; }
+      if (mode.handle.includes('s')) nh = Math.max(5, mode.origH + dy);
+      if (mode.handle.includes('n')) { nh = Math.max(5, mode.origH - dy); ny = mode.origY + dy; }
+      st.updateComponentSilent(page.id, mode.bandId, mode.compId, { x: nx, y: ny, width: nw, height: nh });
+    } else if (mode.type === 'band-resize') {
+      const dy = pxToMm(e.clientY - mode.startY, zoom);
+      const nh = Math.max(5, Math.round((mode.origHeight + dy) * 10) / 10);
+      st.resizeBandSilent(page.id, mode.bandId, nh);
+    } else if (mode.type === 'band-sort') {
+      if (!mode.dragStarted && Math.abs(e.clientY - mode.startClientY) < DRAG_THRESHOLD) return;
+      mode.dragStarted = true;
+      const pointerContentY = getPointerContentY(e.clientY);
+      mode.targetIndex = getBandReorderTargetIndex(bandLayouts, mode.bandId, pointerContentY);
+      bandReorderTarget = { bandId: mode.bandId, targetIndex: mode.targetIndex };
+      bandDragPreview = { bandId: mode.bandId, top: mode.startVisualTop + pointerContentY - mode.startPointerContentY };
+      render();
+    } else if (mode.type === 'select' && pageEl) {
+      const rect = pageEl.getBoundingClientRect();
+      const cx = (e.clientX - rect.left) / zoom;
+      const cy = (e.clientY - rect.top) / zoom;
+      selBox = { x: Math.min(mode.startX, cx), y: Math.min(mode.startY, cy), w: Math.abs(cx - mode.startX), h: Math.abs(cy - mode.startY) };
+      render();
+    }
+  });
+
+  disposables.on(window, 'mouseup', (e: MouseEvent) => {
+    if (mode.type === 'idle') return;
+    const m = mode;
+    mode = { type: 'idle' };
+    const st = ctx.store.getState();
+    const page = getCurrentPage();
+    if (page) {
+      const bandLayouts = getBandLayouts(page);
+      if (m.type === 'select' && selBox) {
+        const ids: string[] = [];
+        let visualY = 0;
+        const marginLeft = mmToPx(page.margins?.left ?? 0);
+        const marginTop = mmToPx(page.margins?.top ?? 0);
+        for (const band of page.bands) {
+          for (const comp of band.components) {
+            const l = marginLeft + mmToPx(comp.x);
+            const t = marginTop + mmToPx(visualY) + mmToPx(BAND_HEADER_MM) + mmToPx(comp.y);
+            const r = l + mmToPx(comp.width);
+            const b = t + mmToPx(comp.height);
+            if (selBox.x < r && selBox.x + selBox.w > l && selBox.y < b && selBox.y + selBox.h > t) {
+              ids.push(comp.id);
+            }
+          }
+          visualY += band.height + BAND_HEADER_MM;
+        }
+        if (ids.length > 0) st.selectComponents(ids);
+      } else if (m.type === 'move' && m.dragStarted) {
+        for (const compId of m.compIds) {
+          const band = page.bands.find(b => b.id === m.bandMap[compId]);
+          const comp = band?.components.find(c => c.id === compId);
+          const orig = m.origPositions[compId];
+          if (comp && orig && (comp.x !== orig.x || comp.y !== orig.y)) {
+            const targetBand = findBandAtComponentCenter(bandLayouts, m.bandMap[compId], comp.y, comp.height);
+            if (targetBand && targetBand.band.id !== m.bandMap[compId]) {
+              const targetY = convertComponentYToBand(bandLayouts, m.bandMap[compId], targetBand.band.id, comp.y);
+              st.moveComponentToBand(page.id, m.bandMap[compId], targetBand.band.id, compId, comp.x, targetY, orig.x, orig.y);
+            } else {
+              st.moveComponent(page.id, m.bandMap[compId], compId, comp.x, comp.y, orig.x, orig.y);
+            }
+          }
+        }
+      } else if (m.type === 'resize') {
+        const band = page.bands.find(b => b.id === m.bandId);
+        const comp = band?.components.find(c => c.id === m.compId);
+        if (comp) {
+          st.updateComponent(
+            page.id,
+            m.bandId,
+            m.compId,
+            { x: comp.x, y: comp.y, width: comp.width, height: comp.height },
+            { x: m.origX, y: m.origY, width: m.origW, height: m.origH },
+          );
+        }
+      } else if (m.type === 'table-cell-resize') {
+        const width = Math.max(1, Math.round((m.origWidth + pxToMm(e.clientX - m.startX, st.zoom)) * 10) / 10);
+        st.setSelectedTableCellWidth(m.row, m.column, width);
+      } else if (m.type === 'band-resize') {
+        const band = page.bands.find(b => b.id === m.bandId);
+        if (band && band.height !== m.origHeight) {
+          st.resizeBand(page.id, m.bandId, band.height, m.origHeight);
+        }
+      } else if (m.type === 'band-sort') {
+        if (m.dragStarted && m.targetIndex !== m.fromIndex) {
+          st.moveBand(page.id, m.bandId, m.targetIndex);
+        }
+      }
+    }
+    selBox = null;
+    guides = [];
+    bandReorderTarget = null;
+    bandDragPreview = null;
+    componentMoveTargetBandId = null;
+    render();
+  });
+
+  // Keyboard shortcuts
+  disposables.on(window, 'keydown', (e: KeyboardEvent) => {
+    if (!root.isConnected || isEditableKeyboardTarget(e.target)) return;
+    const st = ctx.store.getState();
+    const isCtrl = e.ctrlKey || e.metaKey;
+
+    if (e.key === 'Escape') {
+      if (st.pendingBandInsertType) {
+        st.cancelBandInsert();
+        return;
+      }
+      st.selectComponents([]);
+      st.selectBand(null);
+      return;
+    }
+    if (e.key === 'Delete') {
+      e.preventDefault();
+      if (st.selectedTableCell) {
+        st.clearSelectedTableCell(st.selectedTableCell.startRow, st.selectedTableCell.startColumn);
+        return;
+      }
+      st.deleteSelected();
+      return;
+    }
+    if (isCtrl && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); st.undo(); return; }
+    if (isCtrl && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) { e.preventDefault(); st.redo(); return; }
+    if (isCtrl && e.key.toLowerCase() === 'c') { e.preventDefault(); st.copySelected(); return; }
+    if (isCtrl && e.key.toLowerCase() === 'x') { e.preventDefault(); st.cutSelected(); return; }
+    if (isCtrl && e.key.toLowerCase() === 'v') { e.preventDefault(); st.pasteClipboard(); return; }
+    if (isCtrl && e.key.toLowerCase() === 'd') { e.preventDefault(); st.duplicateSelected(); return; }
+    if (isCtrl && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      const page = getCurrentPage();
+      if (page) st.selectComponents(page.bands.flatMap(b => b.components.map(c => c.id)));
+      return;
+    }
+    if (e.key === 'F5') { e.preventDefault(); st.setMode('preview'); return; }
+    if (isCtrl && ['b', 'i', 'u', 's'].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      const k = e.key.toLowerCase();
+      if (k === 'b') st.toggleSelectedFontStyle('bold');
+      if (k === 'i') st.toggleSelectedFontStyle('italic');
+      if (k === 'u') st.toggleSelectedFontStyle('underline');
+      if (k === 's') st.toggleSelectedFontStyle('strikethrough');
+      return;
+    }
+    if (isCtrl && ['l', 'e', 'r'].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      const k = e.key.toLowerCase();
+      if (k === 'l') st.setTextAlign('left');
+      if (k === 'e') st.setTextAlign('center');
+      if (k === 'r') st.setTextAlign('right');
+      return;
+    }
+    if (isCtrl && e.shiftKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && st.selectedComponentIds.length >= 2) {
+      e.preventDefault();
+      if (e.key === 'ArrowLeft') st.alignComponents('left');
+      if (e.key === 'ArrowRight') st.alignComponents('right');
+      if (e.key === 'ArrowUp') st.alignComponents('top');
+      if (e.key === 'ArrowDown') st.alignComponents('bottom');
+      return;
+    }
+    if (isCtrl && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && st.selectedComponentIds.length > 0) {
+      e.preventDefault();
+      if (e.key === 'ArrowUp') st.bringToFront();
+      else st.sendToBack();
+      return;
+    }
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && st.selectedComponentIds.length > 0) {
+      e.preventDefault();
+      const step = e.altKey ? 0.5 : isCtrl ? GRID_MM : 1;
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+      if (e.shiftKey) st.resizeSelectedBy(dx, dy);
+      else st.moveSelectedBy(dx, dy);
+    }
+  });
+
+  const buildRuler = (direction: 'horizontal' | 'vertical', lengthMm: number, printableOffsetPx: number, offsetPx: number, crossOffsetPx: number, zoom: number) => {
+    const isH = direction === 'horizontal';
+    const lengthPx = Math.max(1, Math.round(mmToPx(lengthMm) * zoom));
+    const stepPx = MM_TO_PX * zoom;
+    const svgParts: string[] = [];
+    for (let mm = 0; mm <= lengthMm; mm += 1) {
+      const pos = printableOffsetPx + mm * stepPx;
+      if (pos < 0 || pos > lengthPx) continue;
+      const major = mm % 10 === 0;
+      const medium = mm % 5 === 0;
+      const tickLen = major ? 16 : medium ? 11 : 6;
+      const stroke = major ? '#555' : '#8f8f8f';
+      const sw = major ? 1 : 0.5;
+      if (isH) {
+        svgParts.push(`<line x1="${pos}" y1="${RULER_SIZE}" x2="${pos}" y2="${RULER_SIZE - tickLen}" stroke="${stroke}" stroke-width="${sw}"/>`);
+        if (major) svgParts.push(`<text x="${pos + 4}" y="11" font-size="8" fill="#444" font-family="Arial">${mm / 10}</text>`);
+      } else {
+        svgParts.push(`<line x1="${RULER_SIZE}" y1="${pos}" x2="${RULER_SIZE - tickLen}" y2="${pos}" stroke="${stroke}" stroke-width="${sw}"/>`);
+        if (major) svgParts.push(`<text x="2" y="${pos + 3}" font-size="8" fill="#444" font-family="Arial">${mm / 10}</text>`);
+      }
+    }
+
+    return h('div', {
+      attrs: { 'data-testid': `designer-ruler-${direction}`, 'data-printable-offset-px': Math.round(printableOffsetPx) },
+      html: `<svg width="${isH ? lengthPx : RULER_SIZE}" height="${isH ? RULER_SIZE : lengthPx}" style="display:block">${svgParts.join('')}</svg>`,
+      style: {
+        position: 'absolute',
+        ...(isH
+          ? { left: offsetPx, top: crossOffsetPx, width: lengthPx, height: RULER_SIZE, borderBottom: '1px solid #b9b9b9' }
+          : { left: crossOffsetPx, top: offsetPx, width: RULER_SIZE, height: lengthPx, borderRight: '1px solid #b9b9b9' }),
+        overflow: 'hidden',
+        backgroundColor: '#f1f1f1',
+        zIndex: 1000,
+        userSelect: 'none',
+      },
+    });
+  };
+
+  const render = () => {
+    const t = ctx.t;
+    const st = ctx.store.getState();
+    const page = getCurrentPage();
+    root.textContent = '';
+
+    if (!page) {
+      root.appendChild(h('div', { className: 'rd-ui-empty', text: t('canvas.noPageSelected') }));
+      return;
+    }
+
+    const zoom = st.zoom;
+    const bandLayouts = getBandLayouts(page);
+    const margins = page.margins ?? { top: 20, right: 20, bottom: 20, left: 20 };
+    const pageW = safeCssNumber(mmToPx(page.width));
+    const totalBandsH = bandLayouts.reduce((s, item) => s + mmToPx(item.band.height + BAND_HEADER_MM), 0);
+    const pageH = Math.max(safeCssNumber(mmToPx(page.height)), mmToPx(margins.top + margins.bottom) + totalBandsH + 24);
+    const marginLeftPx = mmToPx(margins.left);
+    const marginTopPx = mmToPx(margins.top);
+    const contentW = Math.max(10, pageW - marginLeftPx - mmToPx(margins.right));
+
+    const bandCounters: Record<string, number> = {};
+    const bandLabelIndexes: Record<string, number> = {};
+    for (const { band } of bandLayouts) {
+      bandCounters[band.type] = (bandCounters[band.type] ?? 0) + 1;
+      bandLabelIndexes[band.id] = bandCounters[band.type];
+    }
+
+    const stage = h('div', {
+      style: {
+        position: 'relative',
+        minWidth: pageW * zoom + RULER_SIZE + 80,
+        minHeight: pageH * zoom + RULER_SIZE + 80,
+        paddingTop: RULER_SIZE + 20,
+        paddingLeft: RULER_SIZE + 20,
+        paddingBottom: 60,
+        paddingRight: 60,
+      },
+    });
+
+    // Rulers
+    stage.appendChild(buildRuler('horizontal', page.width, marginLeftPx * zoom, RULER_SIZE + 20, 0, zoom));
+    stage.appendChild(buildRuler('vertical', page.height, marginTopPx * zoom, RULER_SIZE + 20, 0, zoom));
+
+    // Page paper
+    const paper = h('div', {
+      attrs: { 'data-page': page.id, 'data-testid': 'designer-page' },
+      style: {
+        position: 'relative',
+        width: pageW,
+        height: pageH,
+        backgroundColor: page.backgroundColor ?? '#ffffff',
+        boxShadow: '0 2px 10px rgba(15, 23, 42, 0.2)',
+        transform: `scale(${zoom})`,
+        transformOrigin: 'top left',
+        cursor: st.pendingBandInsertType ? 'crosshair' : 'default',
+        backgroundImage: `radial-gradient(circle, #cbd5e1 0.8px, transparent 0.8px)`,
+        backgroundSize: `${mmToPx(GRID_MM)}px ${mmToPx(GRID_MM)}px`,
+      },
+      on: {
+        mousedown: (rawEv: Event) => {
+          const ev = rawEv as MouseEvent;
+          if (ev.button !== 0) return;
+          const target = ev.target as HTMLElement;
+
+          if (st.pendingBandInsertType) {
+            const bandEl = target.closest('[data-band-id]') as HTMLElement | null;
+            const afterBandId = bandEl?.dataset.bandId ?? page.bands[page.bands.length - 1]?.id ?? '';
+            st.insertBandAfter(page.id, afterBandId, st.pendingBandInsertType);
+            return;
+          }
+
+          // Check resize handle
+          const resizeEl = target.closest('[data-resize-handle]') as HTMLElement | null;
+          if (resizeEl) {
+            ev.stopPropagation();
+            const compId = resizeEl.dataset.compId!;
+            const bandId = resizeEl.dataset.bandId!;
+            const band = page.bands.find(b => b.id === bandId);
+            const comp = band?.components.find(c => c.id === compId);
+            if (comp) {
+              mode = {
+                type: 'resize',
+                compId,
+                bandId,
+                handle: resizeEl.dataset.handleName as ResizeHandle,
+                startX: ev.clientX,
+                startY: ev.clientY,
+                origX: comp.x,
+                origY: comp.y,
+                origW: comp.width,
+                origH: comp.height,
+              };
+            }
+            return;
+          }
+
+          // Check table cell column resize
+          const cellResize = target.closest('[data-table-cell-resize]') as HTMLElement | null;
+          if (cellResize) {
+            ev.stopPropagation();
+            mode = {
+              type: 'table-cell-resize',
+              tableId: cellResize.dataset.tableId!,
+              bandId: cellResize.dataset.bandId!,
+              row: Number(cellResize.dataset.tableRow),
+              column: Number(cellResize.dataset.tableColumn),
+              startX: ev.clientX,
+              origWidth: Number(cellResize.dataset.cellWidth) || 20,
+            };
+            return;
+          }
+
+          // Check band resize handle
+          const bandResize = target.closest('[data-band-resize]') as HTMLElement | null;
+          if (bandResize) {
+            ev.stopPropagation();
+            const bandId = bandResize.dataset.bandId!;
+            const band = page.bands.find(b => b.id === bandId);
+            if (band) {
+              mode = { type: 'band-resize', bandId, startY: ev.clientY, origHeight: band.height };
+            }
+            return;
+          }
+
+          // Check band sort header
+          const bandHeader = target.closest('[data-band-sort-handle]') as HTMLElement | null;
+          if (bandHeader) {
+            ev.stopPropagation();
+            const bandId = bandHeader.dataset.bandId!;
+            st.selectComponents([]);
+            st.selectBand(bandId);
+            const fromIndex = bandLayouts.findIndex(item => item.band.id === bandId);
+            if (fromIndex >= 0) {
+              const startPointerContentY = getPointerContentY(ev.clientY);
+              mode = {
+                type: 'band-sort',
+                bandId,
+                startClientY: ev.clientY,
+                startPointerContentY,
+                startVisualTop: mmToPx(bandLayouts[fromIndex].visualY),
+                fromIndex,
+                targetIndex: fromIndex,
+                dragStarted: false,
+              };
+            }
+            return;
+          }
+
+          // Check table cell click
+          const tableCellEl = target.closest('[data-table-row][data-table-column]') as HTMLElement | null;
+          if (tableCellEl) {
+            ev.stopPropagation();
+            const tableId = tableCellEl.dataset.tableId!;
+            const bandId = tableCellEl.dataset.bandId!;
+            const row = Number(tableCellEl.dataset.tableRow);
+            const col = Number(tableCellEl.dataset.tableColumn);
+            st.selectComponents([tableId]);
+            if (ev.shiftKey && st.selectedTableCell && st.selectedTableCell.tableId === tableId) {
+              st.selectTableCell({
+                ...st.selectedTableCell,
+                endRow: row,
+                endColumn: col,
+              });
+            } else {
+              st.selectTableCell({ tableId, bandId, startRow: row, startColumn: col, endRow: row, endColumn: col });
+            }
+            return;
+          }
+
+          // Check component click & move start
+          const compEl = target.closest('[data-component-id]') as HTMLElement | null;
+          if (compEl) {
+            ev.stopPropagation();
+            const compId = compEl.dataset.componentId!;
+            const bandEl = compEl.closest('[data-band-id]') as HTMLElement | null;
+            const bandId = bandEl?.dataset.bandId ?? '';
+            let nextSelected = st.selectedComponentIds;
+            if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+              nextSelected = nextSelected.includes(compId)
+                ? nextSelected.filter(id => id !== compId)
+                : [...nextSelected, compId];
+            } else if (!nextSelected.includes(compId)) {
+              nextSelected = [compId];
+            }
+            st.selectBand(null);
+            st.selectTableCell(null);
+            st.selectComponents(nextSelected);
+
+            const bandMap: Record<string, string> = {};
+            const origPositions: Record<string, { x: number; y: number }> = {};
+            for (const b of page.bands) {
+              for (const c of b.components) {
+                if (nextSelected.includes(c.id)) {
+                  bandMap[c.id] = b.id;
+                  origPositions[c.id] = { x: c.x, y: c.y };
+                }
+              }
+            }
+            if (Object.keys(origPositions).length === 0 && bandId) {
+              const comp = page.bands.find(b => b.id === bandId)?.components.find(c => c.id === compId);
+              if (comp) {
+                bandMap[compId] = bandId;
+                origPositions[compId] = { x: comp.x, y: comp.y };
+              }
+            }
+            mode = {
+              type: 'move',
+              compIds: Object.keys(origPositions),
+              bandMap,
+              origPositions,
+              startClientX: ev.clientX,
+              startClientY: ev.clientY,
+              dragStarted: false,
+            };
+            return;
+          }
+
+          // Empty page or band click -> start rubber-band marquee select
+          const bandEl = target.closest('[data-band-id]') as HTMLElement | null;
+          st.selectComponents([]);
+          st.selectTableCell(null);
+          st.selectBand(bandEl?.dataset.bandId ?? null);
+          const rect = paper.getBoundingClientRect();
+          mode = {
+            type: 'select',
+            startX: (ev.clientX - rect.left) / zoom,
+            startY: (ev.clientY - rect.top) / zoom,
+          };
+        },
+        contextmenu: (rawEv: Event) => {
+          const ev = rawEv as MouseEvent;
+          ev.preventDefault();
+          const target = ev.target as HTMLElement;
+          const bandHeader = target.closest('[data-band-sort-handle]') as HTMLElement | null;
+          if (bandHeader?.dataset.bandId) {
+            st.selectComponents([]);
+            st.selectBand(bandHeader.dataset.bandId);
+            openBandContextMenu(ev.clientX, ev.clientY, bandHeader.dataset.bandId);
+            return;
+          }
+          const cellEl = target.closest('[data-table-row][data-table-column]') as HTMLElement | null;
+          const compEl = target.closest('[data-component-id]') as HTMLElement | null;
+          if (cellEl) {
+            const tableId = cellEl.dataset.tableId!;
+            const bandId = cellEl.dataset.bandId!;
+            const row = Number(cellEl.dataset.tableRow);
+            const column = Number(cellEl.dataset.tableColumn);
+            st.selectComponents([tableId]);
+            st.selectTableCell({ tableId, bandId, startRow: row, startColumn: column, endRow: row, endColumn: column });
+            const tableComp = page.bands.find(b => b.id === bandId)?.components.find(c => c.id === tableId);
+            openComponentContextMenu(ev.clientX, ev.clientY, tableComp, { row, column });
+            return;
+          }
+          if (compEl?.dataset.componentId) {
+            const compId = compEl.dataset.componentId;
+            if (!st.selectedComponentIds.includes(compId)) {
+              st.selectComponents([compId]);
+            }
+            const comp = page.bands.flatMap(b => b.components).find(c => c.id === compId);
+            openComponentContextMenu(ev.clientX, ev.clientY, comp);
+            return;
+          }
+          openComponentContextMenu(ev.clientX, ev.clientY);
+        },
+      },
+    });
+    pageEl = paper;
+
+    // Watermark overlay
+    if (page.watermark?.enabled && page.watermark.text) {
+      const wm = page.watermark;
+      const wmEl = h(
+        'div',
+        {
+          attrs: { 'data-testid': 'designer-page-watermark' },
+          style: {
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            justifyContent: wm.horizontalAlign === 'left' ? 'flex-start' : wm.horizontalAlign === 'right' ? 'flex-end' : 'center',
+            alignItems: wm.verticalAlign === 'top' ? 'flex-start' : wm.verticalAlign === 'bottom' ? 'flex-end' : 'center',
+            color: wm.color,
+            opacity: wm.opacity,
+            fontFamily: wm.fontFamily,
+            fontSize: `${wm.fontSize * MM_TO_PX}px`,
+            fontWeight: '600',
+            lineHeight: 1,
+            whiteSpace: 'pre-wrap',
+            pointerEvents: 'none',
+            userSelect: 'none',
+            zIndex: wm.showBehind === false ? 20 : 1,
+          },
+        },
+        h('span', { text: wm.text, style: { display: 'inline-block', transform: `rotate(${wm.angle}deg)`, transformOrigin: 'center' } }),
+      );
+      paper.appendChild(wmEl);
+    }
+
+    // Page border overlay
+    if (page.pageBorder?.enabled && page.pageBorder.style !== 'none' && page.pageBorder.width > 0) {
+      const pb = page.pageBorder;
+      const bStr = `${pb.width}mm ${pb.style} ${pb.color}`;
+      paper.appendChild(
+        h('div', {
+          attrs: { 'data-testid': 'designer-page-border' },
+          style: {
+            position: 'absolute',
+            inset: `${pb.offset ?? 0}mm`,
+            boxSizing: 'border-box',
+            borderTop: pb.sides.top ? bStr : 'none',
+            borderRight: pb.sides.right ? bStr : 'none',
+            borderBottom: pb.sides.bottom ? bStr : 'none',
+            borderLeft: pb.sides.left ? bStr : 'none',
+            pointerEvents: 'none',
+            zIndex: 25,
+          },
+        }),
+      );
+    }
+
+    // Printable area container
+    const contentArea = h('div', {
+      style: {
+        position: 'absolute',
+        left: marginLeftPx,
+        top: marginTopPx,
+        width: contentW,
+        minHeight: Math.max(100, totalBandsH),
+        zIndex: 5,
+      },
+    });
+
+    const labels = {
+      imagePlaceholder: t('canvas.imagePlaceholder'),
+      subreportPlaceholder: t('canvas.subreportPlaceholder'),
+      localTemplatePlaceholder: t('canvas.localTemplatePlaceholder'),
+    };
+
+    for (const { band, visualY } of bandLayouts) {
+      const baseColor = BAND_COLORS[band.type] || '#757575';
+      const baseLabel = BAND_LABEL_KEYS[band.type] ? t(BAND_LABEL_KEYS[band.type]) : band.type;
+      const bandTitle = formatBandTitle(baseLabel, bandLabelIndexes[band.id] ?? 1, band);
+      const headerH = mmToPx(BAND_HEADER_MM);
+      const bodyH = mmToPx(band.height);
+      const isBandSelected = st.selectedBandId === band.id && st.selectedComponentIds.length === 0;
+      const isMoveTarget = componentMoveTargetBandId === band.id;
+
+      const bandWrap = h('div', {
+        attrs: { 'data-band-id': band.id, 'data-band-type': band.type, 'data-testid': `designer-band-${band.id}` },
+        style: {
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          top: mmToPx(visualY),
+          height: headerH + bodyH,
+          border: isBandSelected ? `1.5px solid #1677ff` : `1px dashed ${baseColor}88`,
+          boxSizing: 'border-box',
+          backgroundColor: isMoveTarget ? `${baseColor}18` : 'transparent',
+        },
+      });
+
+      const headerBar = h('div', {
+        text: bandTitle,
+        attrs: {
+          'data-band-sort-handle': '',
+          'data-band-id': band.id,
+          'data-testid': `designer-band-header-${band.id}`,
+        },
+        style: {
+          position: 'relative',
+          height: headerH,
+          backgroundColor: `${baseColor}44`,
+          borderBottom: `1px solid ${baseColor}88`,
+          color: '#111827',
+          fontSize: 11,
+          fontWeight: isBandSelected ? '700' : '500',
+          lineHeight: `${headerH}px`,
+          padding: '0 6px',
+          cursor: 'grab',
+          zIndex: 30,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        },
+      });
+      bandWrap.appendChild(headerBar);
+
+      const bandBody = h('div', {
+        style: {
+          position: 'relative',
+          height: bodyH,
+          backgroundColor: 'transparent',
+        },
+      });
+
+      const sortedComps = band.components.slice().sort((a, b) => (a.zOrder ?? 0) - (b.zOrder ?? 0));
+      for (const comp of sortedComps) {
+        const isSelected = st.selectedComponentIds.includes(comp.id);
+        const isEditing = editingCompId === comp.id;
+        const cx = safeCssNumber(mmToPx(comp.x));
+        const cy = safeCssNumber(mmToPx(comp.y));
+        const cw = safeCssNumber(mmToPx(comp.width));
+        const ch = safeCssNumber(mmToPx(comp.height));
+
+        const compOuter = h('div', {
+          style: {
+            position: 'absolute',
+            left: cx,
+            top: cy,
+            width: cw,
+            height: ch,
+            outline: isSelected ? '2px solid #1890ff' : 'none',
+            borderRadius: 2,
+          },
+        });
+
+        const compInner = h('div', {
+          attrs: { 'data-component-id': comp.id, 'data-component-type': comp.type },
+          style: {
+            position: 'absolute',
+            inset: 0,
+            boxSizing: 'border-box',
+            cursor: isEditing ? 'text' : 'grab',
+            overflow: 'hidden',
+            padding: 0,
+            backgroundColor: isSelected ? 'rgba(24,144,255,0.06)' : 'transparent',
+            zIndex: isSelected ? 100 : 10,
+            ...getCompBoxStyle(comp),
+          },
+          on: {
+            dblclick: (ev) => {
+              ev.stopPropagation();
+              if (comp.type === 'text') {
+                editingCompId = comp.id;
+                editingKind = 'text';
+                editText = (comp as any).text ?? '';
+                render();
+              } else if (comp.type === 'richtext') {
+                openRichTextModal(band.id, comp);
+              }
+            },
+          },
+        });
+
+        if (isEditing && editingKind === 'text') {
+          const input = h('input', {
+            style: {
+              width: '100%',
+              height: '100%',
+              border: 'none',
+              outline: 'none',
+              background: 'transparent',
+              fontFamily: 'inherit',
+              fontSize: 'inherit',
+              color: 'inherit',
+            },
+            on: {
+              pointerdown: e => e.stopPropagation(),
+              mousedown: e => e.stopPropagation(),
+            },
+          });
+          input.value = editText;
+          input.addEventListener('input', () => { editText = input.value; });
+          input.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter' || ev.key === 'Escape') {
+              finishTextEdit(band.id, comp.id, input.value);
+            }
+          });
+          input.addEventListener('blur', () => finishTextEdit(band.id, comp.id, input.value));
+          compInner.appendChild(input);
+          window.setTimeout(() => input.focus(), 0);
+        } else {
+          compInner.appendChild(
+            renderComponentCanvasContent(comp, band.id, st.selectedTableCell, labels, {
+              editingCell,
+              editText,
+              onStartTableCellEdit: (selection, initialText) => {
+                editingCompId = comp.id;
+                editingKind = 'tableCell';
+                editingCell = selection;
+                editText = initialText;
+                render();
+              },
+              onEditTextChange: text => { editText = text; },
+              onFinishTableCellEdit: text => finishTableCellEdit(text),
+            }),
+          );
+        }
+
+        compOuter.appendChild(compInner);
+        const borderOverlay = createComponentBorderOverlay(comp, 150);
+        if (borderOverlay) compOuter.appendChild(borderOverlay);
+
+        if (isSelected && !isEditing) {
+          for (const handle of RESIZE_HANDLES) {
+            const handleEl = h('div', {
+              attrs: {
+                'data-resize-handle': '',
+                'data-comp-id': comp.id,
+                'data-band-id': band.id,
+                'data-handle-name': handle,
+              },
+              style: {
+                position: 'absolute',
+                width: HANDLE_SIZE,
+                height: HANDLE_SIZE,
+                backgroundColor: '#1890ff',
+                border: '1.5px solid #fff',
+                borderRadius: 1,
+                zIndex: 200,
+                cursor: getCursorForHandle(handle),
+              },
+            });
+            applyStyles(handleEl, getHandlePos(handle, cw, ch));
+            compOuter.appendChild(handleEl);
+          }
+
+          if (comp.type === 'richtext') {
+            compOuter.appendChild(
+              createButton({
+                ariaLabel: t('richText.edit'),
+                title: t('richText.edit'),
+                testId: 'designer-richtext-edit-action',
+                icon: 'edit',
+                variant: 'primary',
+                circle: true,
+                style: { position: 'absolute', right: -12, top: -12, zIndex: 220 },
+                onMouseDown: ev => { ev.preventDefault(); ev.stopPropagation(); },
+                onClick: ev => { ev.preventDefault(); ev.stopPropagation(); openRichTextModal(band.id, comp); },
+              }),
+            );
+          }
+        }
+
+        bandBody.appendChild(compOuter);
+      }
+
+      // Band resize handle
+      const resizeHandle = h('div', {
+        attrs: { 'data-band-resize': '', 'data-band-id': band.id },
+        style: {
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: -4,
+          height: 8,
+          cursor: 'ns-resize',
+          backgroundColor: 'transparent',
+          zIndex: 300,
+        },
+        on: {
+          mouseenter: (ev) => { (ev.currentTarget as HTMLElement).style.backgroundColor = '#1890ff44'; },
+          mouseleave: (ev) => { (ev.currentTarget as HTMLElement).style.backgroundColor = 'transparent'; },
+        },
+      });
+      bandBody.appendChild(resizeHandle);
+      bandWrap.appendChild(bandBody);
+      contentArea.appendChild(bandWrap);
+    }
+
+    // Band reorder guide & drag preview
+    if (bandReorderTarget) {
+      const topLine = getBandReorderLineTop(bandLayouts, bandReorderTarget.bandId, bandReorderTarget.targetIndex);
+      contentArea.appendChild(
+        h('div', {
+          style: { position: 'absolute', left: 0, right: 0, top: topLine - 1, height: 3, backgroundColor: '#1677ff', zIndex: 9999, pointerEvents: 'none' },
+        }),
+      );
+    }
+    if (bandDragPreview) {
+      const dragged = bandLayouts.find(item => item.band.id === bandDragPreview!.bandId)?.band;
+      if (dragged) {
+        const baseColor = BAND_COLORS[dragged.type] || '#757575';
+        contentArea.appendChild(
+          h('div', {
+            attrs: { 'data-testid': 'designer-band-drag-preview' },
+            style: {
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              top: safeCssNumber(bandDragPreview.top),
+              height: safeCssNumber(mmToPx(BAND_HEADER_MM + dragged.height)),
+              border: `1px solid ${baseColor}`,
+              backgroundColor: `${baseColor}18`,
+              boxShadow: '0 8px 18px rgba(0,0,0,0.22)',
+              opacity: 0.85,
+              pointerEvents: 'none',
+              zIndex: 9998,
+            },
+          }),
+        );
+      }
+    }
+
+    // Alignment guides
+    for (const g of guides) {
+      contentArea.appendChild(
+        h('div', {
+          style: {
+            position: 'absolute',
+            pointerEvents: 'none',
+            zIndex: 9990,
+            backgroundColor: '#ef4444',
+            ...(g.type === 'horizontal'
+              ? { left: 0, right: 0, top: g.position, height: 1 }
+              : { top: 0, bottom: 0, left: g.position, width: 1 }),
+          },
+        }),
+      );
+    }
+
+    paper.appendChild(contentArea);
+
+    // Marquee selection box
+    if (selBox) {
+      paper.appendChild(
+        h('div', {
+          style: {
+            position: 'absolute',
+            left: selBox.x,
+            top: selBox.y,
+            width: selBox.w,
+            height: selBox.h,
+            border: '1px solid #1677ff',
+            backgroundColor: 'rgba(22, 119, 255, 0.1)',
+            pointerEvents: 'none',
+            zIndex: 9995,
+          },
+        }),
+      );
+    }
+
+    stage.appendChild(paper);
+    root.appendChild(stage);
+
+    // Floating Zoom bar
+    const zoomBtn = (label: string, title: string, onClick: () => void, width = 24) => h('button', {
+      text: label,
+      title,
+      attrs: { type: 'button' },
+      style: {
+        width,
+        height: 24,
+        border: '1px solid #d9d9d9',
+        borderRadius: 3,
+        backgroundColor: '#fff',
+        cursor: 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        fontSize: width > 24 ? 10 : 13,
+        padding: 0,
+        color: '#555',
+      },
+      on: { click: onClick },
+    });
+
+    const zoomBar = h(
+      'div',
+      {
+        attrs: { 'data-testid': 'designer-zoom-bar' },
+        style: {
+          position: 'sticky',
+          float: 'right',
+          right: 16,
+          bottom: 16,
+          backgroundColor: '#fff',
+          border: '1px solid #d9d9d9',
+          borderRadius: 4,
+          boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
+          zIndex: 10000,
+          display: 'inline-flex',
+          alignItems: 'center',
+          padding: '2px 4px',
+          gap: 2,
+          marginTop: -40,
+          marginRight: 16,
+        },
+      },
+      zoomBtn('−', t('canvas.zoomOut'), () => st.setZoom(Math.max(0.25, Math.round((zoom - 0.1) * 100) / 100))),
+      h('span', {
+        text: `${Math.round(zoom * 100)}%`,
+        title: t('canvas.zoomReset'),
+        style: { fontSize: 11, color: '#555', cursor: 'pointer', padding: '0 6px', minWidth: 40, textAlign: 'center' },
+        on: { click: () => st.setZoom(1) },
+      }),
+      zoomBtn('+', t('canvas.zoomIn'), () => st.setZoom(Math.min(4, Math.round((zoom + 0.1) * 100) / 100))),
+      h('div', { style: { width: 1, height: 18, backgroundColor: '#d9d9d9', margin: '0 2px' } }),
+      zoomBtn('50%', '50%', () => st.setZoom(0.5), 30),
+      zoomBtn('100%', '100%', () => st.setZoom(1), 36),
+      zoomBtn('200%', '200%', () => st.setZoom(2), 36),
+    );
+    root.appendChild(zoomBar);
+  };
+
+  disposables.add(ctx.store.subscribe(render));
+  disposables.add(ctx.onLocaleChange(render));
+  render();
+
+  return {
+    element: root,
+    destroy() {
+      activeRichTextEditor?.destroy();
+      activeRichTextModalClose?.();
+      disposables.dispose();
+      root.remove();
+    },
+  };
+}

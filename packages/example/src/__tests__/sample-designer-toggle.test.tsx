@@ -72,7 +72,7 @@ describe('example sample designer toggle', () => {
     const root = createRoot(container);
 
     await act(async () => {
-      root.render(<App />);
+      root.render(<App designerStore={useDesignerStore} />);
     });
 
     expect(container.textContent).toContain('采购入库单');
@@ -121,7 +121,7 @@ describe('example sample designer toggle', () => {
     const root = createRoot(container);
 
     await act(async () => {
-      root.render(<App />);
+      root.render(<App designerStore={useDesignerStore} />);
     });
 
     const openDesigner = Array.from(container.querySelectorAll('button'))
@@ -169,7 +169,7 @@ describe('example sample designer toggle', () => {
     const root = createRoot(container);
 
     await act(async () => {
-      root.render(<App />);
+      root.render(<App designerStore={useDesignerStore} />);
     });
 
     await chooseLocale(container, 'English');

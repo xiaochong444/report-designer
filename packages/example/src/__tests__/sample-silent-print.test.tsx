@@ -9,8 +9,9 @@ import App from '../App';
 
 const printReportMock = vi.fn();
 
-vi.mock('@report-designer/viewer', () => ({
+vi.mock('@report-designer/react', () => ({
   Viewer: () => <div data-testid="viewer-stub">Viewer</div>,
+  Designer: () => <div data-testid="designer-stub">Designer</div>,
   printReport: (...args: unknown[]) => printReportMock(...args),
 }));
 

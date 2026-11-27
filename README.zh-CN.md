@@ -2,7 +2,7 @@
 
 [English](./README.md) | [使用说明](./docs/user-guide/README.zh-CN.md)
 
-Report Designer 是一个可嵌入 React 应用的报表设计器、预览器和打印/PDF 工具集。它面向业务系统里的单据、报表和打印模板：用户可以在浏览器里可视化设计模板，绑定 JSON 数据，预览分页结果，并把打印、PDF 导出或静默打印流程集成到 ERP、CRM、WMS、零售和后台管理系统中。
+Report Designer 是一个**平台无关、框架无关**的纯 JS/TS 报表设计器、预览器和打印/PDF 工具集，并提供开箱即用的 **React 18/19** 与 **Vue 3** 双框架封装包。它面向业务系统里的单据、报表和打印模板：用户可以在浏览器里可视化设计模板，绑定 JSON 数据，预览分页结果，并把打印、PDF 导出或静默打印流程集成到 ERP、CRM、WMS、零售和后台管理系统中。
 
 ## 产品截图
 
@@ -16,12 +16,13 @@ Report Designer 是一个可嵌入 React 应用的报表设计器、预览器和
 
 ## 产品特点
 
+- **纯原生 JS/TS 底座**：`@report-designer/core`、`@report-designer/viewer`、`@report-designer/designer` 彻底去除 React、Ant Design、Zustand 依赖，可在任意前端技术栈或原生页面直接挂载。
+- **双框架官方封装**：`@report-designer/react`（React 18/19）与 `@report-designer/vue`（Vue 3）均为极薄封装层，支持响应式属性同步、Vue `v-model:template`、Hooks/Composables、命令式 Ref/Expose，且不依赖任何第三方 UI 组件库。
 - 可视化报表设计：提供画布、标尺、报表树、组件面板、属性面板、页眉页脚和数据带等编辑能力。
 - 面向业务单据的组件能力：支持文本、富文本、表格、条码、二维码、图表、页码、水印和常见版式元素。
 - 数据驱动渲染：支持 JSON 数据字典、表达式、分组、汇总、条件格式和事件脚本。
 - 所见即所得的预览链路：浏览器预览、分页、打印和 PDF 输出尽量保持一致。
 - 多种输出方式：支持浏览器打印、PDF 导出，并提供 Chrome 扩展打印集成方案。
-- 可嵌入现有系统：核心、设计器、预览器拆分为 npm 包，可以直接集成到已有 React 产品中。
 - 中英文界面：适合中文业务系统，也能覆盖中英文混合团队或国际化场景。
 
 ## 使用场景
@@ -36,58 +37,112 @@ Report Designer 是一个可嵌入 React 应用的报表设计器、预览器和
 
 ## 包结构
 
-| 包名 | 说明 |
-| --- | --- |
-| `@report-designer/core` | 模板模型、数据字典、表达式引擎、分页、布局、渲染、事件、图表、表格和共享运行时能力。 |
-| `@report-designer/designer` | React 可视化设计器组件和设计器状态。 |
-| `@report-designer/viewer` | React 预览组件、DOM 渲染、打印辅助函数、PDF 导出和 Chrome 扩展打印集成。 |
-| `@report-designer/example` | 本地 Vite 示例应用，包含多种模板和集成示例。 |
+| 包名 | 说明 | 对等依赖（Peer Dependencies） |
+| --- | --- | --- |
+| `@report-designer/core` | 纯 TS 模板模型、数据字典、表达式引擎、分页、布局、渲染、事件、图表、表格和共享运行时能力。 | 无 |
+| `@report-designer/viewer` | 纯 JS/TS 预览器（`createViewer`）、DOM 渲染、打印辅助函数、PDF 导出和 Chrome 扩展打印集成。 | `@report-designer/core` |
+| `@report-designer/designer` | 纯 JS/TS 可视化设计器（`createDesigner`）、原生 UI 外壳、画布、面板、弹窗与响应式状态库。 | `@report-designer/core` |
+| `@report-designer/react` | React 18/19 薄封装包（`<ReportDesigner />`、`<ReportViewer />`、`useReportDesigner`、`useReportViewer`）。 | `react >=18`、`react-dom >=18` |
+| `@report-designer/vue` | Vue 3 薄封装包（`<ReportDesigner />`、`<ReportViewer />`、`useReportDesigner`、`useReportViewer`、`ReportDesignerPlugin`）。 | `vue ^3.3.0` |
+| `@report-designer/example` | React + Vite 示例应用（接入 `@report-designer/react`）。 | — |
+| `@report-designer/example-vue` | Vue 3 + Vite 示例应用（接入 `@report-designer/vue`）。 | — |
+| `@report-designer/example-vanilla` | 零框架纯原生 JS/TS + Vite 示例应用。 | — |
 
 ## 快速开始
 
 ```bash
 pnpm install
+
+# 启动 React 示例
 pnpm --filter @report-designer/example dev
+
+# 启动 Vue 3 示例
+pnpm --filter @report-designer/example-vue dev
+
+# 启动纯原生 JS/TS 示例
+pnpm --filter @report-designer/example-vanilla dev
 ```
 
 打开 Vite 输出的本地地址，选择示例模板，在预览和设计器之间切换，修改模板后返回预览即可看到渲染结果。
 
 ## 在你的应用中安装
 
-`@report-designer/core`、`@report-designer/designer`、`@report-designer/viewer` 把 React、React DOM、Ant Design 和 Zustand 声明为 **peer dependencies（对等依赖）**，它们不会被打包进发布包，需要你在自己的应用中手动安装。这样 Report Designer 可以复用你应用已有的版本，而不是重复安装一份。
+### 纯原生 JS / TS（框架无关）
 
 ```bash
 pnpm add @report-designer/core @report-designer/designer @report-designer/viewer
-pnpm add react react-dom antd zustand
 ```
 
-如果你只使用 `core` 包（例如在服务端渲染报表），则不需要 Ant Design 和 Zustand，只需要 `core` 和 React。
+```ts
+import { createDesigner } from '@report-designer/designer';
+import { createViewer } from '@report-designer/viewer';
 
-| 包名 | 必须手动安装的对等依赖 |
-| --- | --- |
-| `@report-designer/core` | 无 |
-| `@report-designer/designer` | `react`、`react-dom`、`antd@^6`、`zustand@^5` |
-| `@report-designer/viewer` | `react`、`react-dom`、`antd@^6` |
+const designer = createDesigner(document.getElementById('designer')!, {
+  template,
+  data,
+  locale: 'zh-CN',
+  onTemplateChange: (next) => {
+    viewer.setTemplate(next);
+  },
+});
+
+const viewer = createViewer(document.getElementById('viewer')!, {
+  template,
+  data,
+  locale: 'zh-CN',
+});
+
+// 页面卸载时释放资源
+designer.destroy();
+viewer.destroy();
+```
+
+### React（18 / 19）
+
+无需安装 Ant Design 或 Zustand：
+
+```bash
+pnpm add @report-designer/core @report-designer/react
+```
 
 ```tsx
 import { useState } from 'react';
 import type { ReportTemplate } from '@report-designer/core';
-import { Designer } from '@report-designer/designer';
-import { Viewer } from '@report-designer/viewer';
+import { ReportDesigner, ReportViewer } from '@report-designer/react';
 
 function ReportWorkspace({ initialTemplate, data }: { initialTemplate: ReportTemplate; data: unknown }) {
   const [template, setTemplate] = useState(initialTemplate);
 
   return (
     <>
-      <Designer template={template} data={data} onTemplateChange={setTemplate} />
-      <Viewer template={template} data={data} />
+      <ReportDesigner template={template} data={data} onTemplateChange={setTemplate} />
+      <ReportViewer template={template} data={data} />
     </>
   );
 }
 ```
 
-实际接入方式取决于你的产品形态：可以只接设计器、只接预览器，也可以做成“编辑模板 -> 预览 -> 打印/PDF”的完整工作台。后续使用文档会放在 [使用说明](./docs/user-guide/README.md) 中。
+### Vue 3
+
+```bash
+pnpm add @report-designer/core @report-designer/vue
+```
+
+```vue
+<script setup lang="ts">
+import { ref } from 'vue';
+import type { ReportTemplate } from '@report-designer/core';
+import { ReportDesigner, ReportViewer } from '@report-designer/vue';
+
+const props = defineProps<{ initialTemplate: ReportTemplate; data: unknown }>();
+const template = ref<ReportTemplate>(props.initialTemplate);
+</script>
+
+<template>
+  <ReportDesigner v-model:template="template" :data="data" locale="zh-CN" />
+  <ReportViewer :template="template" :data="data" locale="zh-CN" />
+</template>
+```
 
 ## Chrome 扩展与静默打印
 
@@ -105,7 +160,7 @@ Report Designer 内置 Chrome 打印桥接方案，适合 Web 应用需要把打
 4. Chrome 将任务发送到配置好的打印机。
 
 ```tsx
-<Viewer
+<ReportViewer
   template={template}
   data={data}
   printOptions={{
@@ -149,11 +204,15 @@ pnpm test
 
 ```bash
 pnpm --filter @report-designer/core test
-pnpm --filter @report-designer/designer test
 pnpm --filter @report-designer/viewer test
+pnpm --filter @report-designer/designer test
+pnpm --filter @report-designer/react test
+pnpm --filter @report-designer/vue test
 pnpm --filter @report-designer/example dev
+pnpm --filter @report-designer/example-vue dev
+pnpm --filter @report-designer/example-vanilla dev
 ```
 
 ## 发布状态
 
-当前包版本为 `0.1.0`。项目正在为 GitHub 和 npm 发布做准备，第一个稳定版本发布前 API 仍可能调整。
+项目已完成纯 JS 化与 React/Vue 双框架架构拆分，正准备发布至 npm，首个 `1.0.0` 正式版发布前 API 仍可能继续微调。

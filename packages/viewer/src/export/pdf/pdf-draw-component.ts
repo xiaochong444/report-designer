@@ -1,5 +1,5 @@
 import { type PDFDocument, type PDFPage, type PDFFont } from 'pdf-lib';
-import { resolveTextInsets, type BorderConfig, type Padding, type RenderBarcode, type RenderChart, type RenderCheckbox, type RenderComponentBox, type RenderImage, type RenderLine, type RenderQRCode, type RenderRichText, type RenderShape, type RenderTable, type RenderTableCell, type RenderText } from '@report-designer/core';
+import { DEFAULT_REPORT_FONT_FAMILY, resolveTextInsets, type BorderConfig, type Padding, type RenderBarcode, type RenderChart, type RenderCheckbox, type RenderComponentBox, type RenderImage, type RenderLine, type RenderQRCode, type RenderRichText, type RenderShape, type RenderTable, type RenderTableCell, type RenderText } from '@report-designer/core';
 import { dataUrlMimeType, dataUrlToUint8Array, MM_TO_PT, parsePdfColor, safePdfText, stripHtmlToPdfText } from './pdf-component-rendering';
 import { printableBorderWidthPt } from '../../renderers/border-width';
 import { wrapTextToLines } from '../../renderers/text-wrap';
@@ -131,18 +131,27 @@ export async function drawRenderComponent(
 
   if (component.type === 'richtext' && 'html' in component) {
     const richtext = component as RenderRichText;
+    const fontSize = richtext.style?.font?.size ?? 10;
     const pdfFont = selectPdfFont(fonts, richtext.style?.font);
-    await drawPdfText(pdfDoc, page, stripHtmlToPdfText(richtext.html), {
-      x: x + 2,
-      y: y + height - 12,
-      size: richtext.style?.font?.size ?? 10,
+    const colorCss = richtext.style?.font?.color ?? '#000000';
+    await drawPdfTextBox(pdfDoc, page, stripHtmlToPdfText(richtext.html), {
+      x,
+      y,
+      width,
+      height,
+      padding: resolveTextInsets(richtext.style?.padding ?? { top: 0.5, right: 1, bottom: 0.5, left: 1 }, richtext.style?.border),
+      size: fontSize,
       font: pdfFont,
-      color: parsePdfColor(richtext.style?.font?.color ?? '#000000'),
-      colorCss: richtext.style?.font?.color ?? '#000000',
-      maxWidth: Math.max(1, width - 4),
+      color: parsePdfColor(colorCss),
+      colorCss,
       family: richtext.style?.font?.family,
       bold: richtext.style?.font?.bold,
       italic: richtext.style?.font?.italic,
+      underline: richtext.style?.font?.underline,
+      strikethrough: richtext.style?.font?.strikethrough,
+      textAlign: richtext.style?.textAlign ?? 'left',
+      verticalAlign: richtext.style?.verticalAlign ?? 'top',
+      wrap: true,
     });
     return;
   }
@@ -185,7 +194,8 @@ export function normalizeFontFamilyKey(value: string): string {
 async function drawText(pdfDoc: PDFDocument, page: PDFPage, text: RenderText, x: number, y: number, width: number, height: number, fonts: PdfFontSet): Promise<void> {
   const fontSize = text.style?.font?.size ?? 10;
   const pdfFont = selectPdfFont(fonts, text.style?.font);
-  await drawPdfTextBox(pdfDoc, page, text.content, {
+  const color = parsePdfColor(text.style?.font?.color ?? '#000000');
+  const lines = await drawPdfTextBox(pdfDoc, page, text.content, {
     x,
     y,
     width,
@@ -193,7 +203,7 @@ async function drawText(pdfDoc: PDFDocument, page: PDFPage, text: RenderText, x:
     padding: resolveTextInsets(text.style?.padding, text.style?.border),
     size: fontSize,
     font: pdfFont,
-    color: parsePdfColor(text.style?.font?.color ?? '#000000'),
+    color,
     colorCss: text.style?.font?.color ?? '#000000',
     family: text.style?.font?.family,
     bold: text.style?.font?.bold,
@@ -206,13 +216,21 @@ async function drawText(pdfDoc: PDFDocument, page: PDFPage, text: RenderText, x:
     lineHeight: mmToPtOrUndefined(text.style?.lineHeightMm),
     ascent: mmToPtOrUndefined(text.style?.ascentMm),
   });
+  if (text.style?.font?.underline || text.style?.font?.strikethrough) {
+    for (const line of lines) {
+      // Rasterized non-ASCII lines already include decorations on their PNG canvas
+      if (line.text && safePdfText(line.text, pdfFont) === line.text) {
+        drawTextDecorations(page, text.style?.font, line.x, line.y, line.width, fontSize, color);
+      }
+    }
+  }
 }
 
 function mmToPtOrUndefined(valueMm: number | undefined): number | undefined {
   return valueMm !== undefined && valueMm > 0 ? valueMm * MM_TO_PT : undefined;
 }
 
-function drawComponentBorder(
+function drawBoxBorderLines(
   page: PDFPage,
   border: BorderConfig,
   x: number,
@@ -223,6 +241,25 @@ function drawComponentBorder(
   if (border.style === 'none' || border.width <= 0) return;
   const color = parsePdfColor(border.color);
   const thickness = printableBorderWidthPt(border.width);
+  if (border.style === 'double') {
+    const lineThickness = thickness / 3;
+    const offsets = [lineThickness / 2, thickness - lineThickness / 2];
+    for (const inset of offsets) {
+      if (border.sides.top) {
+        page.drawLine({ start: { x, y: y + height - inset }, end: { x: x + width, y: y + height - inset }, thickness: lineThickness, color });
+      }
+      if (border.sides.right) {
+        page.drawLine({ start: { x: x + width - inset, y: y + height }, end: { x: x + width - inset, y }, thickness: lineThickness, color });
+      }
+      if (border.sides.bottom) {
+        page.drawLine({ start: { x, y: y + inset }, end: { x: x + width, y: y + inset }, thickness: lineThickness, color });
+      }
+      if (border.sides.left) {
+        page.drawLine({ start: { x: x + inset, y: y + height }, end: { x: x + inset, y }, thickness: lineThickness, color });
+      }
+    }
+    return;
+  }
   const dashArray = pdfBorderDashArray(border.style);
 
   if (border.sides.top) {
@@ -237,6 +274,17 @@ function drawComponentBorder(
   if (border.sides.left) {
     page.drawLine({ start: { x, y: y + height }, end: { x, y }, thickness, color, dashArray });
   }
+}
+
+function drawComponentBorder(
+  page: PDFPage,
+  border: BorderConfig,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): void {
+  drawBoxBorderLines(page, border, x, y, width, height);
 }
 
 function drawLine(page: PDFPage, line: RenderLine, x: number, y: number, width: number, height: number): void {
@@ -313,15 +361,27 @@ async function drawImage(pdfDoc: PDFDocument, page: PDFPage, image: RenderImage,
     const embeddedImage = mimeType === 'image/jpeg' || mimeType === 'image/jpg'
       ? await pdfDoc.embedJpg(bytes)
       : await pdfDoc.embedPng(bytes);
-    page.drawImage(embeddedImage, { x, y, width, height });
+    const fitMode = image.fitMode ?? 'contain';
+    let drawX = x;
+    let drawY = y;
+    let drawW = width;
+    let drawH = height;
+    if (fitMode === 'contain' && embeddedImage.width > 0 && embeddedImage.height > 0 && width > 0 && height > 0) {
+      const ratio = Math.min(width / embeddedImage.width, height / embeddedImage.height);
+      drawW = embeddedImage.width * ratio;
+      drawH = embeddedImage.height * ratio;
+      drawX = x + (width - drawW) / 2;
+      drawY = y + (height - drawH) / 2;
+    }
+    page.drawImage(embeddedImage, { x: drawX, y: drawY, width: drawW, height: drawH });
   } catch {
     page.drawRectangle({ x, y, width, height, borderColor: parsePdfColor('#999999'), borderWidth: 0.5 });
   }
 }
 
 async function drawBarcode(pdfDoc: PDFDocument, page: PDFPage, barcode: RenderBarcode, x: number, y: number, width: number, height: number, fonts: PdfFontSet): Promise<void> {
-  const fontSize = barcode.font?.size ?? 8;
-  const textHeight = barcode.showText ? fontSize + 2 : 0;
+  const fontSize = barcode.font?.size ?? 10;
+  const textHeight = barcode.showText ? Math.min(height * 0.28, fontSize * 1.2) : 0;
   const barHeight = Math.max(1, height - textHeight);
   const foregroundColor = barcode.foregroundColor ?? '#000000';
   const textColor = barcode.font?.color ?? foregroundColor;
@@ -421,18 +481,38 @@ function drawVerticalStrokePath(
 }
 
 async function drawCheckbox(pdfDoc: PDFDocument, page: PDFPage, checkbox: RenderCheckbox, x: number, y: number, width: number, height: number, fonts: PdfFontSet): Promise<void> {
-  const boxSize = Math.min(height, 12);
+  const boxSize = Math.min(height, 3.2 * MM_TO_PT);
+  const boxY = y + (height - boxSize) / 2;
   const foregroundColor = checkbox.foregroundColor ?? '#333333';
   const labelColor = checkbox.font?.color ?? foregroundColor;
-  page.drawRectangle({ x, y: y + height - boxSize, width: boxSize, height: boxSize, borderColor: parsePdfColor(foregroundColor), borderWidth: 1 });
+  page.drawRectangle({ x, y: boxY, width: boxSize, height: boxSize, borderColor: parsePdfColor(foregroundColor), borderWidth: 0.75 });
   if (checkbox.checked) {
-    page.drawLine({ start: { x: x + 2, y: y + height - boxSize / 2 }, end: { x: x + boxSize / 2, y: y + height - boxSize + 2 }, thickness: 1, color: parsePdfColor(foregroundColor) });
-    page.drawLine({ start: { x: x + boxSize / 2, y: y + height - boxSize + 2 }, end: { x: x + boxSize - 2, y: y + height - 2 }, thickness: 1, color: parsePdfColor(foregroundColor) });
+    page.drawLine({ start: { x: x + boxSize * 0.18, y: boxY + boxSize * 0.5 }, end: { x: x + boxSize * 0.44, y: boxY + boxSize * 0.22 }, thickness: 0.9, color: parsePdfColor(foregroundColor) });
+    page.drawLine({ start: { x: x + boxSize * 0.44, y: boxY + boxSize * 0.22 }, end: { x: x + boxSize * 0.82, y: boxY + boxSize * 0.78 }, thickness: 0.9, color: parsePdfColor(foregroundColor) });
   }
   if (checkbox.label) {
     const fontSize = checkbox.font?.size ?? 10;
     const pdfFont = selectPdfFont(fonts, checkbox.font);
-    await drawPdfText(pdfDoc, page, checkbox.label, { x: x + boxSize + 4, y: y + height - boxSize + 2, size: fontSize, font: pdfFont, maxWidth: Math.max(1, width - boxSize - 4), color: parsePdfColor(labelColor), colorCss: labelColor, family: checkbox.font?.family, bold: checkbox.font?.bold, italic: checkbox.font?.italic });
+    const gap = 1.2 * MM_TO_PT;
+    await drawPdfTextBox(pdfDoc, page, checkbox.label, {
+      x: x + boxSize + gap,
+      y,
+      width: Math.max(1, width - boxSize - gap),
+      height,
+      padding: { top: 0, right: 0, bottom: 0, left: 0 },
+      size: fontSize,
+      font: pdfFont,
+      color: parsePdfColor(labelColor),
+      colorCss: labelColor,
+      family: checkbox.font?.family,
+      bold: checkbox.font?.bold,
+      italic: checkbox.font?.italic,
+      underline: checkbox.font?.underline,
+      strikethrough: checkbox.font?.strikethrough,
+      textAlign: 'left',
+      verticalAlign: 'middle',
+      wrap: false,
+    });
   }
 }
 
@@ -511,9 +591,9 @@ async function drawTableCellContent(
   }
 }
 
-function drawTableTextDecorations(
+function drawTextDecorations(
   page: PDFPage,
-  cell: RenderTableCell,
+  font: { underline?: boolean; strikethrough?: boolean } | undefined,
   x: number,
   baselineY: number,
   textWidth: number,
@@ -531,12 +611,24 @@ function drawTableTextDecorations(
     });
   };
 
-  if (cell.style?.font?.underline) {
+  if (font?.underline) {
     drawDecorationLine(baselineY - fontSize * 0.12);
   }
-  if (cell.style?.font?.strikethrough) {
+  if (font?.strikethrough) {
     drawDecorationLine(baselineY + fontSize * 0.32);
   }
+}
+
+function drawTableTextDecorations(
+  page: PDFPage,
+  cell: RenderTableCell,
+  x: number,
+  baselineY: number,
+  textWidth: number,
+  fontSize: number,
+  color: ReturnType<typeof parsePdfColor>,
+): void {
+  drawTextDecorations(page, cell.style?.font, x, baselineY, textWidth, fontSize, color);
 }
 
 async function drawPdfText(pdfDoc: PDFDocument, page: PDFPage, text: string, options: DrawPdfTextOptions): Promise<number> {
@@ -723,7 +815,7 @@ function createPdfCanvasContext(): CanvasRenderingContext2D | undefined {
 }
 
 function pdfCanvasFont(options: DrawPdfTextOptions, size: number): string {
-  const family = options.family || 'Microsoft YaHei, SimSun, Arial, sans-serif';
+  const family = options.family || DEFAULT_REPORT_FONT_FAMILY;
   const style = options.italic ? 'italic ' : '';
   const weight = options.bold ? '700 ' : '400 ';
   return `${style}${weight}${size}px ${family}`;
@@ -739,24 +831,7 @@ function drawTableCellBorders(
 ): void {
   const configured = cell.style?.border;
   if (!configured || configured.style === 'none' || configured.width <= 0) return;
-  const border: BorderConfig = configured;
-  const sides = border.sides;
-  const borderWidth = printableBorderWidthPt(border.width);
-  const color = parsePdfColor(border.color);
-  const dashArray = pdfBorderDashArray(border.style);
-
-  if (sides.top) {
-    page.drawLine({ start: { x, y: y + height }, end: { x: x + width, y: y + height }, thickness: borderWidth, color, dashArray });
-  }
-  if (sides.right) {
-    page.drawLine({ start: { x: x + width, y: y + height }, end: { x: x + width, y }, thickness: borderWidth, color, dashArray });
-  }
-  if (sides.bottom) {
-    page.drawLine({ start: { x, y }, end: { x: x + width, y }, thickness: borderWidth, color, dashArray });
-  }
-  if (sides.left) {
-    page.drawLine({ start: { x, y: y + height }, end: { x, y }, thickness: borderWidth, color, dashArray });
-  }
+  drawBoxBorderLines(page, configured, x, y, width, height);
 }
 
 function cumulativeOffsets(values: number[]): number[] {

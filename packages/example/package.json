@@ -12,6 +12,7 @@
   "dependencies": {
     "@report-designer/core": "workspace:*",
     "@report-designer/designer": "workspace:*",
+    "@report-designer/react": "workspace:*",
     "@report-designer/viewer": "workspace:*",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",

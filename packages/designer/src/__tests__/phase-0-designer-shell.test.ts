@@ -1,73 +1,59 @@
-import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
-import { Designer } from '../components/Designer';
-import { DesignerI18nProvider } from '../i18n';
+import { fireEvent, within } from '@testing-library/dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createDesigner, type DesignerInstance, type DesignerOptions } from '../designer';
 
-Object.defineProperty(window, 'matchMedia', {
-  writable: true,
-  value: vi.fn().mockImplementation((query: string) => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  })),
-});
+describe('Phase 0 designer shell (pure JS)', () => {
+  let host: HTMLDivElement | null = null;
+  let instance: DesignerInstance | null = null;
 
-class ResizeObserverMock {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
+  afterEach(() => {
+    instance?.destroy();
+    instance = null;
+    host?.remove();
+    host = null;
+  });
 
-Object.defineProperty(window, 'ResizeObserver', {
-  writable: true,
-  value: ResizeObserverMock,
-});
+  const mount = (options: DesignerOptions = {}) => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    instance = createDesigner(host, options);
+    return { host, instance, queries: within(host) };
+  };
 
-describe('Phase 0 designer shell', () => {
   it('renders shell regions', () => {
-    render(React.createElement(Designer));
+    const { queries } = mount();
 
-    expect(screen.getByTestId('designer-quick-access')).toBeTruthy();
-    expect(screen.getByTestId('designer-close-button')).toBeTruthy();
-    expect(screen.getByTestId('designer-ribbon')).toBeTruthy();
-    expect(screen.getByTestId('designer-left-panel')).toBeTruthy();
-    expect(screen.getByTestId('designer-canvas-frame')).toBeTruthy();
-    expect(screen.getByTestId('designer-property-grid')).toBeTruthy();
-    expect(screen.getByTestId('designer-status-bar')).toBeTruthy();
+    expect(queries.getByTestId('designer-quick-access')).toBeTruthy();
+    expect(queries.getByTestId('designer-close-button')).toBeTruthy();
+    expect(queries.getByTestId('designer-ribbon')).toBeTruthy();
+    expect(queries.getByTestId('designer-left-panel')).toBeTruthy();
+    expect(queries.getByTestId('designer-canvas-frame')).toBeTruthy();
+    expect(queries.getByTestId('designer-property-grid')).toBeTruthy();
+    expect(queries.getByTestId('designer-status-bar')).toBeTruthy();
   });
 
   it('localizes status bar copy to Chinese', () => {
-    render(React.createElement(
-      DesignerI18nProvider,
-      { locale: 'zh-CN' },
-      React.createElement(Designer),
-    ));
+    const { queries } = mount({ locale: 'zh-CN' });
 
-    expect(screen.getByText('无选择')).toBeTruthy();
-    expect(screen.getByText(/第 1 页，共 1 页/)).toBeTruthy();
-    expect(screen.getAllByText(/边距/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/网格/).length).toBeGreaterThan(0);
-    expect(screen.getByText('吸附开启')).toBeTruthy();
+    expect(queries.getByText('无选择')).toBeTruthy();
+    expect(queries.getByText(/第 1 页，共 1 页/)).toBeTruthy();
+    expect(queries.getAllByText(/边距/).length).toBeGreaterThan(0);
+    expect(queries.getAllByText(/网格/).length).toBeGreaterThan(0);
+    expect(queries.getByText('吸附开启')).toBeTruthy();
   });
 
   it('calls onClose from the quick access close button by default', () => {
     const onClose = vi.fn();
-    render(React.createElement(Designer, { onClose }));
+    const { queries } = mount({ onClose });
 
-    fireEvent.click(screen.getByTestId('designer-close-button'));
+    fireEvent.click(queries.getByTestId('designer-close-button'));
 
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('hides the quick access close button when showClose is false', () => {
-    render(React.createElement(Designer, { showClose: false, onClose: () => undefined }));
+    const { queries } = mount({ showClose: false, onClose: () => undefined });
 
-    expect(screen.queryByTestId('designer-close-button')).toBeNull();
+    expect(queries.queryByTestId('designer-close-button')).toBeNull();
   });
 });

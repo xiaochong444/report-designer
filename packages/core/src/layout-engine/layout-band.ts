@@ -735,6 +735,7 @@ function collectTableRowDrafts(
   },
 ): TableCellDraft[][] {
   const covered = new Set<string>();
+  const rawBorderGrid = buildRawTableBorderGrid(component, rows);
   return rows.map((row, rowIndex) => {
     const renderedRow: TableCellDraft[] = [];
     row.cells.forEach((cell, columnIndex) => {
@@ -754,11 +755,43 @@ function collectTableRowDrafts(
         }),
         rowSpan,
         colSpan,
-        style: resolvedRenderTableCellStyle(component, row, cell, rowIndex, columnIndex),
+        style: resolvedRenderTableCellStyle(component, row, cell, rowIndex, columnIndex, rawBorderGrid),
       });
     });
     return renderedRow;
   });
+}
+
+function resolveRawTableCellBorder(component: TableComponent, row: TableRow, cell: TableCell): BorderConfig | undefined {
+  return cell.border
+    ?? cell.style?.border
+    ?? row.border
+    ?? row.style?.border
+    ?? component.border;
+}
+
+function buildRawTableBorderGrid(component: TableComponent, rows: TableRow[]): Array<Array<BorderConfig | undefined>> {
+  const grid: Array<Array<BorderConfig | undefined>> = rows.map(row => row.cells.map(() => undefined));
+  const covered = new Set<string>();
+  rows.forEach((row, rowIndex) => {
+    row.cells.forEach((cell, columnIndex) => {
+      if (covered.has(`${rowIndex}-${columnIndex}`)) return;
+      const rowSpan = Math.max(1, Math.min(cell.rowSpan ?? 1, rows.length - rowIndex));
+      const colSpan = Math.max(1, Math.min(cell.colSpan ?? 1, row.cells.length - columnIndex));
+      const raw = resolveRawTableCellBorder(component, row, cell);
+      for (let r = rowIndex; r < rowIndex + rowSpan; r += 1) {
+        for (let c = columnIndex; c < columnIndex + colSpan; c += 1) {
+          if (r !== rowIndex || c !== columnIndex) {
+            covered.add(`${r}-${c}`);
+          }
+          if (grid[r]) {
+            grid[r][c] = raw;
+          }
+        }
+      }
+    });
+  });
+  return grid;
 }
 
 function resolveRenderTableRowHeights(
@@ -784,18 +817,17 @@ function resolvedRenderTableCellStyle(
   cell: TableCell,
   rowIndex: number,
   columnIndex: number,
+  rawBorderGrid: Array<Array<BorderConfig | undefined>>,
 ): RenderTable['rows'][number][number]['style'] {
   const rowStyle = row.style ?? {};
   const cellStyle = cell.style ?? {};
-  const border = cell.border
-    ?? cellStyle.border
-    ?? row.border
-    ?? rowStyle.border
-    ?? component.border;
+  const border = resolveRawTableCellBorder(component, row, cell);
+  const aboveBorder = rowIndex > 0 ? rawBorderGrid[rowIndex - 1]?.[columnIndex] : undefined;
+  const leftBorder = columnIndex > 0 ? rawBorderGrid[rowIndex]?.[columnIndex - 1] : undefined;
   const style: TableStyle = {
     backgroundColor: cell.backgroundColor ?? cellStyle.backgroundColor ?? row.backgroundColor ?? rowStyle.backgroundColor ?? component.backgroundColor,
     font: mergeTableFonts(component.font, rowStyle.font, row.font, cellStyle.font, cell.font),
-    border: collapsedRenderBorder(border, rowIndex, columnIndex),
+    border: collapsedRenderBorder(border, rowIndex, columnIndex, aboveBorder, leftBorder),
     padding: cell.padding ?? cellStyle.padding ?? row.padding ?? rowStyle.padding ?? component.padding,
     textAlign: cell.textAlign ?? cellStyle.textAlign ?? row.textAlign ?? rowStyle.textAlign ?? component.textAlign,
     verticalAlign: cell.verticalAlign ?? cellStyle.verticalAlign ?? row.verticalAlign ?? rowStyle.verticalAlign ?? component.verticalAlign,
@@ -818,13 +850,29 @@ function mergeTableFonts(...fonts: Array<Partial<FontConfig> | undefined>): Font
   return Object.keys(merged).length > 0 ? merged as FontConfig : undefined;
 }
 
-function collapsedRenderBorder(border: BorderConfig | undefined, rowIndex: number, columnIndex: number): BorderConfig | undefined {
+function isSameVisibleEdge(a: BorderConfig | undefined, b: BorderConfig | undefined, sideOnA: keyof BorderConfig['sides']): boolean {
+  if (!a || !b || a.style === 'none' || b.style === 'none' || !a.width || !b.width) return false;
+  if (!a.sides?.[sideOnA]) return false;
+  return a.style === b.style
+    && Math.abs(a.width - b.width) < 0.001
+    && (a.color ?? '').trim().toLowerCase() === (b.color ?? '').trim().toLowerCase();
+}
+
+function collapsedRenderBorder(
+  border: BorderConfig | undefined,
+  rowIndex: number,
+  columnIndex: number,
+  aboveBorder?: BorderConfig,
+  leftBorder?: BorderConfig,
+): BorderConfig | undefined {
   if (!border || border.style === 'none' || !border.width) return undefined;
+  const collapseTop = rowIndex > 0 && isSameVisibleEdge(aboveBorder, border, 'bottom');
+  const collapseLeft = columnIndex > 0 && isSameVisibleEdge(leftBorder, border, 'right');
   return {
     ...border,
     sides: {
-      top: rowIndex === 0 && Boolean(border.sides.top),
-      left: columnIndex === 0 && Boolean(border.sides.left),
+      top: Boolean(border.sides.top) && !collapseTop,
+      left: Boolean(border.sides.left) && !collapseLeft,
       right: Boolean(border.sides.right),
       bottom: Boolean(border.sides.bottom),
     },

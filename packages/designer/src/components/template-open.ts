@@ -1,14 +1,14 @@
 // packages/designer/src/components/template-open.ts
-import { message, Modal } from 'antd';
 import type { ReportTemplate } from '@report-designer/core';
 import { validateTemplate } from '@report-designer/core';
 import type { DesignerMessageKey } from '../i18n';
+import { openConfirmModal, showToast } from '../ui/controls';
 
 export type DesignerTranslate = (key: DesignerMessageKey) => string;
 
 export interface OpenTemplateOptions {
   hasUnsavedChanges?: boolean;
-  /** Localizes the built-in prompts; pass the designer's `t` from `useDesignerI18n()`. */
+  /** Localizes the built-in prompts; pass the designer's `t` from `createDesignerI18n()`. */
   t?: DesignerTranslate;
   confirmMessage?: string;
   invalidFileMessage?: string;
@@ -85,7 +85,7 @@ export function openTemplate(
       if (!file) return;
 
       if (file.size > MAX_FILE_SIZE) {
-        message.error(prompts.fileTooLargeMessage);
+        showToast(prompts.fileTooLargeMessage, 'error');
         input.remove();
         return;
       }
@@ -97,22 +97,21 @@ export function openTemplate(
         try {
           parsed = JSON.parse(text);
         } catch {
-          message.error(prompts.parseErrorMessage);
+          showToast(prompts.parseErrorMessage, 'error');
           input.remove();
           return;
         }
 
-        // Validate template structure using core schema validation
         const result = validateTemplate(parsed as ReportTemplate);
         if (!result.valid) {
-          message.error(describeValidationFailure(prompts.invalidTemplateMessage, result.errors));
+          showToast(describeValidationFailure(prompts.invalidTemplateMessage, result.errors), 'error');
           input.remove();
           return;
         }
 
         loadTemplate(parsed as ReportTemplate);
       } catch {
-        message.error(prompts.invalidFileMessage);
+        showToast(prompts.invalidFileMessage, 'error');
       } finally {
         input.remove();
       }
@@ -123,7 +122,7 @@ export function openTemplate(
   };
 
   if (hasUnsavedChanges) {
-    Modal.confirm({
+    openConfirmModal({
       content: prompts.confirmMessage,
       okText: options.t ? options.t('common.ok') : 'Yes',
       cancelText: options.t ? options.t('common.cancel') : 'No',

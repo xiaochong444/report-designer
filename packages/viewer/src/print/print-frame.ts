@@ -1,10 +1,7 @@
-import React from 'react';
-import { flushSync } from 'react-dom';
-import { createRoot, type Root } from 'react-dom/client';
-import { buildReportFontCss, sanitizeRichHtml, type PageBorder, type PageWatermark, type RenderBarcode, type RenderChart, type RenderCheckbox, type RenderComponentBox, type RenderDocument, type RenderLine, type RenderQRCode, type RenderTableCell } from '@report-designer/core';
+import { buildReportFontCss, DEFAULT_REPORT_FONT_FAMILY, sanitizeRichHtml, type PageBorder, type PageWatermark, type RenderBarcode, type RenderChart, type RenderCheckbox, type RenderComponentBox, type RenderDocument, type RenderLine, type RenderQRCode, type RenderTableCell } from '@report-designer/core';
 import { resolveChartSnapshots } from '../renderers/chart/chart-snapshot';
 import { printableBorderWidthMm } from '../renderers/border-width';
-import { RenderDocumentView } from '../renderers/dom/RenderDocumentView';
+import { renderDocumentToDom, type RenderedDocumentDom } from '../renderers/dom/renderDocumentView';
 import { tableCellBackgroundColor, tablePrintBorderDeclarations } from '../renderers/table-style';
 import { renderCodeSymbolSvg } from '../code-symbols';
 
@@ -36,9 +33,10 @@ export function buildPrintHtml(document: RenderDocument): string {
   <style>
     @page { size: ${pageCss}; margin: 0; }
     ${fontCss}
-    html, body { margin: 0; padding: 0; }
-    * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-    .rd-print-page { position: relative; page-break-after: always; overflow: hidden; background: #fff; }
+    html, body { margin: 0; padding: 0; font-family: ${DEFAULT_REPORT_FONT_FAMILY}; }
+    * { box-sizing: border-box; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    .rd-print-page { position: relative; page-break-after: always; break-after: page; overflow: hidden; background: #fff; }
+    .rd-print-page:last-child { page-break-after: auto; break-after: auto; }
     .rd-print-band, .rd-print-component { position: absolute; box-sizing: border-box; }
     .rd-print-band { z-index: 2; }
     .rd-print-watermark, .rd-print-page-border { position: absolute; box-sizing: border-box; pointer-events: none; }
@@ -117,31 +115,32 @@ export async function printRenderDocument(document: RenderDocument): Promise<voi
   doc.write(buildPrintShellHtml(resolved));
   doc.close();
   const mount = doc.getElementById('rd-print-root');
-  let root: Root | undefined;
+  let rendered: RenderedDocumentDom | undefined;
   if (mount) {
-    root = createRoot(mount);
-    flushSync(() => {
-      root?.render(React.createElement(RenderDocumentView, { document: resolved, zoom: 100 }));
-    });
+    rendered = renderDocumentToDom(resolved, { zoom: 100, ownerDocument: doc });
+    mount.appendChild(rendered.element);
   }
   await waitForPrintDom(doc);
   iframe.contentWindow.focus();
-  await invokePrintAndWait(iframe, root);
+  await invokePrintAndWait(iframe, rendered);
 }
 
 function buildPrintShellHtml(document: RenderDocument): string {
   const firstPage = document.pages[0];
   const pageCss = firstPage ? `${firstPage.width}mm ${firstPage.height}mm` : '210mm 297mm';
+  const fontCss = buildReportFontCss(document.fonts);
   return `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
   <style>
     @page { size: ${pageCss}; margin: 0; }
-    html, body { margin: 0; padding: 0; background: #fff; }
-    * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    ${fontCss}
+    html, body { margin: 0; padding: 0; background: #fff; font-family: ${DEFAULT_REPORT_FONT_FAMILY}; }
+    * { box-sizing: border-box; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
     [data-testid="render-document"] { display: block !important; gap: 0 !important; align-items: flex-start !important; }
-    [data-testid="render-document-page"] { box-shadow: none !important; margin: 0 !important; page-break-after: always; break-after: page; }
+    [data-testid="render-document-page"] { overflow: hidden !important; box-shadow: none !important; margin: 0 !important; page-break-after: always; break-after: page; }
+    [data-testid="render-document-page"]:last-child { page-break-after: auto; break-after: auto; }
   </style>
 </head>
 <body><div id="rd-print-root"></div></body>
@@ -163,10 +162,10 @@ async function waitForPrintDom(doc: Document): Promise<void> {
   await doc.fonts?.ready.catch(() => undefined);
 }
 
-async function invokePrintAndWait(iframe: HTMLIFrameElement, root: Root | undefined): Promise<void> {
+async function invokePrintAndWait(iframe: HTMLIFrameElement, rendered: RenderedDocumentDom | undefined): Promise<void> {
   const contentWindow = iframe.contentWindow;
   if (!contentWindow) {
-    root?.unmount();
+    rendered?.destroy();
     iframe.remove();
     return;
   }
@@ -178,7 +177,7 @@ async function invokePrintAndWait(iframe: HTMLIFrameElement, root: Root | undefi
       cleaned = true;
       contentWindow.removeEventListener('afterprint', cleanup);
       window.clearTimeout(fallbackTimer);
-      root?.unmount();
+      rendered?.destroy();
       iframe.remove();
       resolve();
     };

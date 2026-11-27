@@ -132,10 +132,10 @@
 
 .rd-ribbon-group-controls {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 4px;
   flex-wrap: nowrap;
-  align-content: flex-start;
+  align-content: center;
 }
 
 .rd-ribbon-group-title {

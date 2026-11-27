@@ -217,7 +217,7 @@ describe('phase 34 table rendering', () => {
             padding: { top: 1, right: 2, bottom: 1, left: 2 },
             textAlign: 'right',
             verticalAlign: 'middle',
-            border: { style: 'solid', width: 0.2, color: '#1677ff', sides: { top: false, right: true, bottom: true, left: true } },
+            border: { style: 'solid', width: 0.2, color: '#1677ff', sides: { top: true, right: true, bottom: true, left: true } },
           },
         }],
       ],

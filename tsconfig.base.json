@@ -19,7 +19,9 @@
     "paths": {
       "@report-designer/core": ["packages/core/src"],
       "@report-designer/designer": ["packages/designer/src"],
-      "@report-designer/viewer": ["packages/viewer/src"]
+      "@report-designer/viewer": ["packages/viewer/src"],
+      "@report-designer/react": ["packages/react/src"],
+      "@report-designer/vue": ["packages/vue/src"]
     }
   }
 }

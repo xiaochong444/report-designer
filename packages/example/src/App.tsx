@@ -1,8 +1,14 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Button, Layout, Select, Typography } from 'antd';
 import { renderReport, type EventLogEntry, type ReportTemplate } from '@report-designer/core';
-import { Designer, type DesignerEventNavigationTarget, type DesignerLocale } from '@report-designer/designer';
-import { printReport, Viewer } from '@report-designer/viewer';
+import {
+  Designer,
+  printReport,
+  Viewer,
+  type DesignerEventNavigationTarget,
+  type DesignerLocale,
+  type DesignerStore,
+} from '@report-designer/react';
 import { expressionExtensions, expressionFunctions, expressionVariables } from './expression-extensions';
 import { sampleReports, sampleSelectOptions } from './templates';
 
@@ -44,7 +50,7 @@ const exampleMessages: Record<DesignerLocale, {
   },
 };
 
-function App() {
+function App({ designerStore }: { designerStore?: DesignerStore } = {}) {
   const [sampleKey, setSampleKey] = useState(sampleReports[0].key);
   const [viewMode, setViewMode] = useState<ViewMode>('preview');
   const [locale, setLocale] = useState<DesignerLocale>('zh-CN');
@@ -141,21 +147,28 @@ function App() {
           padding: '0 12px',
           display: 'flex',
           alignItems: 'center',
-          gap: 12,
+          gap: 10,
           background: '#f8fafc',
           borderBottom: '1px solid #cfd6df',
+          overflow: 'hidden',
         }}
       >
-        <Typography.Text strong style={{ minWidth: 92 }}>{labels.reportSamples}</Typography.Text>
+        <Typography.Text strong style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>{labels.reportSamples}</Typography.Text>
         <Select
           data-testid="sample-template-picker"
           value={sampleKey}
           onChange={setSampleKey}
-          style={{ width: 260 }}
+          style={{ width: 240, flexShrink: 0 }}
           options={sampleSelectOptions}
         />
-        <Typography.Text type="secondary">{previewTemplate.name}</Typography.Text>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+        <Typography.Text
+          type="secondary"
+          ellipsis
+          style={{ minWidth: 0, flex: '0 1 auto', whiteSpace: 'nowrap' }}
+        >
+          {previewTemplate.name}
+        </Typography.Text>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
           {viewMode === 'preview' ? (
             <>
               {silentPrintStatus ? (
@@ -232,6 +245,7 @@ function App() {
             key={selected.key}
             template={designerTemplate}
             data={selected.data}
+            store={designerStore}
             expressionExtensions={expressionExtensions}
             locale={locale}
             eventNavigationTarget={eventNavigationTarget}
