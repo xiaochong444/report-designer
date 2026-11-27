@@ -63,6 +63,10 @@ export interface RenderStyle {
   canGrow?: boolean;
   canShrink?: boolean;
   wrap?: boolean;
+  /** 布局时采用的行盒高度，渲染端必须用同一值，否则预览/PDF 会与分页结果不一致 */
+  lineHeightMm?: number;
+  /** 行盒顶部到文字基线的距离 */
+  ascentMm?: number;
 }
 
 export interface RenderComponentBase {

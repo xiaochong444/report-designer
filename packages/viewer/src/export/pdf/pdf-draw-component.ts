@@ -1,7 +1,8 @@
 import { type PDFDocument, type PDFPage, type PDFFont } from 'pdf-lib';
-import type { BorderConfig, Padding, RenderBarcode, RenderChart, RenderCheckbox, RenderComponentBox, RenderImage, RenderLine, RenderQRCode, RenderRichText, RenderShape, RenderTable, RenderTableCell, RenderText } from '@report-designer/core';
+import { resolveTextInsets, type BorderConfig, type Padding, type RenderBarcode, type RenderChart, type RenderCheckbox, type RenderComponentBox, type RenderImage, type RenderLine, type RenderQRCode, type RenderRichText, type RenderShape, type RenderTable, type RenderTableCell, type RenderText } from '@report-designer/core';
 import { dataUrlMimeType, dataUrlToUint8Array, MM_TO_PT, parsePdfColor, safePdfText, stripHtmlToPdfText } from './pdf-component-rendering';
 import { printableBorderWidthPt } from '../../renderers/border-width';
+import { wrapTextToLines } from '../../renderers/text-wrap';
 import { parseCodeSymbolGeometry, renderCodeSymbolSvg, type CodeSymbolType } from '../../code-symbols';
 
 export interface PdfFontSet {
@@ -44,6 +45,10 @@ type DrawPdfTextBoxOptions = Omit<DrawPdfTextOptions, 'x' | 'y' | 'maxWidth'> & 
   textAlign?: 'left' | 'center' | 'right';
   verticalAlign?: 'top' | 'middle' | 'bottom';
   wrap?: boolean;
+  /** 布局阶段采用的行盒高度（pt），必须与预览 line-height 一致 */
+  lineHeight?: number;
+  /** 行盒顶部到基线的距离（pt） */
+  ascent?: number;
 };
 
 type PdfTextLineLayout = {
@@ -180,13 +185,12 @@ export function normalizeFontFamilyKey(value: string): string {
 async function drawText(pdfDoc: PDFDocument, page: PDFPage, text: RenderText, x: number, y: number, width: number, height: number, fonts: PdfFontSet): Promise<void> {
   const fontSize = text.style?.font?.size ?? 10;
   const pdfFont = selectPdfFont(fonts, text.style?.font);
-  const padding = text.style?.padding ?? { top: 0, right: 0, bottom: 0, left: 0 };
   await drawPdfTextBox(pdfDoc, page, text.content, {
     x,
     y,
     width,
     height,
-    padding,
+    padding: resolveTextInsets(text.style?.padding, text.style?.border),
     size: fontSize,
     font: pdfFont,
     color: parsePdfColor(text.style?.font?.color ?? '#000000'),
@@ -199,7 +203,13 @@ async function drawText(pdfDoc: PDFDocument, page: PDFPage, text: RenderText, x:
     textAlign: text.style?.textAlign,
     verticalAlign: text.style?.verticalAlign,
     wrap: true,
+    lineHeight: mmToPtOrUndefined(text.style?.lineHeightMm),
+    ascent: mmToPtOrUndefined(text.style?.ascentMm),
   });
+}
+
+function mmToPtOrUndefined(valueMm: number | undefined): number | undefined {
+  return valueMm !== undefined && valueMm > 0 ? valueMm * MM_TO_PT : undefined;
 }
 
 function drawComponentBorder(
@@ -548,7 +558,8 @@ async function drawPdfText(pdfDoc: PDFDocument, page: PDFPage, text: string, opt
     const image = await pdfDoc.embedPng(rasterized.bytes);
     page.drawImage(image, {
       x: options.x,
-      y: options.y - options.size * 0.15,
+      // 栅格图高 1.35em、基线在顶部下方 1em，下移 0.35em 才能让基线落在 options.y 上
+      y: options.y - options.size * 0.35,
       width: rasterized.width,
       height: rasterized.height,
     });
@@ -588,8 +599,9 @@ async function drawPdfTextBox(
   };
   const measureOptions: DrawPdfTextOptions = { ...lineBase, x: left, y: 0, maxWidth };
   const lines = layoutPdfTextLines(text, measureOptions, options.wrap ?? false);
-  const lineHeight = pdfTextLineHeight(options.size);
-  const firstBaselineY = firstPdfTextBaselineY(options.y, options.height, options.padding, options.size, lineHeight, lines.length, options.verticalAlign);
+  const lineHeight = options.lineHeight ?? pdfTextLineHeight(options.size);
+  const ascent = options.ascent ?? options.size;
+  const firstBaselineY = firstPdfTextBaselineY(options.y, options.height, options.padding, ascent, lineHeight, lines.length, options.verticalAlign);
   const drawn: DrawnPdfTextLine[] = [];
 
   for (let index = 0; index < lines.length; index += 1) {
@@ -607,57 +619,8 @@ async function drawPdfTextBox(
 
 function layoutPdfTextLines(text: string, options: DrawPdfTextOptions, wrap: boolean): PdfTextLineLayout[] {
   if (!wrap) return [truncatedPdfTextLine(text, options)];
-  const lines: PdfTextLineLayout[] = [];
-  const hardLines = text.split(/\r\n|\r|\n/);
-
-  for (const hardLine of hardLines) {
-    if (hardLine === '') {
-      lines.push(pdfTextLineLayout('', options));
-      continue;
-    }
-    let current = '';
-    for (const token of wrapTokens(hardLine)) {
-      for (const piece of splitTokenForWidth(token, options)) {
-        if (!current) {
-          current = piece;
-          continue;
-        }
-        const candidate = current + piece;
-        if (measurePdfTextWidth(candidate, options) <= options.maxWidth) {
-          current = candidate;
-        } else {
-          lines.push(pdfTextLineLayout(current, options));
-          current = piece;
-        }
-      }
-    }
-    lines.push(pdfTextLineLayout(current, options));
-  }
-
-  return lines.length > 0 ? lines : [pdfTextLineLayout('', options)];
-}
-
-function splitTokenForWidth(token: string, options: DrawPdfTextOptions): string[] {
-  if (measurePdfTextWidth(token, options) <= options.maxWidth) return [token];
-  const pieces: string[] = [];
-  let current = '';
-
-  for (const char of Array.from(token)) {
-    const candidate = current + char;
-    if (!current || measurePdfTextWidth(candidate, options) <= options.maxWidth) {
-      current = candidate;
-    } else {
-      pieces.push(current);
-      current = char;
-    }
-  }
-
-  if (current) pieces.push(current);
-  return pieces.length > 0 ? pieces : [token];
-}
-
-function wrapTokens(text: string): string[] {
-  return text.match(/[A-Za-z0-9_.,:/\\-]+|\s+|./gu) ?? [];
+  return wrapTextToLines(text, options.maxWidth, (value) => measurePdfTextWidth(value, options))
+    .map((line) => pdfTextLineLayout(line, options));
 }
 
 function pdfTextLineLayout(text: string, options: DrawPdfTextOptions): PdfTextLineLayout {
@@ -821,26 +784,28 @@ function alignedPdfTextX(left: number, right: number, textWidth: number, align?:
   return left;
 }
 
+/**
+ * 首行基线位置：与预览一致，把 lineCount 个行盒（每个 lineHeight 高）整体按 verticalAlign 放进内容区，
+ * 再从行盒顶部下移 ascent 得到基线。
+ */
 function firstPdfTextBaselineY(
   y: number,
   height: number,
   padding: Padding,
-  fontSize: number,
+  ascent: number,
   lineHeight: number,
   lineCount: number,
   align?: 'top' | 'middle' | 'bottom',
 ): number {
   const contentBottom = y + padding.bottom * MM_TO_PT;
   const contentTop = y + height - padding.top * MM_TO_PT;
-  const contentHeight = contentTop - contentBottom;
-  const blockHeight = fontSize + Math.max(0, lineCount - 1) * lineHeight;
-  if (align === 'middle') {
-    return contentBottom + (contentHeight - blockHeight) / 2 + blockHeight - fontSize;
-  }
-  if (align === 'bottom') {
-    return contentBottom + blockHeight - fontSize;
-  }
-  return contentTop - fontSize;
+  const blockHeight = Math.max(0, lineCount) * lineHeight;
+  const blockTop = align === 'middle'
+    ? contentBottom + (contentTop - contentBottom - blockHeight) / 2 + blockHeight
+    : align === 'bottom'
+      ? contentBottom + blockHeight
+      : contentTop;
+  return blockTop - ascent;
 }
 
 function pdfTextLineHeight(fontSize: number): number {

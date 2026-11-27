@@ -1,3 +1,8 @@
+import { installBrowserTextMetrics } from './renderers/text-metrics';
+
+// 消费方可能直接调用 core 的 renderReport（如自行组装打印文档），入口装一次度量器即可全覆盖。
+installBrowserTextMetrics();
+
 export { Viewer } from './components/Viewer';
 export { ViewerToolbar } from './components/ViewerToolbar';
 export { EventLogPanel } from './components/EventLogPanel';

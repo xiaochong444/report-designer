@@ -4,8 +4,12 @@ import { renderReport, type EventLogEntry, type RenderReportOptions, type Report
 import { ViewerToolbar } from './ViewerToolbar';
 import { downloadPDF, exportToPDF, printReport, type PdfExportOptions, type PrintReportOptions } from '../export';
 import { RenderDocumentView } from '../renderers/dom/RenderDocumentView';
+import { ensureReportFontsLoaded } from '../renderers/font-loading';
+import { installBrowserTextMetrics } from '../renderers/text-metrics';
 import { EventLogPanel } from './EventLogPanel';
 import { getViewerMessages, type ViewerLocale } from '../i18n';
+
+installBrowserTextMetrics();
 
 const { Content } = Layout;
 
@@ -43,16 +47,27 @@ export const Viewer: React.FC<ViewerProps> = ({
   const [eventLogOpen, setEventLogOpen] = useState(false);
   const [eventLogsCleared, setEventLogsCleared] = useState(false);
   const [outputEventLogs, setOutputEventLogs] = useState<EventLogEntry[]>([]);
+  const [fontEpoch, setFontEpoch] = useState(0);
   const viewerRootRef = React.useRef<HTMLElement | null>(null);
   const previewScrollRef = React.useRef<HTMLElement | null>(null);
   const messages = getViewerMessages(locale);
 
   const document = useMemo(
     () => renderReport(template, data, { subreports, expressionVariables, expressionFunctions, mode: 'preview' }),
-    [template, data, subreports, expressionVariables, expressionFunctions],
+    [template, data, subreports, expressionVariables, expressionFunctions, fontEpoch],
   );
   const totalPages = document.pages.length;
   const eventLogs = eventLogsCleared ? [] : [...(document.eventLogs ?? []), ...outputEventLogs];
+
+  React.useEffect(() => {
+    let active = true;
+    void ensureReportFontsLoaded(template.fonts).then((waited) => {
+      if (active && waited) setFontEpoch((epoch) => epoch + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, [template.fonts]);
 
   React.useEffect(() => {
     setEventLogsCleared(false);

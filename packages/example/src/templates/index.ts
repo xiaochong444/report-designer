@@ -9,6 +9,7 @@ import { memberConsumptionData, memberConsumptionTemplate } from './member-consu
 import { orgHierarchyData, orgHierarchyTemplate } from './org-hierarchy';
 import { performanceContractData, performanceContractTemplate } from './performance-contract';
 import { productHangTagsData, productHangTagsTemplate } from './product-hang-tags';
+import { projectRecordData, projectRecordTemplate } from './project-record';
 import { purchaseReceiptData, purchaseReceiptTemplate } from './purchase-receipt';
 import { salesOrderPrintData, salesOrderPrintTemplate } from './sales-order-print';
 import { storeDailySalesData, storeDailySalesTemplate } from './store-daily-sales';
@@ -52,7 +53,7 @@ type SampleReport = {
 export const sampleGroups = [
   {
     label: '单据打印',
-    samples: ['purchaseReceipt', 'salesOrderPrint', 'performanceContract'],
+    samples: ['purchaseReceipt', 'salesOrderPrint', 'performanceContract', 'projectRecord'],
   },
   {
     label: '分组汇总',
@@ -88,6 +89,7 @@ const sampleReportMap: Record<string, SampleReport> = {
   componentShowcase: { key: 'componentShowcase', label: '组件能力全景', template: componentShowcaseTemplate, data: {} },
   conditionalFormatShowcase: { key: 'conditionalFormatShowcase', label: '条件格式演示', template: conditionalFormatShowcaseTemplate, data: conditionalFormatShowcaseData },
   tableWrapShowcase: { key: 'tableWrapShowcase', label: '单元格换行演示', template: tableWrapShowcaseTemplate, data: tableWrapShowcaseData },
+  projectRecord: { key: 'projectRecord', label: '项目记录单自动增长', template: projectRecordTemplate, data: projectRecordData },
 };
 
 export const sampleReports = sampleGroups.flatMap(group => (
@@ -121,6 +123,8 @@ export {
   performanceContractTemplate,
   productHangTagsData,
   productHangTagsTemplate,
+  projectRecordData,
+  projectRecordTemplate,
   purchaseReceiptData,
   purchaseReceiptTemplate,
   salesOrderPrintData,

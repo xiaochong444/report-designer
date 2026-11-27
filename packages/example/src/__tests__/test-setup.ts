@@ -1,5 +1,10 @@
 import { vi } from 'vitest';
 
+// jsdom 没有 canvas 实现，viewer 的文本度量器探测 2d context 时会打印 not-implemented 噪声。
+if (typeof HTMLCanvasElement !== 'undefined') {
+  HTMLCanvasElement.prototype.getContext = (() => null) as typeof HTMLCanvasElement.prototype.getContext;
+}
+
 vi.mock('@visactor/vchart', () => ({
   default: class VChartMock {},
 }));

@@ -99,7 +99,14 @@ describe('Phase 4 PDF export', () => {
     const mmToPt = 72 / 25.4;
     const maxWidth = (60 - 4) * mmToPt;
     const expectedTextX = 30 * mmToPt + 2 * mmToPt + Math.max(0, maxWidth - textOptions!.font.widthOfTextAtSize('Centered', 10)) / 2;
-    const expectedTextY = (297 - 40 - 12) * mmToPt + (12 * mmToPt - 10) / 2;
+    // 与预览同一套模型：内容区 = 盒高 - padding - 生效边框（0.2mm 按最小可打印 0.3mm 计），
+    // 单行行盒高 1.2em，基线在行盒顶部下方 1em 处，整体按 middle 居中。
+    const boxBottom = (297 - 40 - 12) * mmToPt;
+    const contentBottom = boxBottom + (1 + 0.3) * mmToPt;
+    const contentTop = boxBottom + (12 - 1) * mmToPt;
+    const lineHeight = 10 * 1.2;
+    const ascent = 10;
+    const expectedTextY = contentBottom + (contentTop - contentBottom - lineHeight) / 2 + lineHeight - ascent;
     expect(textOptions?.x).toBeCloseTo(expectedTextX, 1);
     expect(textOptions?.y).toBeCloseTo(expectedTextY, 1);
     expect(textOptions?.maxWidth).toBeCloseTo(maxWidth, 1);
@@ -134,6 +141,13 @@ describe('Phase 4 PDF export', () => {
       const expectedTextWidth = 39;
       expect(imageOptions?.x).toBeCloseTo(151 * mmToPt + (28 * mmToPt - expectedTextWidth) / 2, 1);
       expect(imageOptions?.width).toBeCloseTo(expectedTextWidth, 1);
+      // 栅格图高 1.35em、基线在顶部下方 1em，图片底边要落在 基线 - 0.35em 处，
+      // 否则中文会比预览整体上移。
+      const boxBottom = (297 - 1 - 8) * mmToPt;
+      const lineHeight = 13 * 1.2;
+      const baselineY = boxBottom + (8 * mmToPt - lineHeight) / 2 + lineHeight - 13;
+      expect(imageOptions?.height).toBeCloseTo(13 * 1.35, 1);
+      expect(imageOptions?.y).toBeCloseTo(baselineY - 13 * 0.35, 1);
     } finally {
       drawImage.mockRestore();
       restoreCanvas();

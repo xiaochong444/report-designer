@@ -240,6 +240,7 @@ function textBoxStyle(component: RenderText, scale: number): React.CSSProperties
     fontWeight: font?.bold ? 700 : 400,
     fontStyle: font?.italic ? 'italic' : undefined,
     textDecoration: textDecorationValue(font),
+    lineHeight: style?.lineHeightMm ? `${style.lineHeightMm * MM_TO_PX * scale}px` : undefined,
     display: 'flex',
     alignItems: verticalAlignToFlex(style?.verticalAlign),
     paddingTop: toPaddingPx(style?.padding?.top, scale),

@@ -1,4 +1,5 @@
 import { measureTextLines } from '../layout-engine/measure';
+import type { TextMetricsFont } from '../layout-engine/text-metrics';
 import type { Padding, TableCell, TableComponent, TableRow } from '../template-model/types';
 
 const MIN_TABLE_ROWS = 1;
@@ -223,7 +224,7 @@ export interface TableRowHeightCell {
   row: number;
   content: string;
   width: number;
-  fontSize?: number;
+  font?: TextMetricsFont;
   padding?: Padding;
   wrap?: boolean;
 }
@@ -235,7 +236,7 @@ export function resolveTableRowHeights(cells: TableRowHeightCell[], baseRowHeigh
     if (!cell.wrap || heights.length === 0) continue;
     const padding = cell.padding ?? DEFAULT_PADDING;
     const contentWidth = Math.max(0.1, cell.width - padding.left - padding.right);
-    const measured = measureTextLines(cell.content, contentWidth, cell.fontSize ?? DEFAULT_FONT_SIZE);
+    const measured = measureTextLines(cell.content, contentWidth, cell.font?.size ?? DEFAULT_FONT_SIZE, cell.font);
     const required = roundMm(measured.height + padding.top + padding.bottom);
     const index = Math.max(0, Math.min(cell.row, heights.length - 1));
     heights[index] = Math.max(heights[index], required);

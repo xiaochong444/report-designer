@@ -97,12 +97,15 @@ export function layoutBand(band: Band, options: LayoutBandOptions): RenderBandBo
   const hierarchyIndent = typeof options.context.row?.HierarchyIndent === 'string'
     ? options.context.row.HierarchyIndent
     : '';
-  const components = band.components
+  const placed = band.components
     .map((component) => {
       const rendered = layoutComponentWithEvents(component, band, options);
-      return applyHierarchyIndent(rendered, component, hierarchyIndentComponentId, hierarchyIndent);
+      if (!rendered) return undefined;
+      const box = applyHierarchyIndent(rendered, component, hierarchyIndentComponentId, hierarchyIndent);
+      return box ? { component, box } : undefined;
     })
-    .filter((component): component is RenderComponentBox => Boolean(component));
+    .filter((entry): entry is PlacedBandComponent => Boolean(entry));
+  const components = reflowBandComponents(placed);
   const contentHeight = components.reduce((height, component) => Math.max(height, component.y - options.y + component.height), 0);
   const fixedHeight = Math.max(0, band.height);
   const resolvedHeight = behavior.autoGrow === false
@@ -122,6 +125,50 @@ export function layoutBand(band: Band, options: LayoutBandOptions): RenderBandBo
     components,
     overflow: components.some((component) => component.overflow) || (behavior.autoGrow === false && contentHeight > fixedHeight),
   };
+}
+
+interface PlacedBandComponent {
+  component: ReportComponent;
+  box: RenderComponentBox;
+}
+
+const REFLOW_EPSILON_MM = 0.01;
+
+/**
+ * 带区内纵向重排：组件实际高度与模型高度的差值，推给它下方（原始底部不高于本组件原始顶部）的组件。
+ * 增大即下移、收缩即上移；同一行并排的组件互不影响，纵向串接的差值沿链累加。
+ */
+function reflowBandComponents(placed: PlacedBandComponent[]): RenderComponentBox[] {
+  const frames = placed.map(({ component, box }) => ({
+    top: component.y,
+    bottom: component.y + component.height,
+    delta: box.height - component.height,
+    shift: 0,
+  }));
+  const order = frames
+    .map((frame, index) => index)
+    .sort((a, b) => frames[a].top - frames[b].top || frames[a].bottom - frames[b].bottom);
+
+  for (const index of order) {
+    const frame = frames[index];
+    const pushes = frames
+      .filter((other, otherIndex) => otherIndex !== index && other.bottom <= frame.top + REFLOW_EPSILON_MM)
+      .map((other) => other.delta + other.shift);
+    frame.shift = pushes.length > 0 ? Math.max(...pushes) : 0;
+  }
+
+  return placed.map(({ box }, index) => {
+    const frame = frames[index];
+    if (frame.shift === 0) return box;
+    return shiftRenderBox(box, Math.max(frame.shift, -frame.top));
+  });
+}
+
+function shiftRenderBox(box: RenderComponentBox, dy: number): RenderComponentBox {
+  if ('children' in box) {
+    return { ...box, y: box.y + dy, children: box.children.map(child => shiftRenderBox(child, dy)) };
+  }
+  return { ...box, y: box.y + dy };
 }
 
 function findHierarchyIndentComponentId(band: Band): string | undefined {
@@ -285,6 +332,8 @@ function layoutComponent(
         format: style.format ?? effective.format,
         canGrow: style.canGrow ?? effective.canGrow,
         canShrink: style.canShrink ?? effective.canShrink,
+        lineHeightMm: measured.lineHeightMm,
+        ascentMm: measured.ascentMm,
       },
     };
   }
@@ -722,7 +771,7 @@ function resolveRenderTableRowHeights(
     row: draft.row,
     content: draft.content,
     width: columnWidths.slice(draft.column, draft.column + draft.colSpan).reduce((sum, width) => sum + width, 0),
-    fontSize: draft.style?.font?.size,
+    font: draft.style?.font,
     padding: draft.style?.padding,
     wrap: draft.style?.wrap,
   })));

@@ -42,11 +42,12 @@ describe('example sample paper defaults', () => {
       '高级特性',
       '图表与综合',
     ]);
-    expect(sampleReports).toHaveLength(15);
+    expect(sampleReports).toHaveLength(16);
     expect(sampleReports.map(report => report.key)).toEqual([
       'purchaseReceipt',
       'salesOrderPrint',
       'performanceContract',
+      'projectRecord',
       'storeDailySales',
       'warehouseTransfer',
       'clothingOrderDynamicSize',

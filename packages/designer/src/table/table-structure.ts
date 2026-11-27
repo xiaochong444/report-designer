@@ -321,7 +321,7 @@ export function resolveTableAutoRowHeights(table: TableComponent): number[] {
         row: rowIndex,
         content: cell.text ?? '',
         width: widths.slice(columnIndex, columnIndex + colSpan).reduce((sum, width) => sum + width, 0),
-        fontSize: style.font?.size,
+        font: style.font,
         padding: style.padding,
         wrap: style.wrap,
       });

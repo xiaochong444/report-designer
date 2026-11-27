@@ -159,6 +159,8 @@ async function waitForPrintDom(doc: Document): Promise<void> {
       image.addEventListener('error', () => resolve(), { once: true });
     });
   }));
+  // 打印文档是独立的 iframe，@font-face 要在里面重新加载，否则按回退字体出纸
+  await doc.fonts?.ready.catch(() => undefined);
 }
 
 async function invokePrintAndWait(iframe: HTMLIFrameElement, root: Root | undefined): Promise<void> {
@@ -313,6 +315,7 @@ function buildComponentStyle(component: RenderComponentBox, bandX: number, bandY
     if (font?.family) declarations.push(`font-family:${font.family}`);
     declarations.push(`font-size:${roundCss((font?.size ?? 10) * 1.333)}px`);
     declarations.push(`font-weight:${font?.bold ? 700 : 400}`);
+    if (textStyle?.lineHeightMm) declarations.push(`line-height:${roundCss(textStyle.lineHeightMm)}mm`);
     if (font?.italic) declarations.push('font-style:italic');
     const textDecoration = textDecorationValue(font);
     if (textDecoration) declarations.push(`text-decoration:${textDecoration}`);
