@@ -1,5 +1,13 @@
 import { getReportFontOptions, supportsComponentStyle } from '@report-designer/core';
-import type { ChartComponent, ReportComponent, TableComponent, TextComponent } from '@report-designer/core';
+import type {
+  ChartComponent,
+  CrossTabComponent,
+  GaugeComponent,
+  ReportComponent,
+  SparklineComponent,
+  TableComponent,
+  TextComponent,
+} from '@report-designer/core';
 import { BARCODE_FORMATS, QR_CODE_FORMATS } from '@report-designer/viewer';
 import { formatUnitValue, getUnitStep, parseUnitValue } from '../page-settings';
 import { normalizeTable } from '../table/table-structure';
@@ -41,6 +49,179 @@ function findComponentInTree(components: ReportComponent[], id: string): ReportC
   return null;
 }
 
+function renderMultiSelectPropertyEditor(
+  ctx: DesignerContext,
+  openKeys: Set<string>,
+  selectedComps: ReportComponent[],
+): HTMLDivElement {
+  const t = ctx.t;
+  const locale = ctx.getLocale();
+  const isEn = locale === 'en-US';
+  const label = (zh: string, en: string) => (isEn ? en : zh);
+  const st = ctx.store.getState();
+  const reportUnit = st.reportUnit;
+  const unitStep = getUnitStep(reportUnit);
+  const reportFontOptions = getReportFontOptions(st.template.fonts, locale);
+
+  const first = selectedComps[0] as any;
+  const sameVal = <T>(getter: (c: any) => T): T | undefined => {
+    const base = getter(first);
+    return selectedComps.every(c => getter(c) === base) ? base : undefined;
+  };
+
+  const batchUpdate = (updates: Record<string, any>) => {
+    ctx.store.getState().updateSelectedComponentsBatch(updates);
+  };
+
+  const summaryBanner = h(
+    'div',
+    { className: 'rd-prop-banner rd-prop-banner-info' },
+    h('span', { text: label(`已多选 ${selectedComps.length} 个组件（修改将批量应用并支持一步撤销）`, `${selectedComps.length} components selected (batch edit)`) }),
+  );
+
+  const layoutForm = h('div', { className: 'rd-ui-form' });
+  layoutForm.appendChild(
+    createFormItem(
+      'X',
+      createNumberInput({
+        ariaLabel: 'X',
+        value: sameVal(c => c.x) !== undefined ? formatUnitValue(sameVal(c => c.x)!, reportUnit) : undefined,
+        step: unitStep,
+        onChange: v => { if (v != null) batchUpdate({ x: parseUnitValue(v, reportUnit, 0) }); },
+      }),
+    ),
+  );
+  layoutForm.appendChild(
+    createFormItem(
+      'Y',
+      createNumberInput({
+        ariaLabel: 'Y',
+        value: sameVal(c => c.y) !== undefined ? formatUnitValue(sameVal(c => c.y)!, reportUnit) : undefined,
+        step: unitStep,
+        onChange: v => { if (v != null) batchUpdate({ y: parseUnitValue(v, reportUnit, 0) }); },
+      }),
+    ),
+  );
+  layoutForm.appendChild(
+    createFormItem(
+      label('宽度', 'Width'),
+      createNumberInput({
+        ariaLabel: label('宽度', 'Width'),
+        value: sameVal(c => c.width) !== undefined ? formatUnitValue(sameVal(c => c.width)!, reportUnit) : undefined,
+        min: formatUnitValue(1, reportUnit),
+        step: unitStep,
+        onChange: v => { if (v != null) batchUpdate({ width: Math.max(1, parseUnitValue(v, reportUnit, 10)) }); },
+      }),
+    ),
+  );
+  layoutForm.appendChild(
+    createFormItem(
+      label('高度', 'Height'),
+      createNumberInput({
+        ariaLabel: label('高度', 'Height'),
+        value: sameVal(c => c.height) !== undefined ? formatUnitValue(sameVal(c => c.height)!, reportUnit) : undefined,
+        min: formatUnitValue(1, reportUnit),
+        step: unitStep,
+        onChange: v => { if (v != null) batchUpdate({ height: Math.max(1, parseUnitValue(v, reportUnit, 8)) }); },
+      }),
+    ),
+  );
+  layoutForm.appendChild(
+    createFormItem(
+      label('锁定', 'Locked'),
+      createSwitch({
+        ariaLabel: label('锁定', 'Locked'),
+        checked: Boolean(sameVal(c => Boolean(c.locked))),
+        onChange: locked => batchUpdate({ locked }),
+      }),
+    ),
+  );
+  layoutForm.appendChild(
+    createFormItem(
+      label('可见', 'Visible'),
+      createSwitch({
+        ariaLabel: label('可见', 'Visible'),
+        checked: sameVal(c => c.visible !== false) !== false,
+        onChange: visible => batchUpdate({ visible }),
+      }),
+    ),
+  );
+
+  const fontForm = createFontEditor({
+    value: {
+      family: sameVal(c => c.font?.family) ?? 'Microsoft YaHei',
+      size: sameVal(c => c.font?.size) ?? 10,
+      bold: Boolean(sameVal(c => c.font?.bold)),
+      italic: Boolean(sameVal(c => c.font?.italic)),
+      underline: Boolean(sameVal(c => c.font?.underline)),
+      strikethrough: Boolean(sameVal(c => c.font?.strikethrough)),
+      color: sameVal(c => c.font?.color) ?? '#111827',
+    },
+    onChange: nextFont => batchUpdate({ font: nextFont }),
+    reportFontOptions,
+    labels: {
+      fontFamily: t('styleLibrary.fontFamily'),
+      fontSize: t('styleLibrary.fontSize'),
+      textColor: t('styleLibrary.textColor'),
+      bold: t('styleLibrary.bold'),
+      italic: t('styleLibrary.italic'),
+      underline: t('styleLibrary.underline'),
+      strike: t('styleLibrary.strike'),
+    },
+  });
+
+  const appearanceForm = h('div', { className: 'rd-ui-form' });
+  appearanceForm.appendChild(
+    createFormItem(
+      label('水平对齐', 'Align'),
+      createSegmented<'left' | 'center' | 'right'>({
+        ariaLabel: label('水平对齐', 'Align'),
+        value: (sameVal(c => c.textAlign) as any) ?? 'left',
+        options: [
+          { value: 'left', icon: 'alignLeft', ariaLabel: t('styleLibrary.left') },
+          { value: 'center', icon: 'alignCenter', ariaLabel: t('styleLibrary.center') },
+          { value: 'right', icon: 'alignRight', ariaLabel: t('styleLibrary.right') },
+        ],
+        onChange: textAlign => batchUpdate({ textAlign }),
+      }),
+    ),
+  );
+  appearanceForm.appendChild(
+    createFormItem(
+      t('styleLibrary.background'),
+      createColorPicker({
+        ariaLabel: t('styleLibrary.background'),
+        value: sameVal(c => c.backgroundColor) ?? '',
+        onChange: backgroundColor => batchUpdate({ backgroundColor: backgroundColor || undefined }),
+      }),
+    ),
+  );
+  appearanceForm.appendChild(
+    createFormItem(
+      label('不透明度', 'Opacity'),
+      createNumberInput({
+        ariaLabel: label('不透明度', 'Opacity'),
+        value: sameVal(c => c.opacity) ?? 1,
+        min: 0,
+        max: 1,
+        step: 0.1,
+        onChange: opacity => { if (opacity != null) batchUpdate({ opacity: Math.max(0, Math.min(1, opacity)) }); },
+      }),
+    ),
+  );
+
+  const sections: CollapseSection[] = [
+    { key: 'bulkLayout', label: label('批量位置与状态', 'Batch Layout & State'), content: layoutForm },
+    { key: 'bulkFont', label: label('批量字体', 'Batch Font'), content: fontForm },
+    { key: 'bulkAppearance', label: label('批量外观', 'Batch Appearance'), content: appearanceForm },
+  ];
+
+  const host = h('div', { attrs: { 'data-testid': 'multi-select-property-editor' } });
+  host.appendChild(summaryBanner);
+  host.appendChild(createCollapse(sections, openKeys));
+  return host;
+}
+
 export function renderComponentPropertyEditor(
   ctx: DesignerContext,
   openKeys: Set<string>,
@@ -52,6 +233,24 @@ export function renderComponentPropertyEditor(
   const label = (zh: string, en: string) => (isEn ? en : zh);
   const st = ctx.store.getState();
 
+  const page = st.template.pages.find(p => p.id === st.currentPageId);
+
+  if (st.selectedComponentIds.length > 1 && page) {
+    const selectedComps: ReportComponent[] = [];
+    for (const id of st.selectedComponentIds) {
+      for (const band of page.bands) {
+        const found = findComponentInTree(band.components, id);
+        if (found) {
+          selectedComps.push(found);
+          break;
+        }
+      }
+    }
+    if (selectedComps.length > 1) {
+      return renderMultiSelectPropertyEditor(ctx, openKeys, selectedComps);
+    }
+  }
+
   if (st.selectedComponentIds.length !== 1) {
     return h('div', {
       className: 'rd-ui-empty',
@@ -61,7 +260,6 @@ export function renderComponentPropertyEditor(
     });
   }
 
-  const page = st.template.pages.find(p => p.id === st.currentPageId);
   let component: ReportComponent | null = null;
   let bandId: string | null = null;
   if (page) {
@@ -183,6 +381,56 @@ export function renderComponentPropertyEditor(
       }),
     ),
   );
+  layoutForm.appendChild(
+    createFormItem(
+      label('旋转角度 (°)', 'Rotation'),
+      createNumberInput({
+        ariaLabel: label('旋转角度', 'Rotation'),
+        value: comp.rotation ?? 0,
+        min: -360,
+        max: 360,
+        step: 15,
+        onChange: v => updateField('rotation', v ?? 0),
+      }),
+    ),
+  );
+  layoutForm.appendChild(
+    createFormItem(
+      label('不透明度', 'Opacity'),
+      createNumberInput({
+        ariaLabel: label('不透明度', 'Opacity'),
+        value: comp.opacity ?? 1,
+        min: 0,
+        max: 1,
+        step: 0.05,
+        onChange: v => updateField('opacity', v == null ? 1 : Math.max(0, Math.min(1, v))),
+      }),
+    ),
+  );
+  layoutForm.appendChild(
+    createFormItem(
+      label('层级 (Z-Order)', 'Z-Order'),
+      createNumberInput({
+        ariaLabel: label('层级', 'Z-Order'),
+        value: comp.zOrder ?? 0,
+        step: 1,
+        onChange: v => updateField('zOrder', Math.round(v ?? 0)),
+      }),
+    ),
+  );
+  layoutForm.appendChild(
+    createFormItem(
+      label('锁定组件', 'Locked'),
+      createSwitch({
+        ariaLabel: label('锁定组件', 'Locked'),
+        checked: Boolean(comp.locked),
+        onChange: locked => updateField('locked', locked),
+      }),
+    ),
+  );
+  layoutForm.appendChild(
+    exprInput(label('可见条件', 'Visible Expr'), comp.visible ?? '', v => updateField('visible', v || undefined)),
+  );
   sections.push({ key: 'layout', label: label('位置与尺寸', 'Layout'), content: layoutForm });
 
   // 2. Type-specific properties
@@ -231,6 +479,58 @@ export function renderComponentPropertyEditor(
       createFormItem(
         t('styleLibrary.canShrink'),
         createSwitch({ ariaLabel: t('styleLibrary.canShrink'), checked: Boolean(anyComp.canShrink), disabled: isLocked('canShrink'), onChange: v => updateField('canShrink', v) }),
+      ),
+    );
+    textForm.appendChild(
+      createFormItem(
+        label('自动缩小适应', 'Shrink Font to Fit'),
+        createSwitch({
+          ariaLabel: label('自动缩小适应', 'Shrink Font to Fit'),
+          checked: Boolean(anyComp.shrinkFontToFit),
+          onChange: shrinkFontToFit => updateField('shrinkFontToFit', shrinkFontToFit),
+        }),
+      ),
+    );
+    textForm.appendChild(
+      createFormItem(
+        label('重复值处理', 'Processing Duplicates'),
+        createSelect<'none' | 'merge' | 'hide'>({
+          ariaLabel: label('重复值处理', 'Processing Duplicates'),
+          value: anyComp.processingDuplicates ?? 'none',
+          searchable: false,
+          options: [
+            { value: 'none', label: label('不处理', 'None') },
+            { value: 'merge', label: label('合并重复项', 'Merge') },
+            { value: 'hide', label: label('隐藏重复项', 'Hide') },
+          ],
+          onChange: v => updateField('processingDuplicates', v ?? 'none'),
+        }),
+      ),
+    );
+    textForm.appendChild(
+      createFormItem(
+        label('行高倍数', 'Line Height'),
+        createNumberInput({
+          ariaLabel: label('行高倍数', 'Line Height'),
+          value: anyComp.lineHeight ?? 1.2,
+          min: 0.8,
+          max: 4,
+          step: 0.1,
+          onChange: v => updateField('lineHeight', v ?? 1.2),
+        }),
+      ),
+    );
+    textForm.appendChild(
+      createFormItem(
+        label('字间距 (px)', 'Letter Spacing'),
+        createNumberInput({
+          ariaLabel: label('字间距', 'Letter Spacing'),
+          value: anyComp.letterSpacing ?? 0,
+          min: -2,
+          max: 20,
+          step: 0.5,
+          onChange: v => updateField('letterSpacing', v ?? 0),
+        }),
       ),
     );
 
@@ -293,7 +593,7 @@ export function renderComponentPropertyEditor(
       key: 'font',
       label: label('字体', 'Font'),
       content: createFontEditor({
-        value: { family: 'Arial', size: 10, bold: false, italic: false, underline: false, strikethrough: false, color: '#000000', ...(anyComp.font ?? {}) },
+        value: { family: 'Microsoft YaHei', size: 10, bold: false, italic: false, underline: false, strikethrough: false, color: '#000000', ...(anyComp.font ?? {}) },
         onChange: nextFont => updateField('font', nextFont),
         reportFontOptions,
         disabled: field => isLocked(`font.${field}`),
@@ -491,6 +791,35 @@ export function renderComponentPropertyEditor(
     );
     tblForm.appendChild(
       createFormItem(
+        label('绑定模式', 'Binding Mode'),
+        createSelect<'fixed' | 'detail'>({
+          ariaLabel: label('绑定模式', 'Binding Mode'),
+          value: tbl.binding?.mode ?? 'fixed',
+          searchable: false,
+          options: [
+            { value: 'fixed', label: label('固定表格', 'Fixed') },
+            { value: 'detail', label: label('明细数据绑定', 'Detail Rows') },
+          ],
+          onChange: mode => updateField('binding', { ...(tbl.binding ?? {}), mode: mode ?? 'fixed' }),
+        }),
+      ),
+    );
+    if (tbl.binding?.mode === 'detail') {
+      tblForm.appendChild(
+        createFormItem(
+          label('明细数据源', 'Detail Data Source'),
+          createSelect({
+            ariaLabel: label('明细数据源', 'Detail Data Source'),
+            value: tbl.binding.dataSourceId || undefined,
+            allowClear: true,
+            options: dataSourceOptions,
+            onChange: dataSourceId => updateField('binding', { ...tbl.binding, mode: 'detail', dataSourceId }),
+          }),
+        ),
+      );
+    }
+    tblForm.appendChild(
+      createFormItem(
         label('显示边框', 'Show Border'),
         createSwitch({
           ariaLabel: label('显示边框', 'Show Border'),
@@ -584,6 +913,135 @@ export function renderComponentPropertyEditor(
         },
       }),
     });
+  } else if (comp.type === 'crosstab') {
+    const ct = comp as CrossTabComponent;
+    const rowField = ct.rowFields?.[0] ?? { field: 'category', label: '分类' };
+    const colField = ct.columnFields?.[0] ?? { field: 'period', label: '周期' };
+    const summary = ct.summaries?.[0] ?? { field: 'amount', label: '金额', aggregation: 'sum' as const };
+    const ctForm = h('div', { className: 'rd-ui-form' });
+    ctForm.appendChild(
+      createFormItem(
+        label('数据源', 'Data Source'),
+        createSelect({
+          ariaLabel: label('数据源', 'Data Source'),
+          value: ct.dataSourceId || undefined,
+          allowClear: true,
+          options: dataSourceOptions,
+          onChange: dataSourceId => updateField('dataSourceId', dataSourceId || ''),
+        }),
+      ),
+    );
+    ctForm.appendChild(createFormItem(label('左上角标题', 'Corner Text'), createInput({ ariaLabel: label('左上角标题', 'Corner Text'), value: ct.cornerText ?? '', onChange: cornerText => updateField('cornerText', cornerText || undefined) })));
+    ctForm.appendChild(createFormItem(label('行维度字段', 'Row Field'), createInput({ ariaLabel: label('行维度字段', 'Row Field'), value: rowField.field, onChange: field => updateField('rowFields', [{ ...rowField, field }]) })));
+    ctForm.appendChild(createFormItem(label('列维度字段', 'Column Field'), createInput({ ariaLabel: label('列维度字段', 'Column Field'), value: colField.field, onChange: field => updateField('columnFields', [{ ...colField, field }]) })));
+    ctForm.appendChild(createFormItem(label('汇总字段', 'Summary Field'), createInput({ ariaLabel: label('汇总字段', 'Summary Field'), value: summary.field, onChange: field => updateField('summaries', [{ ...summary, field }]) })));
+    ctForm.appendChild(
+      createFormItem(
+        label('汇总方式', 'Aggregation'),
+        createSelect<'sum' | 'avg' | 'count' | 'min' | 'max'>({
+          ariaLabel: label('汇总方式', 'Aggregation'),
+          value: summary.aggregation ?? 'sum',
+          searchable: false,
+          options: [
+            { value: 'sum', label: 'SUM (求和)' },
+            { value: 'avg', label: 'AVG (平均)' },
+            { value: 'count', label: 'COUNT (计数)' },
+            { value: 'min', label: 'MIN (最小)' },
+            { value: 'max', label: 'MAX (最大)' },
+          ],
+          onChange: aggregation => { if (aggregation) updateField('summaries', [{ ...summary, aggregation }]); },
+        }),
+      ),
+    );
+    ctForm.appendChild(createFormItem(label('显示行合计', 'Row Totals'), createSwitch({ ariaLabel: label('显示行合计', 'Row Totals'), checked: ct.showRowTotals !== false, onChange: showRowTotals => updateField('showRowTotals', showRowTotals) })));
+    ctForm.appendChild(createFormItem(label('显示列合计', 'Col Totals'), createSwitch({ ariaLabel: label('显示列合计', 'Col Totals'), checked: ct.showColumnTotals !== false, onChange: showColumnTotals => updateField('showColumnTotals', showColumnTotals) })));
+    ctForm.appendChild(createFormItem(label('显示总计', 'Grand Total'), createSwitch({ ariaLabel: label('显示总计', 'Grand Total'), checked: ct.showGrandTotal !== false, onChange: showGrandTotal => updateField('showGrandTotal', showGrandTotal) })));
+    ctForm.appendChild(createFormItem(label('表头背景', 'Header Bg'), createColorPicker({ ariaLabel: label('表头背景', 'Header Bg'), value: ct.headerBackgroundColor ?? '#eff6ff', onChange: headerBackgroundColor => updateField('headerBackgroundColor', headerBackgroundColor || undefined) })));
+    ctForm.appendChild(createFormItem(label('合计背景', 'Total Bg'), createColorPicker({ ariaLabel: label('合计背景', 'Total Bg'), value: ct.totalBackgroundColor ?? '#f8fafc', onChange: totalBackgroundColor => updateField('totalBackgroundColor', totalBackgroundColor || undefined) })));
+    ctForm.appendChild(createFormItem(label('行高 (mm)', 'Row Height'), createNumberInput({ ariaLabel: label('行高', 'Row Height'), value: ct.rowHeight ?? 7.5, min: 4, max: 30, step: 0.5, onChange: rowHeight => updateField('rowHeight', rowHeight ?? 7.5) })));
+    sections.push({ key: 'crosstab', label: label('交叉表配置', 'Cross-Tab'), content: ctForm });
+  } else if (comp.type === 'sparkline') {
+    const sp = comp as SparklineComponent;
+    const spForm = h('div', { className: 'rd-ui-form' });
+    spForm.appendChild(
+      createFormItem(
+        label('图表形态', 'Type'),
+        createSelect<'line' | 'area' | 'bar' | 'winLoss'>({
+          ariaLabel: label('图表形态', 'Type'),
+          value: sp.sparklineType ?? 'line',
+          searchable: false,
+          options: [
+            { value: 'line', label: label('折线', 'Line') },
+            { value: 'area', label: label('面积', 'Area') },
+            { value: 'bar', label: label('柱状', 'Bar') },
+            { value: 'winLoss', label: label('盈亏', 'Win/Loss') },
+          ],
+          onChange: sparklineType => { if (sparklineType) updateField('sparklineType', sparklineType); },
+        }),
+      ),
+    );
+    spForm.appendChild(
+      createFormItem(
+        label('静态序列', 'Values'),
+        createInput({
+          ariaLabel: label('静态序列', 'Values'),
+          value: Array.isArray(sp.values) ? sp.values.join(', ') : '',
+          placeholder: '12, 26, 18, 38, 30, 46',
+          onChange: raw => {
+            const parsed = raw.split(/[,，\s]+/).map(Number).filter(Number.isFinite);
+            updateField('values', parsed);
+          },
+        }),
+      ),
+    );
+    spForm.appendChild(
+      createFormItem(
+        label('绑定数据源', 'Data Source'),
+        createSelect({
+          ariaLabel: label('绑定数据源', 'Data Source'),
+          value: sp.dataSourceId || undefined,
+          allowClear: true,
+          options: dataSourceOptions,
+          onChange: dataSourceId => updateField('dataSourceId', dataSourceId || undefined),
+        }),
+      ),
+    );
+    spForm.appendChild(createFormItem(label('数值字段', 'Value Field'), createInput({ ariaLabel: label('数值字段', 'Value Field'), value: sp.valueField ?? '', onChange: valueField => updateField('valueField', valueField || undefined) })));
+    spForm.appendChild(createFormItem(label('线条颜色', 'Line Color'), createColorPicker({ ariaLabel: label('线条颜色', 'Line Color'), value: sp.lineColor ?? '#1677ff', onChange: lineColor => updateField('lineColor', lineColor || '#1677ff') })));
+    spForm.appendChild(createFormItem(label('填充颜色', 'Fill Color'), createColorPicker({ ariaLabel: label('填充颜色', 'Fill Color'), value: sp.fillColor ?? '', onChange: fillColor => updateField('fillColor', fillColor || undefined) })));
+    spForm.appendChild(createFormItem(label('显示数据点', 'Show Points'), createSwitch({ ariaLabel: label('显示数据点', 'Show Points'), checked: Boolean(sp.showPoints), onChange: showPoints => updateField('showPoints', showPoints) })));
+    sections.push({ key: 'sparkline', label: label('迷你图配置', 'Sparkline'), content: spForm });
+  } else if (comp.type === 'gauge') {
+    const g = comp as GaugeComponent;
+    const gForm = h('div', { className: 'rd-ui-form' });
+    gForm.appendChild(
+      createFormItem(
+        label('仪表形态', 'Gauge Type'),
+        createSelect<'semicircle' | 'radial' | 'linear'>({
+          ariaLabel: label('仪表形态', 'Gauge Type'),
+          value: g.gaugeType ?? 'semicircle',
+          searchable: false,
+          options: [
+            { value: 'semicircle', label: label('半圆仪表盘', 'Semicircle') },
+            { value: 'radial', label: label('环形仪表盘', 'Radial') },
+            { value: 'linear', label: label('线性进度条', 'Linear') },
+          ],
+          onChange: gaugeType => { if (gaugeType) updateField('gaugeType', gaugeType); },
+        }),
+      ),
+    );
+    gForm.appendChild(exprInput(label('当前值', 'Value'), String(g.value ?? 76), v => {
+      const n = Number(v);
+      updateField('value', v.trim() !== '' && Number.isFinite(n) ? n : v);
+    }));
+    gForm.appendChild(createFormItem(label('最小值', 'Min'), createNumberInput({ ariaLabel: label('最小值', 'Min'), value: g.min ?? 0, onChange: min => updateField('min', min ?? 0) })));
+    gForm.appendChild(createFormItem(label('最大值', 'Max'), createNumberInput({ ariaLabel: label('最大值', 'Max'), value: g.max ?? 100, onChange: max => updateField('max', max ?? 100) })));
+    gForm.appendChild(createFormItem(label('目标值', 'Target'), createNumberInput({ ariaLabel: label('目标值', 'Target'), value: g.target, onChange: target => updateField('target', target ?? undefined) })));
+    gForm.appendChild(createFormItem(label('标题', 'Label'), createInput({ ariaLabel: label('标题', 'Label'), value: g.label ?? '', onChange: val => updateField('label', val || undefined) })));
+    gForm.appendChild(createFormItem(label('单位', 'Unit'), createInput({ ariaLabel: label('单位', 'Unit'), value: g.unit ?? '', onChange: unit => updateField('unit', unit || undefined) })));
+    gForm.appendChild(createFormItem(label('主色', 'Accent Color'), createColorPicker({ ariaLabel: label('主色', 'Accent Color'), value: g.accentColor ?? '#1677ff', onChange: accentColor => updateField('accentColor', accentColor || '#1677ff') })));
+    gForm.appendChild(createFormItem(label('轨道色', 'Track Color'), createColorPicker({ ariaLabel: label('轨道色', 'Track Color'), value: g.trackColor ?? '#e2e8f0', onChange: trackColor => updateField('trackColor', trackColor || '#e2e8f0') })));
+    sections.push({ key: 'gauge', label: label('仪表盘配置', 'Gauge'), content: gForm });
   } else if (comp.type === 'chart') {
     const chartT = (key: string) => {
       const msgKey = `propertyEditor.${key}` as any;
@@ -693,7 +1151,15 @@ export function renderComponentPropertyEditor(
     sections.push({ key: 'appearance', label: label('外观与边框', 'Appearance'), content: appearanceForm });
   }
 
-  // 4. Events
+  // 4. Interaction & Advanced (Bookmark, Sort, Hyperlink, Printable Expression)
+  const interactionForm = h('div', { className: 'rd-ui-form' });
+  interactionForm.appendChild(exprInput(label('打印条件表达式', 'Printable Expr'), comp.printableExpression ?? '', v => updateField('printableExpression', v || undefined)));
+  interactionForm.appendChild(exprInput(label('目录书签表达式', 'Bookmark Expr'), comp.interaction?.bookmarkExpression ?? '', v => updateField('interaction', { ...(comp.interaction ?? {}), bookmarkExpression: v || undefined })));
+  interactionForm.appendChild(createFormItem(label('点击排序字段', 'Interactive Sort Field'), createInput({ ariaLabel: label('点击排序字段', 'Interactive Sort Field'), value: comp.interaction?.sortField ?? '', onChange: v => updateField('interaction', { ...(comp.interaction ?? {}), sortField: v || undefined }) })));
+  interactionForm.appendChild(createFormItem(label('下钻目标页 ID', 'Drill-Down Page ID'), createInput({ ariaLabel: label('下钻目标页 ID', 'Drill-Down Page ID'), value: comp.interaction?.drillDownPageId ?? '', onChange: v => updateField('interaction', { ...(comp.interaction ?? {}), drillDownPageId: v || undefined }) })));
+  sections.push({ key: 'interaction', label: label('交互与条件', 'Interaction & Conditions'), content: interactionForm });
+
+  // 5. Events
   const eventsForm = h('div', { className: 'rd-ui-form' });
   eventsForm.appendChild(
     createButton({
@@ -714,6 +1180,24 @@ export function renderComponentPropertyEditor(
   sections.push({ key: 'events', label: t('bandProperties.events'), content: eventsForm });
 
   const host = h('div', { attrs: { 'data-testid': 'component-property-editor' } });
+
+  // Style Lock Banner
+  if (comp.style) {
+    const styleName = st.template.styles.find(s => s.id === comp.style)?.name ?? comp.style;
+    const banner = h(
+      'div',
+      { className: 'rd-prop-banner rd-prop-banner-warn', attrs: { 'data-testid': 'style-lock-banner' } },
+      h('span', { text: label(`受样式「${styleName}」控制`, `Style locked: ${styleName}`) }),
+      createButton({
+        label: label('解除样式', 'Unbind'),
+        icon: 'disconnect',
+        style: { height: 20, padding: '0 6px', fontSize: 11 },
+        onClick: () => ctx.store.getState().unbindSelectedStyle(),
+      }),
+    );
+    host.appendChild(banner);
+  }
+
   host.appendChild(createCollapse(sections, openKeys));
   return host;
 }

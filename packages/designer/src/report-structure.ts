@@ -7,6 +7,9 @@ const COMPONENT_NAME_PREFIX: Record<ReportComponent['type'], string> = {
   barcode: 'BarCode',
   qrcode: 'QRCode',
   table: 'Table',
+  crosstab: 'CrossTab',
+  sparkline: 'Sparkline',
+  gauge: 'Gauge',
   checkbox: 'CheckBox',
   richtext: 'RichText',
   subreport: 'SubReport',
@@ -30,6 +33,8 @@ const BAND_BASE_NAME: Record<BandType, string> = {
   groupFooter: 'GroupFooterBand',
   data: 'DataBand',
   hierarchicalData: 'HierarchicalDataBand',
+  child: 'ChildBand',
+  emptyData: 'EmptyDataBand',
   overlay: 'OverlayBand',
 };
 

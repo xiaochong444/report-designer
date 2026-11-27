@@ -390,6 +390,32 @@ export interface DataField {
   nullable?: boolean;
 }
 
+export interface CalculatedColumn {
+  id: string;
+  name: string;
+  expression: Expression;
+  type?: JsonFieldType;
+  label?: string;
+}
+
+export interface DataRelation {
+  id: string;
+  name: string;
+  parentDataSourceId: string;
+  childDataSourceId: string;
+  parentField: string;
+  childField: string;
+}
+
+export interface ReportVariable {
+  id: string;
+  name: string;
+  type?: JsonFieldType;
+  value?: unknown;
+  expression?: Expression;
+  description?: string;
+}
+
 export interface DataSource {
   id: string;
   name: string;
@@ -397,6 +423,7 @@ export interface DataSource {
   path?: string;
   fields?: DataField[];
   schema?: DataField[];
+  calculatedColumns?: CalculatedColumn[];
   data?: Record<string, any>[];
 }
 
@@ -405,6 +432,9 @@ export type ComponentType =
   | 'image'
   | 'chart'
   | 'table'
+  | 'crosstab'
+  | 'sparkline'
+  | 'gauge'
   | 'barcode'
   | 'qrcode'
   | 'checkbox'
@@ -416,6 +446,15 @@ export type ComponentType =
   | 'pagenumber'
   | 'datetime';
 
+export type ProcessingDuplicatesMode = 'none' | 'merge' | 'hide';
+
+export interface ComponentInteractionConfig {
+  sortField?: string;
+  drillDownPageId?: string;
+  drillDownParameters?: Record<string, Expression>;
+  bookmarkExpression?: Expression;
+}
+
 export interface ReportComponent {
   id: string;
   name?: string;
@@ -425,6 +464,9 @@ export interface ReportComponent {
   width: number;
   height: number;
   zOrder?: number;
+  locked?: boolean;
+  rotation?: number;
+  opacity?: number;
   backgroundColor?: string;
   border?: BorderConfig;
   padding?: Padding;
@@ -435,6 +477,7 @@ export interface ReportComponent {
   enabledExpression?: Expression;
   conditions?: ConditionRule[];
   events?: EventMap<ComponentEventName>;
+  interaction?: ComponentInteractionConfig;
   anchor?: string;
 }
 
@@ -448,6 +491,10 @@ export interface TextComponent extends ReportComponent {
   border: BorderConfig;
   canGrow: boolean;
   canShrink: boolean;
+  processingDuplicates?: ProcessingDuplicatesMode;
+  shrinkFontToFit?: boolean;
+  lineHeight?: number;
+  letterSpacing?: number;
 }
 
 export interface ImageComponent extends ReportComponent {
@@ -565,7 +612,79 @@ export interface TableComponent extends ReportComponent {
   wrap?: boolean;
 }
 
-export type BarcodeFormat = 'CODE128' | 'EAN13' | 'EAN8' | 'UPC' | 'CODE39' | 'ITF14';
+export interface CrossTabFieldConfig {
+  field: string;
+  label?: string;
+  sort?: 'none' | 'asc' | 'desc';
+}
+
+export interface CrossTabSummaryConfig {
+  field: string;
+  label?: string;
+  aggregation: 'sum' | 'avg' | 'count' | 'min' | 'max';
+  format?: TextFormatConfig;
+}
+
+export interface CrossTabComponent extends ReportComponent {
+  type: 'crosstab';
+  dataSourceId?: string;
+  rowFields: CrossTabFieldConfig[];
+  columnFields: CrossTabFieldConfig[];
+  summaries: CrossTabSummaryConfig[];
+  showRowTotals?: boolean;
+  showColumnTotals?: boolean;
+  showGrandTotal?: boolean;
+  cornerText?: string;
+  rowTotalLabel?: string;
+  columnTotalLabel?: string;
+  headerBackgroundColor?: string;
+  totalBackgroundColor?: string;
+  rowHeight?: number;
+  font?: FontConfig;
+}
+
+export interface SparklineComponent extends ReportComponent {
+  type: 'sparkline';
+  sparklineType: 'line' | 'bar' | 'area' | 'winLoss';
+  dataSourceId?: string;
+  valueField?: string;
+  values?: Expression | number[];
+  lineColor?: string;
+  fillColor?: string;
+  highlightMaxColor?: string;
+  highlightMinColor?: string;
+  lineWidth?: number;
+  showPoints?: boolean;
+}
+
+export interface GaugeComponent extends ReportComponent {
+  type: 'gauge';
+  gaugeType: 'radial' | 'semicircle' | 'linear';
+  value: Expression | number;
+  min?: number;
+  max?: number;
+  target?: Expression | number;
+  label?: Expression;
+  unit?: string;
+  accentColor?: string;
+  trackColor?: string;
+  warningThreshold?: number;
+  dangerThreshold?: number;
+  font?: FontConfig;
+}
+
+export type BarcodeFormat =
+  | 'CODE128'
+  | 'EAN13'
+  | 'EAN8'
+  | 'UPC'
+  | 'CODE39'
+  | 'ITF14'
+  | 'CODE93'
+  | 'CODABAR'
+  | 'GS1_128'
+  | 'DATA_MATRIX'
+  | 'PDF417';
 export type QRCodeFormat = 'QR_CODE';
 
 export interface BarcodeComponent extends ReportComponent {
@@ -652,6 +771,9 @@ export type ReportComponentUnion =
   | ImageComponent
   | ChartComponent
   | TableComponent
+  | CrossTabComponent
+  | SparklineComponent
+  | GaugeComponent
   | BarcodeComponent
   | QRCodeComponent
   | CheckboxComponent
@@ -676,6 +798,8 @@ export const STANDARD_BAND_TYPES = [
   'columnFooter',
   'data',
   'hierarchicalData',
+  'child',
+  'emptyData',
   'overlay',
 ] as const;
 
@@ -711,6 +835,8 @@ export interface BandBehavior {
 
 export interface DataBandOptions {
   dataSourceId?: string;
+  masterBandId?: string;
+  relationId?: string;
   filterExpression?: string;
   sort?: Array<{ field: string; direction: 'asc' | 'desc' }>;
   oddRowBackgroundColor?: string;
@@ -750,6 +876,7 @@ export interface Page {
   name?: string;
   width: number;
   height: number;
+  unlimitedHeight?: boolean;
   backgroundColor?: string;
   watermark?: PageWatermark;
   pageBorder?: PageBorder;
@@ -759,19 +886,32 @@ export interface Page {
   bands: Band[];
 }
 
+export interface ReportParameterOption {
+  label: string;
+  value: unknown;
+}
+
 export interface ReportParameter {
   id: string;
   name: string;
+  label?: string;
   type: JsonFieldType;
   defaultValue?: unknown;
+  requestFromUser?: boolean;
+  required?: boolean;
+  placeholder?: string;
+  options?: ReportParameterOption[];
 }
 
 export interface ReportTemplate {
   id: string;
   name: string;
   version: '2.0';
+  twoPass?: boolean;
   pages: Page[];
   dataSources: DataSource[];
+  relations?: DataRelation[];
+  variables?: ReportVariable[];
   styles: ReportStyle[];
   conditionalFormats: ConditionalFormat[];
   parameters: ReportParameter[];

@@ -1,12 +1,13 @@
-import type { Band, Page, PanelComponent, ReportComponent, TableComponent } from '@report-designer/core';
+import type { Band, ComponentType, Page, PanelComponent, ReportComponent, TableComponent } from '@report-designer/core';
 import type { TableCellSelection } from '../../store/designer-store';
 import { normalizeTable } from '../../table/table-structure';
 import { createDefaultComponent, createFieldExpressionComponent, createTextExpressionComponent } from '../../component-factory';
+import { createArrayPathOptions } from '../../data-source-paths';
 import { formatDataFieldExpression } from '../../data-source-fields';
 import { BAND_COLORS, BAND_LABEL_KEYS } from '../../band-metadata';
 import { createRichTextInlineEditor, type RichTextInlineEditorInstance } from '../richtext/richTextInlineEditor';
 import { applyStyles, DisposableStore, h, type DesignerContext } from '../../ui/dom';
-import { createButton, openFloatingMenu, openModal, type ContextMenuEntry } from '../../ui/controls';
+import { createButton, createFormItem, createInput, createSelect, openFloatingMenu, openModal, type ContextMenuEntry } from '../../ui/controls';
 import {
   createComponentBorderOverlay,
   getCompBoxStyle,
@@ -32,6 +33,7 @@ type InteractionMode =
   | { type: 'resize'; compId: string; bandId: string; handle: ResizeHandle; startX: number; startY: number; origX: number; origY: number; origW: number; origH: number }
   | { type: 'table-cell-resize'; tableId: string; bandId: string; row: number; column: number; startX: number; origWidth: number }
   | { type: 'select'; startX: number; startY: number }
+  | { type: 'create-component'; compType: ComponentType; bandId: string; startX: number; startY: number; bandVisualTopPx: number; marginLeftPx: number; marginTopPx: number }
   | { type: 'band-resize'; bandId: string; startY: number; origHeight: number }
   | { type: 'band-sort'; bandId: string; startClientY: number; startPointerContentY: number; startVisualTop: number; fromIndex: number; targetIndex: number; dragStarted: boolean };
 
@@ -629,6 +631,12 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
       const cy = (e.clientY - rect.top) / zoom;
       selBox = { x: Math.min(mode.startX, cx), y: Math.min(mode.startY, cy), w: Math.abs(cx - mode.startX), h: Math.abs(cy - mode.startY) };
       render();
+    } else if (mode.type === 'create-component' && pageEl) {
+      const rect = pageEl.getBoundingClientRect();
+      const cx = (e.clientX - rect.left) / zoom;
+      const cy = (e.clientY - rect.top) / zoom;
+      selBox = { x: Math.min(mode.startX, cx), y: Math.min(mode.startY, cy), w: Math.abs(cx - mode.startX), h: Math.abs(cy - mode.startY) };
+      render();
     }
   });
 
@@ -658,6 +666,21 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
           visualY += band.height + BAND_HEADER_MM;
         }
         if (ids.length > 0) st.selectComponents(ids);
+      } else if (m.type === 'create-component') {
+        const box = selBox ?? { x: m.startX, y: m.startY, w: 0, h: 0 };
+        const xMm = Math.max(0, pxToMm(box.x - m.marginLeftPx, 1));
+        const yMm = Math.max(0, pxToMm(box.y - m.marginTopPx - m.bandVisualTopPx - mmToPx(BAND_HEADER_MM), 1));
+        const comp = createDefaultComponent(m.compType, xMm, yMm);
+        const wMm = pxToMm(box.w, 1);
+        const hMm = pxToMm(box.h, 1);
+        if (wMm >= 4 && hMm >= 3) {
+          comp.width = wMm;
+          comp.height = hMm;
+        }
+        st.addComponent(page.id, m.bandId, comp);
+        st.selectBand(null);
+        st.selectComponents([comp.id]);
+        st.cancelComponentInsert();
       } else if (m.type === 'move' && m.dragStarted) {
         for (const compId of m.compIds) {
           const band = page.bands.find(b => b.id === m.bandMap[compId]);
@@ -716,6 +739,14 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
     if (e.key === 'Escape') {
       if (st.pendingBandInsertType) {
         st.cancelBandInsert();
+        return;
+      }
+      if (st.pendingComponentType) {
+        st.cancelComponentInsert();
+        return;
+      }
+      if (st.formatPainterStyle) {
+        st.clearFormatPainter();
         return;
       }
       st.selectComponents([]);
@@ -777,7 +808,7 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
     }
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && st.selectedComponentIds.length > 0) {
       e.preventDefault();
-      const step = e.altKey ? 0.5 : isCtrl ? GRID_MM : 1;
+      const step = e.altKey ? 0.5 : isCtrl ? (st.gridSizeMm || GRID_MM) : 1;
       const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
       const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
       if (e.shiftKey) st.resizeSelectedBy(dx, dy);
@@ -867,6 +898,99 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
     stage.appendChild(buildRuler('horizontal', page.width, marginLeftPx * zoom, RULER_SIZE + 20, 0, zoom));
     stage.appendChild(buildRuler('vertical', page.height, marginTopPx * zoom, RULER_SIZE + 20, 0, zoom));
 
+    const openBandQuickWizard = (band: Band) => {
+      const isEn = ctx.getLocale() === 'en-US';
+      const lbl = (zh: string, en: string) => (isEn ? en : zh);
+      if (band.type !== 'data' && band.type !== 'hierarchicalData' && band.type !== 'groupHeader') return;
+      const form = h('div', { className: 'rd-ui-form' });
+      let nextDs = band.dataBand?.dataSourceId ?? band.dataSource ?? '';
+      let nextFilter = band.dataBand?.filterExpression ?? '';
+      let nextGroupExpr = band.group?.conditionExpression ?? band.groupField ?? '';
+      let nextGroupSort: 'none' | 'asc' | 'desc' = band.group?.sortDirection ?? 'none';
+
+      if (band.type === 'data' || band.type === 'hierarchicalData') {
+        const dsOptions = createArrayPathOptions(st.template.dataSources, st.dataSources, nextDs ? [nextDs] : []);
+        form.appendChild(
+          createFormItem(
+            lbl('数据源', 'Data Source'),
+            createSelect({
+              ariaLabel: lbl('数据源', 'Data Source'),
+              value: nextDs || undefined,
+              allowClear: true,
+              options: dsOptions,
+              onChange: v => { nextDs = v ?? ''; },
+            }),
+          ),
+        );
+        form.appendChild(
+          createFormItem(
+            lbl('过滤表达式', 'Filter Expression'),
+            createInput({
+              ariaLabel: lbl('过滤表达式', 'Filter Expression'),
+              value: nextFilter,
+              placeholder: 'e.g. amount > 100',
+              onChange: v => { nextFilter = v; },
+            }),
+          ),
+        );
+      } else {
+        form.appendChild(
+          createFormItem(
+            lbl('分组表达式', 'Group Expression'),
+            createInput({
+              ariaLabel: lbl('分组表达式', 'Group Expression'),
+              value: nextGroupExpr,
+              placeholder: 'e.g. category',
+              onChange: v => { nextGroupExpr = v; },
+            }),
+          ),
+        );
+        form.appendChild(
+          createFormItem(
+            lbl('分组排序', 'Group Sort'),
+            createSelect<'none' | 'asc' | 'desc'>({
+              ariaLabel: lbl('分组排序', 'Group Sort'),
+              value: nextGroupSort,
+              searchable: false,
+              options: [
+                { value: 'none', label: lbl('不排序', 'None') },
+                { value: 'asc', label: lbl('升序', 'Ascending') },
+                { value: 'desc', label: lbl('降序', 'Descending') },
+              ],
+              onChange: v => { if (v) nextGroupSort = v; },
+            }),
+          ),
+        );
+      }
+
+      const modal = openModal({
+        title: band.type === 'groupHeader' ? lbl('分组带快速配置', 'Group Band Setup') : lbl('数据带快速配置', 'Data Band Setup'),
+        width: 420,
+        body: form,
+        onClose: () => modal.close(),
+        footer: [
+          createButton({ label: lbl('取消', 'Cancel'), onClick: () => modal.close() }),
+          createButton({
+            label: lbl('确定', 'Apply'),
+            variant: 'primary',
+            onClick: () => {
+              if (band.type === 'groupHeader') {
+                ctx.store.getState().updateBand(page.id, band.id, {
+                  group: { ...(band.group ?? {}), conditionExpression: nextGroupExpr || undefined, sortDirection: nextGroupSort },
+                });
+              } else {
+                ctx.store.getState().updateBand(page.id, band.id, {
+                  dataSource: nextDs || undefined,
+                  dataBand: { ...(band.dataBand ?? {}), dataSourceId: nextDs || undefined, filterExpression: nextFilter || undefined },
+                });
+              }
+              modal.close();
+            },
+          }),
+        ],
+      });
+    };
+
     // Page paper
     const paper = h('div', {
       attrs: { 'data-page': page.id, 'data-testid': 'designer-page' },
@@ -878,9 +1002,9 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
         boxShadow: '0 2px 10px rgba(15, 23, 42, 0.2)',
         transform: `scale(${zoom})`,
         transformOrigin: 'top left',
-        cursor: st.pendingBandInsertType ? 'crosshair' : 'default',
-        backgroundImage: `radial-gradient(circle, #cbd5e1 0.8px, transparent 0.8px)`,
-        backgroundSize: `${mmToPx(GRID_MM)}px ${mmToPx(GRID_MM)}px`,
+        cursor: st.pendingBandInsertType || st.pendingComponentType ? 'crosshair' : st.formatPainterStyle ? 'copy' : 'default',
+        backgroundImage: st.gridVisible ? `radial-gradient(circle, #cbd5e1 0.8px, transparent 0.8px)` : 'none',
+        backgroundSize: `${mmToPx(st.gridSizeMm || GRID_MM)}px ${mmToPx(st.gridSizeMm || GRID_MM)}px`,
       },
       on: {
         mousedown: (rawEv: Event) => {
@@ -895,6 +1019,29 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
             return;
           }
 
+          if (st.pendingComponentType) {
+            const bandEl = target.closest('[data-band-id]') as HTMLElement | null;
+            const targetBandId = bandEl?.dataset.bandId ?? page.bands.find(b => b.type === 'data')?.id ?? page.bands[0]?.id;
+            const targetLayout = bandLayouts.find(item => item.band.id === targetBandId);
+            if (targetBandId && targetLayout) {
+              const rect = paper.getBoundingClientRect();
+              const sx = (ev.clientX - rect.left) / zoom;
+              const sy = (ev.clientY - rect.top) / zoom;
+              selBox = { x: sx, y: sy, w: 0, h: 0 };
+              mode = {
+                type: 'create-component',
+                compType: st.pendingComponentType,
+                bandId: targetBandId,
+                startX: sx,
+                startY: sy,
+                bandVisualTopPx: mmToPx(targetLayout.visualY),
+                marginLeftPx,
+                marginTopPx,
+              };
+            }
+            return;
+          }
+
           // Check resize handle
           const resizeEl = target.closest('[data-resize-handle]') as HTMLElement | null;
           if (resizeEl) {
@@ -903,7 +1050,7 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
             const bandId = resizeEl.dataset.bandId!;
             const band = page.bands.find(b => b.id === bandId);
             const comp = band?.components.find(c => c.id === compId);
-            if (comp) {
+            if (comp && !comp.locked) {
               mode = {
                 type: 'resize',
                 compId,
@@ -990,6 +1137,9 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
             } else {
               st.selectTableCell({ tableId, bandId, startRow: row, startColumn: col, endRow: row, endColumn: col });
             }
+            if (st.formatPainterStyle) {
+              ctx.store.getState().applyFormatPainter();
+            }
             return;
           }
 
@@ -1012,11 +1162,16 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
             st.selectTableCell(null);
             st.selectComponents(nextSelected);
 
+            if (st.formatPainterStyle) {
+              ctx.store.getState().applyFormatPainter();
+              return;
+            }
+
             const bandMap: Record<string, string> = {};
             const origPositions: Record<string, { x: number; y: number }> = {};
             for (const b of page.bands) {
               for (const c of b.components) {
-                if (nextSelected.includes(c.id)) {
+                if (nextSelected.includes(c.id) && !c.locked) {
                   bandMap[c.id] = b.id;
                   origPositions[c.id] = { x: c.x, y: c.y };
                 }
@@ -1024,20 +1179,22 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
             }
             if (Object.keys(origPositions).length === 0 && bandId) {
               const comp = page.bands.find(b => b.id === bandId)?.components.find(c => c.id === compId);
-              if (comp) {
+              if (comp && !comp.locked) {
                 bandMap[compId] = bandId;
                 origPositions[compId] = { x: comp.x, y: comp.y };
               }
             }
-            mode = {
-              type: 'move',
-              compIds: Object.keys(origPositions),
-              bandMap,
-              origPositions,
-              startClientX: ev.clientX,
-              startClientY: ev.clientY,
-              dragStarted: false,
-            };
+            if (Object.keys(origPositions).length > 0) {
+              mode = {
+                type: 'move',
+                compIds: Object.keys(origPositions),
+                bandMap,
+                origPositions,
+                startClientX: ev.clientX,
+                startClientY: ev.clientY,
+                dragStarted: false,
+              };
+            }
             return;
           }
 
@@ -1208,6 +1365,12 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
         },
+        on: {
+          dblclick: (ev) => {
+            ev.stopPropagation();
+            openBandQuickWizard(band);
+          },
+        },
       });
       bandWrap.appendChild(headerBar);
 
@@ -1318,27 +1481,70 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
         if (borderOverlay) compOuter.appendChild(borderOverlay);
 
         if (isSelected && !isEditing) {
-          for (const handle of RESIZE_HANDLES) {
-            const handleEl = h('div', {
-              attrs: {
-                'data-resize-handle': '',
-                'data-comp-id': comp.id,
-                'data-band-id': band.id,
-                'data-handle-name': handle,
-              },
-              style: {
-                position: 'absolute',
-                width: HANDLE_SIZE,
-                height: HANDLE_SIZE,
-                backgroundColor: '#1890ff',
-                border: '1.5px solid #fff',
-                borderRadius: 1,
-                zIndex: 200,
-                cursor: getCursorForHandle(handle),
-              },
-            });
-            applyStyles(handleEl, getHandlePos(handle, cw, ch));
-            compOuter.appendChild(handleEl);
+          if (comp.locked) {
+            compOuter.appendChild(
+              h('div', {
+                text: '🔒',
+                title: ctx.getLocale() === 'en-US' ? 'Locked' : '已锁定（请在属性面板解除锁定）',
+                attrs: { 'data-testid': 'designer-locked-badge' },
+                style: {
+                  position: 'absolute',
+                  right: -8,
+                  top: -10,
+                  fontSize: 11,
+                  lineHeight: 1,
+                  background: '#fff7ed',
+                  border: '1px solid #fb923c',
+                  borderRadius: 3,
+                  padding: '1px 3px',
+                  zIndex: 230,
+                  pointerEvents: 'none',
+                },
+              }),
+            );
+          } else {
+            for (const handle of RESIZE_HANDLES) {
+              const handleEl = h('div', {
+                attrs: {
+                  'data-resize-handle': '',
+                  'data-comp-id': comp.id,
+                  'data-band-id': band.id,
+                  'data-handle-name': handle,
+                },
+                style: {
+                  position: 'absolute',
+                  width: HANDLE_SIZE,
+                  height: HANDLE_SIZE,
+                  backgroundColor: '#1890ff',
+                  border: '1.5px solid #fff',
+                  borderRadius: 1,
+                  zIndex: 200,
+                  cursor: getCursorForHandle(handle),
+                },
+              });
+              applyStyles(handleEl, getHandlePos(handle, cw, ch));
+              compOuter.appendChild(handleEl);
+            }
+          }
+
+          if (comp.type === 'table') {
+            compOuter.appendChild(
+              h('button', {
+                text: '⊞',
+                title: ctx.getLocale() === 'en-US' ? 'Select Whole Table' : '选择整张表格',
+                attrs: { type: 'button', 'data-testid': 'table-select-all-handle' },
+                className: 'rd-table-select-handle',
+                on: {
+                  mousedown: ev => { ev.preventDefault(); ev.stopPropagation(); },
+                  click: ev => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    ctx.store.getState().selectTableCell(null);
+                    ctx.store.getState().selectComponents([comp.id]);
+                  },
+                },
+              }),
+            );
           }
 
           if (comp.type === 'richtext') {

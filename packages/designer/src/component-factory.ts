@@ -119,6 +119,61 @@ export function createDefaultComponent(type: string, xMm: number, yMm: number): 
       return { id, type: 'pagenumber', x, y, width: 30, height: 15, format: '1/N', font: defaultFont(), textAlign: 'center', verticalAlign: 'middle' } as ReportComponent;
     case 'datetime':
       return { id, type: 'datetime', x, y, width: 50, height: 15, format: 'yyyy-MM-dd', font: defaultFont(), textAlign: 'left', verticalAlign: 'middle' } as ReportComponent;
+    case 'crosstab':
+      return {
+        id,
+        type: 'crosstab',
+        x,
+        y,
+        width: 120,
+        height: 36,
+        dataSourceId: '',
+        rowFields: [{ field: 'category', label: '分类', sort: 'asc' }],
+        columnFields: [{ field: 'period', label: '周期', sort: 'asc' }],
+        summaries: [{ field: 'amount', label: '金额', aggregation: 'sum' }],
+        showRowTotals: true,
+        showColumnTotals: true,
+        showGrandTotal: true,
+        headerBackgroundColor: '#eff6ff',
+        totalBackgroundColor: '#f8fafc',
+        rowHeight: 7.5,
+        font: { ...defaultFont(), family: 'Microsoft YaHei', size: 9 },
+        border: { style: 'solid', width: 0.2, color: '#94a3b8', sides: { top: true, right: true, bottom: true, left: true } },
+      } as ReportComponent;
+    case 'sparkline':
+      return {
+        id,
+        type: 'sparkline',
+        x,
+        y,
+        width: 50,
+        height: 14,
+        sparklineType: 'line',
+        values: [12, 26, 18, 38, 30, 46],
+        lineColor: '#1677ff',
+        fillColor: 'rgba(22, 119, 255, 0.18)',
+        highlightMaxColor: '#16a34a',
+        highlightMinColor: '#dc2626',
+        lineWidth: 0.5,
+        showPoints: false,
+      } as ReportComponent;
+    case 'gauge':
+      return {
+        id,
+        type: 'gauge',
+        x,
+        y,
+        width: 44,
+        height: 26,
+        gaugeType: 'semicircle',
+        value: 76,
+        min: 0,
+        max: 100,
+        label: '达成率',
+        unit: '%',
+        accentColor: '#1677ff',
+        trackColor: '#e2e8f0',
+      } as ReportComponent;
     default:
       return createDefaultComponent('text', x, y);
   }

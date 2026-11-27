@@ -12,6 +12,7 @@ export interface ReportViewerRef {
   readonly instance: ViewerInstance | null;
   setTemplate: ViewerInstance['setTemplate'];
   setData: ViewerInstance['setData'];
+  setParameters: ViewerInstance['setParameters'];
   setPage: ViewerInstance['setPage'];
   setZoom: ViewerInstance['setZoom'];
   setLocale: ViewerInstance['setLocale'];
@@ -19,6 +20,8 @@ export interface ReportViewerRef {
   getState: () => ReturnType<ViewerInstance['getState']> | null;
   print: () => Promise<void>;
   exportPDF: (filename?: string) => Promise<Uint8Array | undefined>;
+  exportExcel: (filename?: string) => Uint8Array | undefined;
+  exportDocx: (filename?: string) => Uint8Array | undefined;
   openEventLogs: () => void;
   closeEventLogs: () => void;
 }
@@ -32,6 +35,7 @@ export const ReportViewer = forwardRef<ReportViewerRef, ReportViewerProps>(funct
     className,
     style,
     subreports,
+    parameters,
     expressionVariables,
     expressionFunctions,
     printOptions,
@@ -39,6 +43,8 @@ export const ReportViewer = forwardRef<ReportViewerRef, ReportViewerProps>(funct
     onEventLogSelect,
     onEventLogsClear,
     onEventLogsExport,
+    onParametersChange,
+    onDrillDown,
     locale,
     zoom,
     currentPage,
@@ -52,6 +58,8 @@ export const ReportViewer = forwardRef<ReportViewerRef, ReportViewerProps>(funct
     onEventLogSelect,
     onEventLogsClear,
     onEventLogsExport,
+    onParametersChange,
+    onDrillDown,
     onReady,
   });
 
@@ -59,6 +67,8 @@ export const ReportViewer = forwardRef<ReportViewerRef, ReportViewerProps>(funct
     onEventLogSelect,
     onEventLogsClear,
     onEventLogsExport,
+    onParametersChange,
+    onDrillDown,
     onReady,
   };
 
@@ -68,6 +78,7 @@ export const ReportViewer = forwardRef<ReportViewerRef, ReportViewerProps>(funct
     },
     setTemplate: (next) => instanceRef.current?.setTemplate(next),
     setData: (next) => instanceRef.current?.setData(next),
+    setParameters: (next) => instanceRef.current?.setParameters(next),
     setPage: (next) => instanceRef.current?.setPage(next),
     setZoom: (next) => instanceRef.current?.setZoom(next),
     setLocale: (next) => instanceRef.current?.setLocale(next),
@@ -79,6 +90,8 @@ export const ReportViewer = forwardRef<ReportViewerRef, ReportViewerProps>(funct
       }
     },
     exportPDF: async (filename?: string) => instanceRef.current?.exportPDF(filename),
+    exportExcel: (filename?: string) => instanceRef.current?.exportExcel(filename),
+    exportDocx: (filename?: string) => instanceRef.current?.exportDocx(filename),
     openEventLogs: () => instanceRef.current?.openEventLogs(),
     closeEventLogs: () => instanceRef.current?.closeEventLogs(),
   }), []);
@@ -92,6 +105,7 @@ export const ReportViewer = forwardRef<ReportViewerRef, ReportViewerProps>(funct
       data,
       className,
       subreports,
+      parameters,
       expressionVariables,
       expressionFunctions,
       printOptions,
@@ -102,6 +116,8 @@ export const ReportViewer = forwardRef<ReportViewerRef, ReportViewerProps>(funct
       onEventLogSelect: (entry) => callbacksRef.current.onEventLogSelect?.(entry),
       onEventLogsClear: () => callbacksRef.current.onEventLogsClear?.(),
       onEventLogsExport: (logs) => callbacksRef.current.onEventLogsExport?.(logs),
+      onParametersChange: (nextParams) => callbacksRef.current.onParametersChange?.(nextParams),
+      onDrillDown: (payload) => callbacksRef.current.onDrillDown?.(payload),
     });
     instanceRef.current = viewer;
     mountedRef.current = true;
@@ -123,6 +139,7 @@ export const ReportViewer = forwardRef<ReportViewerRef, ReportViewerProps>(funct
       data,
       className,
       subreports,
+      parameters,
       expressionVariables,
       expressionFunctions,
       printOptions,
@@ -136,6 +153,7 @@ export const ReportViewer = forwardRef<ReportViewerRef, ReportViewerProps>(funct
     data,
     className,
     subreports,
+    parameters,
     expressionVariables,
     expressionFunctions,
     printOptions,

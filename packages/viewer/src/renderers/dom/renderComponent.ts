@@ -4,11 +4,14 @@ import {
   type RenderChart,
   type RenderCheckbox,
   type RenderComponentBox,
+  type RenderCrossTab,
+  type RenderGauge,
   type RenderImage,
   type RenderLine,
   type RenderQRCode,
   type RenderRichText,
   type RenderShape,
+  type RenderSparkline,
   type RenderTable,
   type RenderText,
 } from '@report-designer/core';
@@ -16,6 +19,7 @@ import { tableBorderStyle, tableCellBackgroundColor } from '../table-style';
 import { buildVChartSpec } from '../chart/chart-spec';
 import { printableBorderWidthMm, printableBorderWidthPx } from '../border-width';
 import { renderCodeSymbolSvg } from '../../code-symbols';
+import { buildGaugeSvgMarkup, buildSparklineSvgMarkup } from '../visual-widgets';
 
 export const MM_TO_PX = 96 / 25.4;
 
@@ -173,6 +177,27 @@ export function renderComponentToDom(
     }
     case 'table': {
       return renderTableElement(component as RenderTable, style, scale, ownerDocument);
+    }
+    case 'crosstab': {
+      return renderCrossTabElement(component as RenderCrossTab, style, scale, ownerDocument);
+    }
+    case 'sparkline': {
+      const sp = component as RenderSparkline;
+      const el = ownerDocument.createElement('div');
+      el.setAttribute('data-testid', 'render-component-sparkline');
+      el.setAttribute('data-report-component', component.id);
+      applyInlineStyle(el, { ...style, overflow: 'hidden' });
+      el.innerHTML = buildSparklineSvgMarkup(sp, sp.width, sp.height);
+      return el;
+    }
+    case 'gauge': {
+      const gg = component as RenderGauge;
+      const el = ownerDocument.createElement('div');
+      el.setAttribute('data-testid', 'render-component-gauge');
+      el.setAttribute('data-report-component', component.id);
+      applyInlineStyle(el, { ...style, overflow: 'hidden' });
+      el.innerHTML = buildGaugeSvgMarkup(gg, gg.width, gg.height);
+      return el;
     }
     default: {
       const el = ownerDocument.createElement('div');
@@ -361,8 +386,8 @@ export function toAbsoluteStyle(
   parentOriginX = 0,
   parentOriginY = 0,
 ): CssStyleMap {
-  const border = component.type === 'table' ? undefined : component.style?.border;
-  const padding = component.type === 'table' ? undefined : component.style?.padding;
+  const border = (component.type === 'table' || component.type === 'crosstab') ? undefined : component.style?.border;
+  const padding = (component.type === 'table' || component.type === 'crosstab') ? undefined : component.style?.padding;
   return {
     position: 'absolute',
     left: (component.x - parentOriginX) * MM_TO_PX * scale,
@@ -380,6 +405,9 @@ export function toAbsoluteStyle(
     paddingRight: toPaddingPx(padding?.right, scale),
     paddingBottom: toPaddingPx(padding?.bottom, scale),
     paddingLeft: toPaddingPx(padding?.left, scale),
+    opacity: component.opacity !== undefined ? component.opacity : undefined,
+    transform: component.rotation ? `rotate(${component.rotation}deg)` : undefined,
+    transformOrigin: component.rotation ? 'center center' : undefined,
   };
 }
 
@@ -393,7 +421,8 @@ function textBoxStyle(component: RenderText, scale: number): CssStyleMap {
     fontWeight: font?.bold ? 700 : 400,
     fontStyle: font?.italic ? 'italic' : undefined,
     textDecoration: textDecorationValue(font),
-    lineHeight: style?.lineHeightMm ? `${style.lineHeightMm * MM_TO_PX * scale}px` : undefined,
+    lineHeight: style?.lineHeightMm ? `${style.lineHeightMm * MM_TO_PX * scale}px` : (style?.lineHeight ?? undefined),
+    letterSpacing: style?.letterSpacing ? `${style.letterSpacing * scale}px` : undefined,
     display: 'flex',
     alignItems: verticalAlignToFlex(style?.verticalAlign),
     paddingTop: toPaddingPx(style?.padding?.top, scale),
@@ -599,6 +628,35 @@ function fontStyle(
     fontStyle: font?.italic ? 'italic' : undefined,
     textDecoration: textDecorationValue(font),
   };
+}
+
+function renderCrossTabElement(
+  component: RenderCrossTab,
+  style: CssStyleMap,
+  scale: number,
+  ownerDocument: Document,
+): HTMLDivElement {
+  const rows = component.rows ?? [];
+  const el = ownerDocument.createElement('div');
+  el.setAttribute('data-testid', 'render-component-crosstab');
+  el.setAttribute('data-report-component', component.id);
+  applyInlineStyle(el, {
+    ...style,
+    display: 'grid',
+    gridTemplateColumns: (component.columnWidths ?? []).map(w => `${w * MM_TO_PX * scale}px`).join(' '),
+    gridTemplateRows: rows.map(row => `${(row[0]?.height ?? 7.5) * MM_TO_PX * scale}px`).join(' '),
+    overflow: 'hidden',
+    backgroundColor: style.backgroundColor ?? '#fff',
+  });
+  for (const row of rows) {
+    for (const cell of row) {
+      const cellEl = ownerDocument.createElement('div');
+      applyInlineStyle(cellEl, tableCellStyle(cell as StyledRenderTableCell, scale));
+      cellEl.textContent = cell.content;
+      el.appendChild(cellEl);
+    }
+  }
+  return el;
 }
 
 function renderTableElement(

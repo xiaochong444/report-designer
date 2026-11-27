@@ -1,6 +1,6 @@
 import { evalExpression } from '../expression-engine/evaluator';
 import type { BuiltinFunction } from '../expression-engine/evaluator';
-import type { Band } from '../template-model/types';
+import type { Band, DataRelation } from '../template-model/types';
 import { isRepeatOnEveryPageBandType } from '../template-model/types';
 import type { BandPlan, DataSectionPlan, LogicalBandItem, RenderContext } from './band-plan';
 
@@ -9,6 +9,7 @@ type BandLogicalItem = Extract<LogicalBandItem, { kind: 'band' }>;
 export interface ExecuteBandPlanOptions {
   expressionVariables?: Record<string, unknown>;
   expressionFunctions?: Record<string, BuiltinFunction>;
+  relations?: DataRelation[];
 }
 
 export function executeBandPlan(plan: BandPlan, data: Record<string, Record<string, unknown>[]>, options: ExecuteBandPlanOptions = {}): LogicalBandItem[] {
@@ -30,33 +31,108 @@ export function executeBandPlan(plan: BandPlan, data: Record<string, Record<stri
   return items;
 }
 
+function filterDetailRows(
+  rawRows: Record<string, unknown>[],
+  section: DataSectionPlan,
+  parentContext: { row?: Record<string, unknown>; dataSourceId?: string } | undefined,
+  options: ExecuteBandPlanOptions,
+): Record<string, unknown>[] {
+  if (!parentContext?.row) return rawRows;
+  const relationId = section.dataBand.dataBand?.relationId;
+  const relation = relationId
+    ? options.relations?.find(item => item.id === relationId)
+    : options.relations?.find(item => (
+        item.parentDataSourceId === parentContext.dataSourceId
+        && item.childDataSourceId === section.dataBand.dataBand?.dataSourceId
+      ));
+  if (!relation) return rawRows;
+  const parentKey = parentContext.row[relation.parentField];
+  return rawRows.filter(childRow => childRow[relation.childField] === parentKey);
+}
+
+function appendChildBands(
+  section: DataSectionPlan,
+  parentBandId: string,
+  contextOverrides: Partial<RenderContext>,
+  items: LogicalBandItem[],
+): void {
+  const children = section.childBandsByParentId?.[parentBandId];
+  if (!children?.length) return;
+  for (const childBand of children) {
+    items.push(createBandItem(childBand, contextOverrides));
+  }
+}
+
 function executeDataSection(
   section: DataSectionPlan,
   data: Record<string, Record<string, unknown>[]>,
   items: LogicalBandItem[],
   options: ExecuteBandPlanOptions,
+  parentContext?: { row?: Record<string, unknown>; dataSourceId?: string },
 ): void {
   const dataSourceId = section.dataBand.dataBand?.dataSourceId;
-  const rows = prepareRows(dataSourceId ? data[dataSourceId] ?? [] : [], section, dataSourceId, options);
+  const sourceRows = filterDetailRows(dataSourceId ? data[dataSourceId] ?? [] : [], section, parentContext, options);
+  const rows = prepareRows(sourceRows, section, dataSourceId, options);
+  const scopedRowsByBand = dataSourceId && parentContext?.row ? { [dataSourceId]: rows } : undefined;
 
   if (rows.length === 0) {
+    for (const emptyBand of section.emptyDataBands ?? []) {
+      items.push(createBandItem(emptyBand, {
+        ...runtimeContext(options),
+        dataSourceId,
+        parentRow: parentContext?.row,
+        parentDataSourceId: parentContext?.dataSourceId,
+      }));
+    }
     return;
   }
 
-  section.headers.forEach((band) => items.push(createBandItem(band, { ...runtimeContext(options), dataSourceId })));
-  section.columnHeaders.forEach((band) => items.push(createBandItem(band, { ...runtimeContext(options), dataSourceId })));
+  section.headers.forEach((band) => {
+    const ctx = { ...runtimeContext(options), dataSourceId, parentRow: parentContext?.row, parentDataSourceId: parentContext?.dataSourceId, rowsByBand: scopedRowsByBand };
+    items.push(createBandItem(band, ctx));
+    appendChildBands(section, band.id, ctx, items);
+  });
+  section.columnHeaders.forEach((band) => {
+    const ctx = { ...runtimeContext(options), dataSourceId, parentRow: parentContext?.row, parentDataSourceId: parentContext?.dataSourceId, rowsByBand: scopedRowsByBand };
+    items.push(createBandItem(band, ctx));
+    appendChildBands(section, band.id, ctx, items);
+  });
   const repeatOnPageBreakBefore = repeatableSectionBands(section);
 
   if (section.groupPairs.length > 0) {
-    executeGroupedRows(section, rows, dataSourceId, items, repeatOnPageBreakBefore, options);
+    executeGroupedRows(section, rows, dataSourceId, items, repeatOnPageBreakBefore, options, data, parentContext);
   } else {
     rows.forEach((row, rowIndex) => {
-      items.push(createSectionBandItem(section.dataBand, { ...runtimeContext(options), row, rowIndex, dataSourceId }, repeatOnPageBreakBefore));
+      const rowCtx: Partial<RenderContext> = {
+        ...runtimeContext(options),
+        row,
+        rowIndex,
+        line: rowIndex + 1,
+        lineThrough: rowIndex + 1,
+        groupLine: rowIndex + 1,
+        dataSourceId,
+        parentRow: parentContext?.row,
+        parentDataSourceId: parentContext?.dataSourceId,
+        rowsByBand: scopedRowsByBand,
+      };
+      items.push(createSectionBandItem(section.dataBand, rowCtx, repeatOnPageBreakBefore));
+      appendChildBands(section, section.dataBand.id, rowCtx, items);
+      for (const detailSection of section.detailSections ?? []) {
+        executeDataSection(detailSection, data, items, options, { row, dataSourceId });
+      }
     });
   }
 
-  section.columnFooters.forEach((band) => items.push(createBandItem(band, { ...runtimeContext(options), dataSourceId })));
-  section.footers.forEach((band) => items.push(createBandItem(band, { ...runtimeContext(options), dataSourceId })));
+  section.columnFooters.forEach((band) => {
+    const ctx = { ...runtimeContext(options), dataSourceId, parentRow: parentContext?.row, parentDataSourceId: parentContext?.dataSourceId, rowsByBand: scopedRowsByBand };
+    items.push(createBandItem(band, ctx));
+    appendChildBands(section, band.id, ctx, items);
+  });
+  section.footers.forEach((band) => {
+    const ctx = { ...runtimeContext(options), dataSourceId, parentRow: parentContext?.row, parentDataSourceId: parentContext?.dataSourceId, rowsByBand: scopedRowsByBand };
+    items.push(createBandItem(band, ctx));
+    appendChildBands(section, band.id, ctx, items);
+  });
 }
 
 function executeGroupedRows(
@@ -66,9 +142,12 @@ function executeGroupedRows(
   items: LogicalBandItem[],
   repeatOnPageBreakBefore: Band[],
   options: ExecuteBandPlanOptions,
+  data: Record<string, Record<string, unknown>[]>,
+  parentContext?: { row?: Record<string, unknown>; dataSourceId?: string },
 ): void {
   const groupedRows = sortRowsForGroups(section, rows, dataSourceId, options);
-  executeGroupDepth(section, groupedRows, dataSourceId, items, 0, {}, repeatOnPageBreakBefore, options);
+  const counter = { lineThrough: 0 };
+  executeGroupDepth(section, groupedRows, dataSourceId, items, 0, {}, repeatOnPageBreakBefore, options, data, parentContext, counter);
 }
 
 function executeGroupDepth(
@@ -80,11 +159,31 @@ function executeGroupDepth(
   parentGroupValues: Record<string, unknown>,
   repeatOnPageBreakBefore: Band[],
   options: ExecuteBandPlanOptions,
+  data: Record<string, Record<string, unknown>[]>,
+  parentContext: { row?: Record<string, unknown>; dataSourceId?: string } | undefined,
+  counter: { lineThrough: number },
 ): void {
   const pair = section.groupPairs[depth];
   if (!pair) {
-    rows.forEach(({ row, rowIndex }) => {
-      items.push(createSectionBandItem(section.dataBand, { ...runtimeContext(options), row, rowIndex, dataSourceId, groupValues: parentGroupValues }, repeatOnPageBreakBefore));
+    rows.forEach(({ row, rowIndex }, idxInGroup) => {
+      counter.lineThrough += 1;
+      const rowCtx: Partial<RenderContext> = {
+        ...runtimeContext(options),
+        row,
+        rowIndex,
+        line: idxInGroup + 1,
+        lineThrough: counter.lineThrough,
+        groupLine: idxInGroup + 1,
+        dataSourceId,
+        parentRow: parentContext?.row,
+        parentDataSourceId: parentContext?.dataSourceId,
+        groupValues: parentGroupValues,
+      };
+      items.push(createSectionBandItem(section.dataBand, rowCtx, repeatOnPageBreakBefore));
+      appendChildBands(section, section.dataBand.id, rowCtx, items);
+      for (const detailSection of section.detailSections ?? []) {
+        executeDataSection(detailSection, data, items, options, { row, dataSourceId });
+      }
     });
     return;
   }
@@ -100,7 +199,7 @@ function executeGroupDepth(
     const groupValues = { ...parentGroupValues, [groupValueKey(pair.header)]: currentKey };
     const rowsByBand = dataSourceId ? { [dataSourceId]: currentGroupRows.map(item => item.row) } : undefined;
     items.push(createBandItem(pair.header, { ...runtimeContext(options), row: currentGroupRows[0].row, rowIndex: currentGroupRows[0].rowIndex, dataSourceId, groupValues, rowsByBand }));
-    executeGroupDepth(section, currentGroupRows, dataSourceId, items, depth + 1, groupValues, repeatOnPageBreakBefore, options);
+    executeGroupDepth(section, currentGroupRows, dataSourceId, items, depth + 1, groupValues, repeatOnPageBreakBefore, options, data, parentContext, counter);
     if (pair.footer) {
       const last = currentGroupRows[currentGroupRows.length - 1];
       items.push(createBandItem(pair.footer, { ...runtimeContext(options), row: last.row, rowIndex: last.rowIndex, dataSourceId, groupValues, rowsByBand }));

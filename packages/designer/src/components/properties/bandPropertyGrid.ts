@@ -3,6 +3,7 @@ import { isRepeatOnEveryPageBandType } from '@report-designer/core';
 import { formatUnitValue, getUnitStep, parseUnitValue } from '../../page-settings';
 import type { ExpressionCatalogExtensions } from '../../expression/expression-catalog';
 import { createArrayPathOptions, getFieldsForPath } from '../../data-source-paths';
+import { getBandDisplayName } from '../../report-structure';
 import { buildEventEditorDataContext } from '../events/event-editor-utils';
 import { openEventEditorDialog } from '../events/eventEditorDialog';
 import { openExpressionEditorDialog } from '../expressionEditorDialog';
@@ -25,6 +26,8 @@ export function renderBandPropertyGrid(
   expressionExtensions?: ExpressionCatalogExtensions,
 ): HTMLDivElement {
   const t = ctx.t;
+  const isEn = ctx.getLocale() === 'en-US';
+  const lbl = (zh: string, en: string) => (isEn ? en : zh);
   const st = ctx.store.getState();
   const page = st.template.pages.find(p => p.id === st.currentPageId) ?? st.template.pages[0];
   const band = page?.bands.find(b => b.id === st.selectedBandId);
@@ -57,13 +60,9 @@ export function renderBandPropertyGrid(
     ...band.behavior,
   };
 
+  // Command-backed update so all Band edits are Undoable/Redoable
   const updateBand = (updates: Partial<Band>) => {
-    ctx.store.getState().updateTemplate(current => ({
-      ...current,
-      pages: current.pages.map(item => (item.id === page.id
-        ? { ...item, bands: item.bands.map(b => (b.id === band.id ? { ...b, ...updates } : b)) }
-        : item)),
-    }));
+    ctx.store.getState().updateBand(page.id, band.id, updates);
   };
 
   const updateBehavior = (updates: Partial<typeof behavior>) => updateBand({ behavior: { ...behavior, ...updates } });
@@ -130,7 +129,115 @@ export function renderBandPropertyGrid(
         }),
       ),
     );
+
+    // Master-Detail Binding
+    const otherDataBands = page.bands
+      .filter(b => b.id !== band.id && (b.type === 'data' || b.type === 'hierarchicalData'))
+      .map((b, idx) => ({ value: b.id, label: getBandDisplayName(b, idx + 1) }));
+    if (otherDataBands.length > 0 || band.dataBand?.masterBandId) {
+      dataForm.appendChild(
+        createFormItem(
+          lbl('主数据带', 'Master Band'),
+          createSelect({
+            ariaLabel: lbl('主数据带', 'Master Band'),
+            value: band.dataBand?.masterBandId || undefined,
+            allowClear: true,
+            placeholder: lbl('无（独立数据带）', 'None (Independent)'),
+            options: otherDataBands,
+            onChange: masterBandId => updateDataBand(db => ({ ...db, masterBandId: masterBandId || undefined })),
+          }),
+        ),
+      );
+    }
+
+    const relations = st.template.relations ?? [];
+    if (relations.length > 0 || band.dataBand?.relationId) {
+      dataForm.appendChild(
+        createFormItem(
+          lbl('主从关系', 'Data Relation'),
+          createSelect({
+            ariaLabel: lbl('主从关系', 'Data Relation'),
+            value: band.dataBand?.relationId || undefined,
+            allowClear: true,
+            placeholder: lbl('无', 'None'),
+            options: relations.map(r => ({
+              value: r.id,
+              label: r.name || `${r.parentDataSourceId}.${r.parentField} → ${r.childDataSourceId}.${r.childField}`,
+            })),
+            onChange: relationId => updateDataBand(db => ({ ...db, relationId: relationId || undefined })),
+          }),
+        ),
+      );
+    }
+
     dataForm.appendChild(expressionField(t('bandProperties.filter'), band.dataBand?.filterExpression ?? '', filterExpression => updateDataBand(db => ({ ...db, filterExpression: filterExpression || undefined }))));
+
+    // Sort Rules Editor
+    const sortRules: NonNullable<DataBandOptions['sort']> = band.dataBand?.sort ?? [];
+    const sortListWrap = h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } });
+    sortRules.forEach((rule, idx) => {
+      const rowEl = h('div', { style: { display: 'flex', gap: 4, alignItems: 'center' } });
+      const fieldSelect = dataFields.length > 0
+        ? createSelect<string>({
+            ariaLabel: lbl('排序字段', 'Sort Field'),
+            value: rule.field || undefined,
+            options: dataFields.map(f => ({ value: f.name, label: f.label || f.name })),
+            style: { flex: '1', minWidth: 0 },
+            onChange: field => {
+              if (!field) return;
+              const next = sortRules.map((item, i) => (i === idx ? { ...item, field } : item));
+              updateDataBand(db => ({ ...db, sort: next }));
+            },
+          })
+        : createInput({
+            ariaLabel: lbl('排序字段', 'Sort Field'),
+            value: rule.field,
+            placeholder: lbl('字段名', 'Field'),
+            style: { flex: '1', minWidth: 0 },
+            onChange: field => {
+              const next = sortRules.map((item, i) => (i === idx ? { ...item, field } : item));
+              updateDataBand(db => ({ ...db, sort: next }));
+            },
+          });
+      const dirSelect = createSelect<'asc' | 'desc'>({
+        ariaLabel: lbl('排序方向', 'Sort Direction'),
+        value: rule.direction,
+        searchable: false,
+        style: { width: 66 },
+        options: [
+          { value: 'asc', label: lbl('升序', 'ASC') },
+          { value: 'desc', label: lbl('降序', 'DESC') },
+        ],
+        onChange: direction => {
+          if (!direction) return;
+          const next = sortRules.map((item, i) => (i === idx ? { ...item, direction } : item));
+          updateDataBand(db => ({ ...db, sort: next }));
+        },
+      });
+      const delBtn = createButton({
+        icon: 'close',
+        ariaLabel: lbl('删除排序规则', 'Remove Sort'),
+        onClick: () => {
+          const next = sortRules.filter((_, i) => i !== idx);
+          updateDataBand(db => ({ ...db, sort: next.length > 0 ? next : undefined }));
+        },
+      });
+      rowEl.append(fieldSelect, dirSelect, delBtn);
+      sortListWrap.appendChild(rowEl);
+    });
+    sortListWrap.appendChild(
+      createButton({
+        label: lbl('添加排序规则', 'Add Sort Rule'),
+        icon: 'plus',
+        block: true,
+        onClick: () => {
+          const defaultField = dataFields[0]?.name ?? 'name';
+          updateDataBand(db => ({ ...db, sort: [...(db.sort ?? []), { field: defaultField, direction: 'asc' }] }));
+        },
+      }),
+    );
+    dataForm.appendChild(createFormItem(lbl('排序规则', 'Sort Rules'), sortListWrap, { vertical: true }));
+
     dataForm.appendChild(
       createFormItem(
         t('dataBand.oddRowBackgroundColor'),
@@ -176,6 +283,27 @@ export function renderBandPropertyGrid(
         }),
       ),
     );
+    if ((band.dataBand?.columns?.count ?? 1) > 1) {
+      dataForm.appendChild(
+        createFormItem(
+          lbl('分栏方向', 'Column Direction'),
+          createSelect<'acrossThenDown' | 'downThenAcross'>({
+            ariaLabel: lbl('分栏方向', 'Column Direction'),
+            value: band.dataBand?.columns?.direction ?? 'acrossThenDown',
+            searchable: false,
+            options: [
+              { value: 'acrossThenDown', label: lbl('先横后纵', 'Across then Down') },
+              { value: 'downThenAcross', label: lbl('先纵后横', 'Down then Across') },
+            ],
+            onChange: direction => {
+              if (!direction) return;
+              updateDataBand(db => ({ ...db, columns: { ...(db.columns ?? { count: 2, gap: 0, direction }), direction } }));
+            },
+          }),
+        ),
+      );
+    }
+
     if (isHierarchical) {
       dataForm.appendChild(
         createFormItem(

@@ -5,6 +5,8 @@ import { clothingOrderGroupedSizeData, clothingOrderGroupedSizeTemplate } from '
 import { conditionalFormatShowcaseData, conditionalFormatShowcaseTemplate } from './conditional-format-showcase';
 import { componentShowcaseTemplate } from './component-showcase';
 import { contractTermsData, contractTermsTemplate } from './contract-terms';
+import { crosstabKpiDashboardData, crosstabKpiDashboardTemplate } from './crosstab-kpi-dashboard';
+import { masterDetailOrdersData, masterDetailOrdersTemplate } from './master-detail-orders';
 import { memberConsumptionData, memberConsumptionTemplate } from './member-consumption';
 import { orgHierarchyData, orgHierarchyTemplate } from './org-hierarchy';
 import { performanceContractData, performanceContractTemplate } from './performance-contract';
@@ -65,7 +67,7 @@ export const sampleGroups = [
   },
   {
     label: '高级特性',
-    samples: ['orgHierarchy', 'memberConsumption', 'conditionalFormatShowcase', 'tableWrapShowcase'],
+    samples: ['crosstabKpiDashboard', 'masterDetailOrders', 'orgHierarchy', 'memberConsumption', 'conditionalFormatShowcase', 'tableWrapShowcase'],
   },
   {
     label: '图表与综合',
@@ -83,6 +85,8 @@ const sampleReportMap: Record<string, SampleReport> = {
   clothingOrderGroupedSize: { key: 'clothingOrderGroupedSize', label: '服装订单分组尺码打印', template: clothingOrderGroupedSizeTemplate, data: clothingOrderGroupedSizeData },
   productHangTags: { key: 'productHangTags', label: '商品吊牌批量打印', template: productHangTagsTemplate, data: productHangTagsData },
   orgHierarchy: { key: 'orgHierarchy', label: '组织架构树', template: orgHierarchyTemplate, data: orgHierarchyData },
+  crosstabKpiDashboard: { key: 'crosstabKpiDashboard', label: '交叉透视与绩效看板', template: crosstabKpiDashboardTemplate, data: crosstabKpiDashboardData },
+  masterDetailOrders: { key: 'masterDetailOrders', label: '主从订单明细（含重复值合并）', template: masterDetailOrdersTemplate, data: masterDetailOrdersData },
   memberConsumption: { key: 'memberConsumption', label: '会员消费明细', template: memberConsumptionTemplate, data: memberConsumptionData },
   businessDashboard: { key: 'businessDashboard', label: '经营分析看板', template: businessDashboardTemplate, data: { salesAnalytics: salesAnalyticsData } },
   contractTerms: { key: 'contractTerms', label: '合同条款与长文本', template: contractTermsTemplate, data: contractTermsData },
@@ -115,6 +119,10 @@ export {
   conditionalFormatShowcaseTemplate,
   contractTermsData,
   contractTermsTemplate,
+  crosstabKpiDashboardData,
+  crosstabKpiDashboardTemplate,
+  masterDetailOrdersData,
+  masterDetailOrdersTemplate,
   memberConsumptionData,
   memberConsumptionTemplate,
   orgHierarchyData,

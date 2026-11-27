@@ -21,14 +21,21 @@ export interface DataSectionPlan {
   columnHeaders: Band[];
   columnFooters: Band[];
   footers: Band[];
+  emptyDataBands?: Band[];
+  childBandsByParentId?: Record<string, Band[]>;
+  detailSections?: DataSectionPlan[];
 }
 
 export interface RenderContext {
   row?: Record<string, unknown>;
   rowIndex: number;
+  line?: number;
+  lineThrough?: number;
+  groupLine?: number;
   dataSourceId?: string;
   groupValues: Record<string, unknown>;
   parentRow?: Record<string, unknown>;
+  parentDataSourceId?: string;
   rowsByBand?: Record<string, Record<string, unknown>[]>;
   parameters?: Record<string, unknown>;
   expressionVariables?: Record<string, unknown>;

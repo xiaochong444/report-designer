@@ -4,16 +4,22 @@ import type {
   BandType,
   BorderConfig,
   BandEventName,
+  CalculatedColumn,
   ComponentEventName,
+  ComponentType,
   ConditionalFormat,
+  DataRelation,
   EventMap,
   EventScript,
+  FontConfig,
   PageEventName,
   Page,
   ReportComponent,
   ReportEventName,
+  ReportParameter,
   ReportStyle,
   ReportTemplate,
+  ReportVariable,
   TableCell,
   TableComponent,
   TextComponent,
@@ -94,10 +100,31 @@ export interface PendingEventEditorTarget extends DesignerEventNavigationTarget 
   requestId: number;
 }
 
+export type PropertyGridMode = 'categorized' | 'alphabetical';
+export type PropertyGridLevel = 'basic' | 'standard' | 'professional';
+export type DesignerTheme = 'light' | 'dark' | 'office-blue';
+
+export interface FormatPainterPayload {
+  font?: FontConfig;
+  backgroundColor?: string;
+  border?: BorderConfig;
+  textAlign?: 'left' | 'center' | 'right';
+  verticalAlign?: 'top' | 'middle' | 'bottom';
+}
+
 export interface DesignerState {
   template: ReportTemplate;
   currentPageId: string;
   mode: 'design' | 'preview';
+  gridVisible: boolean;
+  gridSizeMm: number;
+  snapToGrid: boolean;
+  pendingComponentType: ComponentType | null;
+  formatPainterStyle: FormatPainterPayload | null;
+  propertyGridMode: PropertyGridMode;
+  propertyGridLevel: PropertyGridLevel;
+  propertyGridSearch: string;
+  designerTheme: DesignerTheme;
   textStyleLibraryOpen: boolean;
   conditionalFormatLibraryOpen: boolean;
   selectedComponentIds: string[];
@@ -215,12 +242,38 @@ export interface DesignerState {
 
   // Band management
   addBand: (pageId: string, band: Omit<Band, 'id'>) => void;
+  updateBand: (pageId: string, bandId: string, updates: Partial<Band>) => void;
   deleteBand: (pageId: string, bandId: string) => void;
 
   // Page management
   addPage: () => void;
+  duplicatePage: (pageId: string) => void;
+  renamePage: (pageId: string, name: string) => void;
   deletePage: (pageId: string) => void;
   setPageSettings: (pageId: string, settings: Partial<Page>) => void;
+
+  // Systematic Designer UX & Dictionary actions
+  setGridVisible: (visible: boolean) => void;
+  setGridSizeMm: (sizeMm: number) => void;
+  setSnapToGrid: (snap: boolean) => void;
+  beginComponentInsert: (type: ComponentType) => void;
+  cancelComponentInsert: () => void;
+  copyFormatPainter: () => void;
+  applyFormatPainter: () => void;
+  clearFormatPainter: () => void;
+  setPropertyGridMode: (mode: PropertyGridMode) => void;
+  setPropertyGridLevel: (level: PropertyGridLevel) => void;
+  setPropertyGridSearch: (query: string) => void;
+  setDesignerTheme: (theme: DesignerTheme) => void;
+  updateSelectedComponentsBatch: (updates: Record<string, any>) => void;
+  upsertParameter: (param: ReportParameter) => void;
+  deleteParameter: (paramId: string) => void;
+  upsertVariable: (variable: ReportVariable) => void;
+  deleteVariable: (variableId: string) => void;
+  upsertRelation: (relation: DataRelation) => void;
+  deleteRelation: (relationId: string) => void;
+  upsertCalculatedColumn: (dataSourceId: string, column: CalculatedColumn) => void;
+  deleteCalculatedColumn: (dataSourceId: string, columnId: string) => void;
 
   // Font / text helpers (for toolbar)
   setFontFamily: (family: string) => void;
@@ -243,6 +296,7 @@ const INSERT_BAND_COMMAND = 'insert-band';
 const DELETE_BAND_COMMAND = 'delete-band';
 const MOVE_BAND_COMMAND = 'move-band';
 const MOVE_COMPONENT_TO_BAND_COMMAND = 'move-component-to-band';
+const TEMPLATE_SNAPSHOT_COMMAND = 'template-snapshot';
 
 const DEFAULT_BAND_HEIGHTS: Record<BandType, number> = {
   reportTitle: 40,
@@ -257,8 +311,18 @@ const DEFAULT_BAND_HEIGHTS: Record<BandType, number> = {
   groupFooter: 25,
   data: 20,
   hierarchicalData: 20,
+  child: 14,
+  emptyData: 16,
   overlay: 20,
 };
+
+if (!CommandDispatcher.isAllowed(TEMPLATE_SNAPSHOT_COMMAND)) {
+  registerCommand(
+    TEMPLATE_SNAPSHOT_COMMAND,
+    (_state, payload) => payload.next as ReportTemplate,
+    (_state, payload) => payload.previous as ReportTemplate,
+  );
+}
 
 if (!CommandDispatcher.isAllowed(UPDATE_COMPONENTS_COMMAND)) {
   registerCommand(
@@ -503,10 +567,34 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
     ...((comp as any).font ?? {}),
   });
 
+  const commitTemplate = (nextTemplate: ReportTemplate, extraState: Partial<DesignerState> = {}) => {
+    const { template, dispatcher } = get();
+    if (nextTemplate === template) {
+      if (Object.keys(extraState).length > 0) set(extraState);
+      return;
+    }
+    const executed = dispatcher.execute(template, {
+      type: TEMPLATE_SNAPSHOT_COMMAND,
+      payload: { previous: template, next: nextTemplate },
+      execute: () => nextTemplate,
+      undo: () => template,
+    });
+    set({ template: executed, ...extraState });
+  };
+
   return {
     template: seedTemplate,
     currentPageId: seedTemplate.pages[0]?.id || '',
     mode: 'design',
+    gridVisible: true,
+    gridSizeMm: 5,
+    snapToGrid: true,
+    pendingComponentType: null,
+    formatPainterStyle: null,
+    propertyGridMode: 'categorized',
+    propertyGridLevel: 'standard',
+    propertyGridSearch: '',
+    designerTheme: 'light',
     textStyleLibraryOpen: false,
   conditionalFormatLibraryOpen: false,
   selectedComponentIds: [],
@@ -533,6 +621,9 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       selectedComponentIds: [],
       selectedBandId: null,
       pendingBandInsertType: null,
+      pendingComponentType: null,
+      formatPainterStyle: null,
+      propertyGridSearch: '',
       selectedTableRow: null,
       selectedTableCell: null,
       tableCellStyleClipboard: null,
@@ -1356,7 +1447,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       }
       return { ...comp, font: { ...base, ...fontUpdates } };
     });
-    set({ template: newTemplate });
+    commitTemplate(newTemplate);
   },
 
   updateSelectedTable: (updates) => {
@@ -1391,7 +1482,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       }
       return applyTextStyleToComponent(comp, style);
     });
-    set({ template: newTemplate });
+    commitTemplate(newTemplate);
   },
 
   unbindSelectedStyle: () => {
@@ -1400,7 +1491,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       if (!canUseTextStyle(comp)) return comp;
       return unbindTextStyleFromComponent(comp, template.styles);
     });
-    set({ template: newTemplate });
+    commitTemplate(newTemplate);
   },
 
   createTextStyle: (style) => {
@@ -1619,7 +1710,23 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
         return { ...p, bands: [...p.bands, newBand] };
       }),
     };
-    set({ template: newTemplate });
+    commitTemplate(newTemplate);
+  },
+
+  updateBand: (pageId, bandId, updates) => {
+    const { template } = get();
+    const newTemplate = {
+      ...template,
+      pages: template.pages.map(p => (
+        p.id !== pageId
+          ? p
+          : {
+              ...p,
+              bands: p.bands.map(b => (b.id === bandId ? { ...b, ...updates } : b)),
+            }
+      )),
+    };
+    commitTemplate(newTemplate);
   },
 
   deleteBand: (pageId, bandId) => {
@@ -1651,24 +1758,65 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
     const pageFooterBand = { ...createBandForInsert([...existingBands, pageHeaderBand, dataBand], 'pageFooter'), height: 20 };
     const newPage: Page = {
       id: `page_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: `Page${template.pages.length + 1}`,
       width: DEFAULT_PAGE_WIDTH,
       height: DEFAULT_PAGE_HEIGHT,
       margins: { top: 10, right: 10, bottom: 10, left: 10 },
       orientation: 'portrait',
       bands: [pageHeaderBand, dataBand, pageFooterBand],
     };
-    set({ template: { ...template, pages: [...template.pages, newPage] }, currentPageId: newPage.id, selectedComponentIds: [] });
+    commitTemplate(
+      { ...template, pages: [...template.pages, newPage] },
+      { currentPageId: newPage.id, selectedComponentIds: [], selectedBandId: null, selectedTableCell: null },
+    );
+  },
+
+  duplicatePage: (pageId) => {
+    const { template } = get();
+    const source = template.pages.find(p => p.id === pageId);
+    if (!source) return;
+    const existingBands = template.pages.flatMap(p => p.bands);
+    const clonedBands: Band[] = [];
+    for (const band of source.bands) {
+      clonedBands.push(cloneBandForInsert([...existingBands, ...clonedBands], band, template));
+    }
+    const copyPage: Page = {
+      ...JSON.parse(JSON.stringify(source)),
+      id: `page_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: `${source.name || 'Page'} Copy`,
+      bands: clonedBands,
+    };
+    const idx = template.pages.findIndex(p => p.id === pageId);
+    const nextPages = [...template.pages.slice(0, idx + 1), copyPage, ...template.pages.slice(idx + 1)];
+    commitTemplate(
+      { ...template, pages: nextPages },
+      { currentPageId: copyPage.id, selectedComponentIds: [], selectedBandId: null, selectedTableCell: null },
+    );
+  },
+
+  renamePage: (pageId, name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const { template } = get();
+    commitTemplate({
+      ...template,
+      pages: template.pages.map(p => (p.id === pageId ? { ...p, name: trimmed } : p)),
+    });
   },
 
   deletePage: (pageId) => {
     const { template, currentPageId } = get();
     if (template.pages.length <= 1) return;
     const newPages = template.pages.filter(p => p.id !== pageId);
-    set({
-      template: { ...template, pages: newPages },
-      currentPageId: currentPageId === pageId ? newPages[0].id : currentPageId,
-      selectedComponentIds: [],
-    });
+    commitTemplate(
+      { ...template, pages: newPages },
+      {
+        currentPageId: currentPageId === pageId ? newPages[0].id : currentPageId,
+        selectedComponentIds: [],
+        selectedBandId: null,
+        selectedTableCell: null,
+      },
+    );
   },
 
   setPageSettings: (pageId, settings) => {
@@ -1680,7 +1828,150 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
         return { ...p, ...settings } as Page;
       }),
     };
-    set({ template: newTemplate });
+    commitTemplate(newTemplate);
+  },
+
+  setGridVisible: (gridVisible) => set({ gridVisible }),
+  setGridSizeMm: (gridSizeMm) => set({ gridSizeMm: Math.max(1, gridSizeMm) }),
+  setSnapToGrid: (snapToGrid) => set({ snapToGrid }),
+  beginComponentInsert: (pendingComponentType) => set({ pendingComponentType, pendingBandInsertType: null }),
+  cancelComponentInsert: () => set({ pendingComponentType: null }),
+  copyFormatPainter: () => {
+    const font = get().getSelectedFont();
+    const backgroundColor = get().getSelectedBackgroundColor() ?? undefined;
+    const textAlign = get().getSelectedTextAlign() ?? undefined;
+    const cellCtx = getSelectedTableCellContext();
+    let border: BorderConfig | undefined = cellCtx?.style.border;
+    let verticalAlign: 'top' | 'middle' | 'bottom' | undefined = cellCtx?.style.verticalAlign;
+    if (!cellCtx) {
+      const { template, currentPageId, selectedComponentIds } = get();
+      const page = template.pages.find(p => p.id === currentPageId);
+      const comp = selectedComponentIds.length === 1
+        ? page?.bands.map(b => findComponentInTree(b.components, selectedComponentIds[0])).find(Boolean)
+        : undefined;
+      border = (comp as any)?.border;
+      verticalAlign = (comp as any)?.verticalAlign;
+    }
+    if (!font && !backgroundColor && !border && !textAlign) return;
+    set({
+      formatPainterStyle: {
+        font: font ? { ...font } : undefined,
+        backgroundColor,
+        border: border ? JSON.parse(JSON.stringify(border)) : undefined,
+        textAlign,
+        verticalAlign,
+      },
+    });
+  },
+  applyFormatPainter: () => {
+    const painter = get().formatPainterStyle;
+    if (!painter) return;
+    if (get().selectedTableCell) {
+      updateSelectedTableCellComponent({
+        ...(painter.font ? { font: { ...painter.font } } : {}),
+        ...(painter.backgroundColor !== undefined ? { backgroundColor: painter.backgroundColor } : {}),
+        ...(painter.border ? { border: JSON.parse(JSON.stringify(painter.border)) } : {}),
+        ...(painter.textAlign ? { textAlign: painter.textAlign } : {}),
+        ...(painter.verticalAlign ? { verticalAlign: painter.verticalAlign } : {}),
+      });
+      set({ formatPainterStyle: null });
+      return;
+    }
+    get().updateSelectedComponentsBatch({
+      ...(painter.font ? { font: { ...painter.font } } : {}),
+      ...(painter.backgroundColor !== undefined ? { backgroundColor: painter.backgroundColor } : {}),
+      ...(painter.border ? { border: JSON.parse(JSON.stringify(painter.border)) } : {}),
+      ...(painter.textAlign ? { textAlign: painter.textAlign } : {}),
+      ...(painter.verticalAlign ? { verticalAlign: painter.verticalAlign } : {}),
+    });
+    set({ formatPainterStyle: null });
+  },
+  clearFormatPainter: () => set({ formatPainterStyle: null }),
+  setPropertyGridMode: (propertyGridMode) => set({ propertyGridMode }),
+  setPropertyGridLevel: (propertyGridLevel) => set({ propertyGridLevel }),
+  setPropertyGridSearch: (propertyGridSearch) => set({ propertyGridSearch }),
+  setDesignerTheme: (designerTheme) => set({ designerTheme }),
+
+  updateSelectedComponentsBatch: (updates) => {
+    const { template, currentPageId, selectedComponentIds } = get();
+    if (selectedComponentIds.length === 0) return;
+    const nextTemplate = mapSelectedComponents(template, currentPageId, selectedComponentIds, comp => {
+      if (isTextComponent(comp)) {
+        return applyLocalTextComponentUpdates(comp, updates);
+      }
+      const next = { ...comp, ...updates } as any;
+      if (updates.font && (comp as any).font) {
+        next.font = { ...(comp as any).font, ...updates.font };
+      }
+      return next;
+    });
+    commitTemplate(nextTemplate);
+  },
+
+  upsertParameter: (param) => {
+    const { template } = get();
+    const list = template.parameters ?? [];
+    const exists = list.some(p => p.id === param.id);
+    const parameters = exists ? list.map(p => (p.id === param.id ? param : p)) : [...list, param];
+    commitTemplate({ ...template, parameters });
+  },
+
+  deleteParameter: (paramId) => {
+    const { template } = get();
+    commitTemplate({ ...template, parameters: (template.parameters ?? []).filter(p => p.id !== paramId) });
+  },
+
+  upsertVariable: (variable) => {
+    const { template } = get();
+    const list = template.variables ?? [];
+    const exists = list.some(v => v.id === variable.id);
+    const variables = exists ? list.map(v => (v.id === variable.id ? variable : v)) : [...list, variable];
+    commitTemplate({ ...template, variables });
+  },
+
+  deleteVariable: (variableId) => {
+    const { template } = get();
+    commitTemplate({ ...template, variables: (template.variables ?? []).filter(v => v.id !== variableId) });
+  },
+
+  upsertRelation: (relation) => {
+    const { template } = get();
+    const list = template.relations ?? [];
+    const exists = list.some(r => r.id === relation.id);
+    const relations = exists ? list.map(r => (r.id === relation.id ? relation : r)) : [...list, relation];
+    commitTemplate({ ...template, relations });
+  },
+
+  deleteRelation: (relationId) => {
+    const { template } = get();
+    commitTemplate({ ...template, relations: (template.relations ?? []).filter(r => r.id !== relationId) });
+  },
+
+  upsertCalculatedColumn: (dataSourceId, column) => {
+    const { template } = get();
+    const hasDs = template.dataSources.some(ds => ds.id === dataSourceId);
+    const dataSources = hasDs
+      ? template.dataSources.map(ds => {
+          if (ds.id !== dataSourceId) return ds;
+          const cols = ds.calculatedColumns ?? [];
+          const exists = cols.some(c => c.id === column.id);
+          return {
+            ...ds,
+            calculatedColumns: exists ? cols.map(c => (c.id === column.id ? column : c)) : [...cols, column],
+          };
+        })
+      : [...template.dataSources, { id: dataSourceId, name: dataSourceId, type: 'json' as const, fields: [], calculatedColumns: [column] }];
+    commitTemplate({ ...template, dataSources });
+  },
+
+  deleteCalculatedColumn: (dataSourceId, columnId) => {
+    const { template } = get();
+    const dataSources = template.dataSources.map(ds => (
+      ds.id === dataSourceId
+        ? { ...ds, calculatedColumns: (ds.calculatedColumns ?? []).filter(c => c.id !== columnId) }
+        : ds
+    ));
+    commitTemplate({ ...template, dataSources });
   },
 
   setFontFamily: (family) => {
@@ -1694,7 +1985,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       }
       return { ...comp, font: { ...defaultFontForComponent(comp), family } };
     });
-    set({ template: newTemplate });
+    commitTemplate(newTemplate);
   },
 
   setFontBold: (bold) => {
@@ -1708,7 +1999,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       }
       return { ...comp, font: { ...defaultFontForComponent(comp), bold } };
     });
-    set({ template: newTemplate });
+    commitTemplate(newTemplate);
   },
 
   setFontSize: (size) => {
@@ -1722,7 +2013,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       }
       return { ...comp, font: { ...defaultFontForComponent(comp), size } };
     });
-    set({ template: newTemplate });
+    commitTemplate(newTemplate);
   },
 
   setFontColor: (color) => {
@@ -1736,7 +2027,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       }
       return { ...comp, font: { ...defaultFontForComponent(comp), color } };
     });
-    set({ template: newTemplate });
+    commitTemplate(newTemplate);
   },
 
   setBackgroundColor: (color) => {
@@ -1755,7 +2046,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       }
       return { ...comp, backgroundColor: color || undefined };
     });
-    set({ template: newTemplate });
+    commitTemplate(newTemplate);
   },
 
   setTextAlign: (align) => {
@@ -1771,7 +2062,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       }
       return { ...comp, textAlign: align };
     });
-    set({ template: newTemplate });
+    commitTemplate(newTemplate);
   },
 
   setBorderAll: (enabled) => {
@@ -1829,7 +2120,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
         border: borderUpdates,
       };
     });
-    set({ template: newTemplate });
+    commitTemplate(newTemplate);
   },
 
   getSelectedFont: () => {

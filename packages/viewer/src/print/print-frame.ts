@@ -1,4 +1,5 @@
-import { buildReportFontCss, DEFAULT_REPORT_FONT_FAMILY, sanitizeRichHtml, type PageBorder, type PageWatermark, type RenderBarcode, type RenderChart, type RenderCheckbox, type RenderComponentBox, type RenderDocument, type RenderLine, type RenderQRCode, type RenderTableCell } from '@report-designer/core';
+import { buildReportFontCss, DEFAULT_REPORT_FONT_FAMILY, sanitizeRichHtml, type PageBorder, type PageWatermark, type RenderBarcode, type RenderChart, type RenderCheckbox, type RenderComponentBox, type RenderCrossTab, type RenderDocument, type RenderGauge, type RenderLine, type RenderQRCode, type RenderSparkline, type RenderTableCell } from '@report-designer/core';
+import { buildGaugeSvgMarkup, buildSparklineSvgMarkup } from '../renderers/visual-widgets';
 import { resolveChartSnapshots } from '../renderers/chart/chart-snapshot';
 import { printableBorderWidthMm } from '../renderers/border-width';
 import { renderDocumentToDom, type RenderedDocumentDom } from '../renderers/dom/renderDocumentView';
@@ -232,6 +233,18 @@ function renderComponentHtml(component: RenderComponentBox, bandX: number, bandY
   if (component.type === 'table' && 'rows' in component && 'columns' in component) {
     return renderTableHtml(component, dataAttribute, style);
   }
+  if (component.type === 'crosstab') {
+    const ct = component as RenderCrossTab;
+    return renderTableHtml({ ...ct, type: 'table', columns: ct.columnWidths.map((width, idx) => ({ id: String(idx), header: '', field: '', width, cellType: 'text' as const })) }, dataAttribute, style);
+  }
+  if (component.type === 'sparkline') {
+    const sp = component as RenderSparkline;
+    return `<div class="rd-print-component rd-print-sparkline" ${dataAttribute} style="${style}overflow:hidden;">${buildSparklineSvgMarkup(sp, sp.width, sp.height)}</div>`;
+  }
+  if (component.type === 'gauge') {
+    const gg = component as RenderGauge;
+    return `<div class="rd-print-component rd-print-gauge" ${dataAttribute} style="${style}overflow:hidden;">${buildGaugeSvgMarkup(gg, gg.width, gg.height)}</div>`;
+  }
   if (component.type === 'chart') {
     const chart = component as RenderChart;
     if (chart.imageDataUrl) {
@@ -284,8 +297,8 @@ function renderTableHtml(component: RenderComponentBox, dataAttribute: string, s
 }
 
 function buildComponentStyle(component: RenderComponentBox, bandX: number, bandY: number): string {
-  const border = component.type === 'table' ? undefined : component.style?.border;
-  const padding = component.type === 'table' ? undefined : component.style?.padding;
+  const border = (component.type === 'table' || component.type === 'crosstab') ? undefined : component.style?.border;
+  const padding = (component.type === 'table' || component.type === 'crosstab') ? undefined : component.style?.padding;
   const declarations = [
     `left:${roundCss(component.x - bandX)}mm`,
     `top:${roundCss(component.y - bandY)}mm`,
@@ -296,6 +309,8 @@ function buildComponentStyle(component: RenderComponentBox, bandX: number, bandY
   ];
 
   if (component.style?.backgroundColor) declarations.push(`background-color:${component.style.backgroundColor}`);
+  if (component.opacity !== undefined) declarations.push(`opacity:${roundCss(component.opacity)}`);
+  if (component.rotation) declarations.push(`transform:rotate(${roundCss(component.rotation)}deg);transform-origin:center center`);
   const borderWidth = border ? printableBorderWidthMm(border.width) : 0;
   if (border?.sides.top) declarations.push(`border-top:${roundCss(borderWidth)}mm ${border.style} ${border.color}`);
   if (border?.sides.right) declarations.push(`border-right:${roundCss(borderWidth)}mm ${border.style} ${border.color}`);

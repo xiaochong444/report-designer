@@ -530,7 +530,7 @@ describe('Phase 4 PDF export', () => {
   });
 
   it('generates standards-based SVG symbols for one-dimensional barcodes and QR codes', () => {
-    expect(BARCODE_FORMATS).toEqual(['CODE128', 'EAN13', 'EAN8', 'UPC', 'CODE39', 'ITF14']);
+    expect(BARCODE_FORMATS).toEqual(['CODE128', 'EAN13', 'EAN8', 'UPC', 'CODE39', 'ITF14', 'CODE93', 'CODABAR', 'GS1_128', 'DATA_MATRIX', 'PDF417']);
     expect(QR_CODE_FORMATS).toEqual(['QR_CODE']);
 
     const barcode = renderCodeSymbolSvg({ type: 'barcode', value: 'ORD-1001', format: 'CODE128', foregroundColor: '#111111' });

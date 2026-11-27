@@ -9,6 +9,7 @@ export { createLeftPanel } from './components/leftPanel';
 export { createDesignerPropertyPanel } from './components/panels/designerPropertyPanel';
 export { openJsonDataSourceDialog } from './components/dialogs/jsonDataSourceDialog';
 export { openPageSetupDialog } from './components/dialogs/pageSetupDialog';
+export { openReportCheckerDialog } from './components/dialogs/reportCheckerDialog';
 export { openExpressionEditorDialog } from './components/expressionEditorDialog';
 export { openEventEditorDialog } from './components/events/eventEditorDialog';
 export { openTextStyleLibraryDialog } from './components/textStyleLibraryDialog';
@@ -19,7 +20,17 @@ export type { DesignerSaveHandler } from './components/template-save';
 export { saveTemplate, saveTemplateAsJson } from './components/template-save';
 export { openTemplate } from './components/template-open';
 export { createDesignerStore, designerStore, useDesignerStore } from './store/designer-store';
-export type { DesignerEventNavigationTarget, DesignerState, DesignerStore, TableCellSelection, TableRowSelection } from './store/designer-store';
+export type {
+  DesignerEventNavigationTarget,
+  DesignerState,
+  DesignerStore,
+  DesignerTheme,
+  FormatPainterPayload,
+  PropertyGridLevel,
+  PropertyGridMode,
+  TableCellSelection,
+  TableRowSelection,
+} from './store/designer-store';
 export { createDesignerI18n, designerMessages, interpolateMessage } from './i18n';
 export type { DesignerI18n, DesignerLocale, DesignerMessageKey } from './i18n';
 export { ensureDesignerStyles, DESIGNER_STYLES_CSS } from './ui/styles';

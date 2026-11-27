@@ -17,7 +17,10 @@ export const COMPONENT_TYPES: ComponentPaletteItem[] = [
   { type: 'richtext', labelKey: 'leftPanel.componentRichText' },
   { type: 'image', labelKey: 'leftPanel.componentImage' },
   { type: 'table', labelKey: 'leftPanel.componentTable' },
+  { type: 'crosstab', labelKey: 'leftPanel.componentCrossTab' },
   { type: 'chart', labelKey: 'leftPanel.componentChart' },
+  { type: 'sparkline', labelKey: 'leftPanel.componentSparkline' },
+  { type: 'gauge', labelKey: 'leftPanel.componentGauge' },
   { type: 'barcode', labelKey: 'leftPanel.componentBarcode' },
   { type: 'qrcode', labelKey: 'leftPanel.componentQRCode' },
   { type: 'checkbox', labelKey: 'leftPanel.componentCheckbox' },
@@ -29,7 +32,7 @@ export const COMPONENT_TYPES: ComponentPaletteItem[] = [
 ];
 
 export const COMPONENT_GROUPS: ComponentPaletteGroup[] = [
-  { key: 'common', labelKey: 'leftPanel.groupCommon', types: ['text', 'richtext', 'image', 'table', 'chart'] },
-  { key: 'data', labelKey: 'leftPanel.groupData', types: ['barcode', 'qrcode', 'checkbox', 'pagenumber', 'datetime'] },
+  { key: 'common', labelKey: 'leftPanel.groupCommon', types: ['text', 'richtext', 'image', 'table', 'crosstab', 'chart'] },
+  { key: 'data', labelKey: 'leftPanel.groupData', types: ['sparkline', 'gauge', 'barcode', 'qrcode', 'checkbox', 'pagenumber', 'datetime'] },
   { key: 'graphics', labelKey: 'leftPanel.groupGraphics', types: ['line', 'shape', 'panel'] },
 ];

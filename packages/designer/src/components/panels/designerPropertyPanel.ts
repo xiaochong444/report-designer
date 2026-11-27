@@ -11,7 +11,9 @@ import {
   type ReportUnit,
 } from '../../page-settings';
 import type { ExpressionCatalogExtensions } from '../../expression/expression-catalog';
+import { getBandDisplayName, getComponentNamePrefix } from '../../report-structure';
 import { normalizeTable, resolveInheritedBorder, resolveTableCellStyle } from '../../table/table-structure';
+import type { PropertyGridLevel, PropertyGridMode } from '../../store/designer-store';
 import { buildEventEditorDataContext } from '../events/event-editor-utils';
 import { openEventEditorDialog } from '../events/eventEditorDialog';
 import { openExpressionEditorDialog } from '../expressionEditorDialog';
@@ -45,6 +47,14 @@ export interface DesignerPropertyPanelInstance {
   destroy: () => void;
 }
 
+const BASIC_ONLY_HIDDEN_SECTIONS = new Set([
+  'events', 'interaction', 'watermark', 'pageBorder', 'format', 'behavior', 'chartTitle', 'chartTheme',
+]);
+
+const STANDARD_HIDDEN_SECTIONS = new Set([
+  'interaction',
+]);
+
 export function createDesignerPropertyPanel(
   ctx: DesignerContext,
   initialOptions: DesignerPropertyPanelOptions = {},
@@ -53,17 +63,194 @@ export function createDesignerPropertyPanel(
   let options = { ...initialOptions };
 
   const openKeys = new Set<string>([
-    'layout', 'text', 'font', 'appearance', 'format', 'image', 'code', 'checkbox', 'table', 'line', 'shape',
-    'chartBasic', 'chartData', 'chartTitle', 'chartTheme',
+    'layout', 'text', 'font', 'appearance', 'format', 'image', 'code', 'checkbox', 'table', 'crosstab', 'sparkline', 'gauge', 'line', 'shape',
+    'chartBasic', 'chartData', 'chartTitle', 'chartTheme', 'interaction',
+    'bulkLayout', 'bulkFont', 'bulkAppearance',
     'basic', 'data', 'group', 'behavior', 'events',
     'cell', 'row', 'page', 'margins', 'watermark', 'pageBorder',
   ]);
 
   const root = h('aside', { className: 'rd-property-grid', attrs: { 'data-testid': 'designer-property-grid' } });
   const titleEl = h('div', { className: 'rd-panel-title' });
+  const inspectorBar = h('div', { className: 'rd-property-inspector-bar', attrs: { 'data-testid': 'property-inspector-bar' } });
+  const objectSelectorHost = h('div', { className: 'rd-property-object-selector-host' });
+  const toolbarRow = h('div', { className: 'rd-property-toolbar', attrs: { 'data-testid': 'property-grid-toolbar' } });
+  const searchHost = h('div', { style: { flex: '1', minWidth: 0 } });
+  const controlsHost = h('div', { className: 'rd-property-toolbar-controls' });
+  toolbarRow.append(searchHost, controlsHost);
+  inspectorBar.append(objectSelectorHost, toolbarRow);
+
   const bodyEl = h('div', { className: 'rd-property-grid-body' });
   root.appendChild(titleEl);
+  root.appendChild(inspectorBar);
   root.appendChild(bodyEl);
+
+  // Persistent search input so typing never loses focus
+  const searchInput = createInput({
+    ariaLabel: '搜索属性',
+    placeholder: '搜索属性...',
+    value: ctx.store.getState().propertyGridSearch ?? '',
+    onInput: val => {
+      ctx.store.getState().setPropertyGridSearch?.(val);
+    },
+  });
+  searchInput.dataset.testid = 'property-search-input';
+  searchHost.appendChild(searchInput);
+
+  const applyPropertyGridFilterAndMode = () => {
+    const st = ctx.store.getState();
+    const query = (st.propertyGridSearch ?? '').trim().toLowerCase();
+    const level = st.propertyGridLevel ?? 'standard';
+    const mode = st.propertyGridMode ?? 'categorized';
+
+    // Remove previous alphabetical container if any
+    bodyEl.querySelector('.rd-property-az-list')?.remove();
+    const collapseList = bodyEl.querySelectorAll<HTMLElement>('.rd-ui-collapse');
+
+    if (mode === 'alphabetical') {
+      const items: Array<{ label: string; node: HTMLElement }> = [];
+      collapseList.forEach(collapse => {
+        collapse.style.display = 'none';
+        collapse.querySelectorAll<HTMLElement>('.rd-ui-form-item').forEach(item => {
+          const labelText = (item.querySelector('.rd-ui-form-label')?.textContent ?? '').trim();
+          if (query && !labelText.toLowerCase().includes(query)) return;
+          items.push({ label: labelText, node: item });
+        });
+      });
+      items.sort((a, b) => a.label.localeCompare(b.label, ctx.getLocale()));
+      const azBox = h('div', { className: 'rd-property-az-list rd-ui-form', attrs: { 'data-testid': 'property-az-list' } });
+      for (const entry of items) {
+        entry.node.style.display = '';
+        azBox.appendChild(entry.node);
+      }
+      if (items.length === 0) {
+        azBox.appendChild(h('div', { className: 'rd-ui-empty', text: ctx.getLocale() === 'en-US' ? 'No matching properties' : '无匹配属性' }));
+      }
+      bodyEl.appendChild(azBox);
+      return;
+    }
+
+    collapseList.forEach(collapse => {
+      collapse.style.display = '';
+      collapse.querySelectorAll<HTMLElement>('.rd-ui-collapse-item').forEach(section => {
+        const key = section.dataset.collapseKey ?? '';
+        // When searching, search across all levels
+        const hiddenByLevel = !query && (
+          (level === 'basic' && BASIC_ONLY_HIDDEN_SECTIONS.has(key))
+          || (level === 'standard' && STANDARD_HIDDEN_SECTIONS.has(key))
+        );
+        if (hiddenByLevel) {
+          section.style.display = 'none';
+          return;
+        }
+        if (!query) {
+          section.style.display = '';
+          section.querySelectorAll<HTMLElement>('.rd-ui-form-item').forEach(row => { row.style.display = ''; });
+          return;
+        }
+        const headerText = (section.querySelector('.rd-ui-collapse-header')?.textContent ?? '').toLowerCase();
+        const rows = Array.from(section.querySelectorAll<HTMLElement>('.rd-ui-form-item'));
+        let anyVisible = headerText.includes(query);
+        if (rows.length > 0) {
+          for (const row of rows) {
+            const text = (row.querySelector('.rd-ui-form-label')?.textContent ?? row.textContent ?? '').toLowerCase();
+            const match = headerText.includes(query) || text.includes(query);
+            row.style.display = match ? '' : 'none';
+            if (match) anyVisible = true;
+          }
+        }
+        section.style.display = anyVisible ? '' : 'none';
+      });
+    });
+  };
+
+  const renderInspectorBar = () => {
+    const isEn = ctx.getLocale() === 'en-US';
+    const st = ctx.store.getState();
+    const page = st.template.pages.find(p => p.id === st.currentPageId) ?? st.template.pages[0];
+
+    searchInput.placeholder = isEn ? 'Search properties...' : '搜索属性...';
+    const currentSearch = st.propertyGridSearch ?? '';
+    if (searchInput.value !== currentSearch) {
+      searchInput.value = currentSearch;
+    }
+
+    // Object selector options
+    const objOptions: Array<{ value: string; label: string }> = [];
+    if (page) {
+      objOptions.push({ value: `page:${page.id}`, label: `📄 ${page.name || (isEn ? 'Page' : '页面')}` });
+      page.bands.forEach((band, idx) => {
+        const bLabel = getBandDisplayName(band, idx + 1);
+        objOptions.push({ value: `band:${band.id}`, label: `▬ ${bLabel}` });
+        for (const comp of band.components) {
+          const cName = comp.name || `${getComponentNamePrefix(comp.type)}${comp.id.slice(0, 4)}`;
+          objOptions.push({ value: `comp:${comp.id}`, label: `  ▪ ${cName} (${comp.type})` });
+        }
+      });
+    }
+
+    const currentObjValue = st.selectedComponentIds.length === 1
+      ? `comp:${st.selectedComponentIds[0]}`
+      : st.selectedBandId
+        ? `band:${st.selectedBandId}`
+        : page
+          ? `page:${page.id}`
+          : undefined;
+
+    objectSelectorHost.textContent = '';
+    const selector = createSelect<string>({
+      ariaLabel: isEn ? 'Selected Object' : '对象选择器',
+      value: currentObjValue,
+      options: objOptions,
+      onChange: val => {
+        if (!val) return;
+        const store = ctx.store.getState();
+        if (val.startsWith('page:')) {
+          store.selectTableCell(null);
+          store.selectComponents([]);
+          store.selectBand(null);
+        } else if (val.startsWith('band:')) {
+          store.selectTableCell(null);
+          store.selectComponents([]);
+          store.selectBand(val.slice(5));
+        } else if (val.startsWith('comp:')) {
+          store.selectTableCell(null);
+          store.selectBand(null);
+          store.selectComponents([val.slice(5)]);
+        }
+      },
+    });
+    selector.dataset.testid = 'property-object-selector';
+    objectSelectorHost.appendChild(selector);
+
+    controlsHost.textContent = '';
+    const modeSeg = createSegmented<PropertyGridMode>({
+      ariaLabel: isEn ? 'Property Order' : '属性排序方式',
+      value: st.propertyGridMode ?? 'categorized',
+      options: [
+        { value: 'categorized', label: isEn ? 'Cat' : '分类' },
+        { value: 'alphabetical', label: 'A-Z' },
+      ],
+      onChange: m => ctx.store.getState().setPropertyGridMode?.(m),
+    });
+    modeSeg.dataset.testid = 'property-mode-toggle';
+
+    const levelSel = createSelect<PropertyGridLevel>({
+      ariaLabel: isEn ? 'Property Level' : '属性级别',
+      value: st.propertyGridLevel ?? 'standard',
+      searchable: false,
+      style: { width: 64 },
+      options: [
+        { value: 'basic', label: isEn ? 'Basic' : '基础' },
+        { value: 'standard', label: isEn ? 'Std' : '标准' },
+        { value: 'professional', label: isEn ? 'Pro' : '专业' },
+      ],
+      onChange: lvl => { if (lvl) ctx.store.getState().setPropertyGridLevel?.(lvl); },
+    });
+    levelSel.dataset.testid = 'property-level-toggle';
+
+    controlsHost.append(modeSeg, levelSel);
+  };
 
   const renderTableCellProps = (): HTMLDivElement => {
     const t = ctx.t;
@@ -332,6 +519,7 @@ export function createDesignerPropertyPanel(
 
   const renderPageProps = (): HTMLDivElement => {
     const t = ctx.t;
+    const isEn = ctx.getLocale() === 'en-US';
     const st = ctx.store.getState();
     const page = st.template.pages.find(p => p.id === st.currentPageId) ?? st.template.pages[0];
     if (!page) return h('div', { className: 'rd-ui-empty', text: t('pageSettings.noPage') });
@@ -396,6 +584,26 @@ export function createDesignerPropertyPanel(
     );
     pageForm.appendChild(createFormItem(t('pageSettings.width'), createNumberInput({ ariaLabel: t('pageSettings.width'), value: formatUnitValue(page.width, unit), step, onChange: v => updatePage({ width: parseUnitValue(v, unit, page.width) }) })));
     pageForm.appendChild(createFormItem(t('pageSettings.height'), createNumberInput({ ariaLabel: t('pageSettings.height'), value: formatUnitValue(page.height, unit), step, onChange: v => updatePage({ height: parseUnitValue(v, unit, page.height) }) })));
+    pageForm.appendChild(
+      createFormItem(
+        isEn ? 'Unlimited Height' : '无限长页 (小票模式)',
+        createSwitch({
+          ariaLabel: isEn ? 'Unlimited Height' : '无限长页',
+          checked: Boolean(page.unlimitedHeight),
+          onChange: unlimitedHeight => updatePage({ unlimitedHeight }),
+        }),
+      ),
+    );
+    pageForm.appendChild(
+      createFormItem(
+        isEn ? 'Two-Pass Render' : '双遍渲染 (Two-Pass)',
+        createSwitch({
+          ariaLabel: isEn ? 'Two-Pass Render' : '双遍渲染',
+          checked: Boolean(st.template.twoPass),
+          onChange: twoPass => ctx.store.getState().updateTemplate(tpl => ({ ...tpl, twoPass })),
+        }),
+      ),
+    );
 
     const marginsForm = h('div', { className: 'rd-ui-form' });
     for (const side of ['top', 'right', 'bottom', 'left'] as Array<keyof Margins>) {
@@ -510,6 +718,8 @@ export function createDesignerPropertyPanel(
     return wrap;
   };
 
+  let lastBodyRenderKey = '';
+
   const render = () => {
     const t = ctx.t;
     const st = ctx.store.getState();
@@ -585,6 +795,16 @@ export function createDesignerPropertyPanel(
             ? t('selection.band')
             : t('pageSettings.title');
 
+    renderInspectorBar();
+
+    // If only search/level/mode changed and we already rendered body, just re-apply view!
+    const structuralKey = `${st.currentPageId}|${st.selectedBandId ?? ''}|${st.selectedComponentIds.join(',')}|${JSON.stringify(st.selectedTableCell)}|${st.reportUnit}|${ctx.getLocale()}|${st.propertyGridMode}`;
+    const isSearchOnly = document.activeElement === searchInput && structuralKey === lastBodyRenderKey;
+    if (isSearchOnly) {
+      applyPropertyGridFilterAndMode();
+      return;
+    }
+
     // Avoid nuking DOM while actively typing inside a text/number input in this panel
     if (bodyEl.contains(document.activeElement)) {
       const activeEl = document.activeElement as HTMLElement | null;
@@ -600,6 +820,7 @@ export function createDesignerPropertyPanel(
       }
     }
 
+    lastBodyRenderKey = structuralKey;
     const previousScrollTop = bodyEl.scrollTop;
     bodyEl.textContent = '';
     if (showTableCell) {
@@ -615,6 +836,7 @@ export function createDesignerPropertyPanel(
       wrap.appendChild(renderComponentPropertyEditor(ctx, openKeys, options.expressionExtensions));
       bodyEl.appendChild(wrap);
     }
+    applyPropertyGridFilterAndMode();
     bodyEl.scrollTop = previousScrollTop;
   };
 

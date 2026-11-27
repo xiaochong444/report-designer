@@ -42,7 +42,7 @@ describe('example sample paper defaults', () => {
       '高级特性',
       '图表与综合',
     ]);
-    expect(sampleReports).toHaveLength(16);
+    expect(sampleReports).toHaveLength(18);
     expect(sampleReports.map(report => report.key)).toEqual([
       'purchaseReceipt',
       'salesOrderPrint',
@@ -53,6 +53,8 @@ describe('example sample paper defaults', () => {
       'clothingOrderDynamicSize',
       'clothingOrderGroupedSize',
       'productHangTags',
+      'crosstabKpiDashboard',
+      'masterDetailOrders',
       'orgHierarchy',
       'memberConsumption',
       'conditionalFormatShowcase',

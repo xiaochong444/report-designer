@@ -1,5 +1,5 @@
 import { type PDFDocument, type PDFPage, type PDFFont } from 'pdf-lib';
-import { DEFAULT_REPORT_FONT_FAMILY, resolveTextInsets, type BorderConfig, type Padding, type RenderBarcode, type RenderChart, type RenderCheckbox, type RenderComponentBox, type RenderImage, type RenderLine, type RenderQRCode, type RenderRichText, type RenderShape, type RenderTable, type RenderTableCell, type RenderText } from '@report-designer/core';
+import { DEFAULT_REPORT_FONT_FAMILY, resolveTextInsets, type BorderConfig, type Padding, type RenderBarcode, type RenderChart, type RenderCheckbox, type RenderComponentBox, type RenderCrossTab, type RenderGauge, type RenderImage, type RenderLine, type RenderQRCode, type RenderRichText, type RenderShape, type RenderSparkline, type RenderTable, type RenderTableCell, type RenderText } from '@report-designer/core';
 import { dataUrlMimeType, dataUrlToUint8Array, MM_TO_PT, parsePdfColor, safePdfText, stripHtmlToPdfText } from './pdf-component-rendering';
 import { printableBorderWidthPt } from '../../renderers/border-width';
 import { wrapTextToLines } from '../../renderers/text-wrap';
@@ -73,7 +73,7 @@ export async function drawRenderComponent(
   const width = component.width * MM_TO_PT;
   const height = component.height * MM_TO_PT;
   const backgroundColor = component.style?.backgroundColor;
-  const border = component.type === 'table' ? undefined : component.style?.border;
+  const border = (component.type === 'table' || component.type === 'crosstab') ? undefined : component.style?.border;
 
   if (backgroundColor && backgroundColor.toLowerCase() !== 'transparent') {
     page.drawRectangle({ x, y, width, height, color: parsePdfColor(backgroundColor) });
@@ -173,7 +173,97 @@ export async function drawRenderComponent(
 
   if (component.type === 'table' && 'rows' in component && 'columns' in component) {
     await drawTable(pdfDoc, page, component as RenderTable, x, y, height, fonts);
+    return;
   }
+
+  if (component.type === 'crosstab') {
+    const ct = component as RenderCrossTab;
+    const asTable: RenderTable = {
+      ...ct,
+      type: 'table',
+      columns: (ct.columnWidths ?? []).map((w, idx) => ({ id: String(idx), header: '', field: '', width: w, cellType: 'text' })),
+    };
+    await drawTable(pdfDoc, page, asTable, x, y, height, fonts);
+    return;
+  }
+
+  if (component.type === 'sparkline') {
+    drawSparklinePdf(page, component as RenderSparkline, x, y, width, height);
+    return;
+  }
+
+  if (component.type === 'gauge') {
+    await drawGaugePdf(pdfDoc, page, component as RenderGauge, x, y, width, height, fonts);
+  }
+}
+
+function drawSparklinePdf(page: PDFPage, sp: RenderSparkline, x: number, y: number, width: number, height: number): void {
+  const vals = sp.values ?? [];
+  if (vals.length === 0) return;
+  const padX = Math.min(4, width * 0.05);
+  const padY = Math.min(4, height * 0.12);
+  const innerW = Math.max(1, width - padX * 2);
+  const innerH = Math.max(1, height - padY * 2);
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const span = max - min || 1;
+  const lineColor = parsePdfColor(sp.lineColor || '#1677ff');
+
+  if (sp.sparklineType === 'bar' || sp.sparklineType === 'winLoss') {
+    const step = innerW / Math.max(1, vals.length);
+    const barW = Math.max(1, step * 0.72);
+    vals.forEach((v, idx) => {
+      const bx = x + padX + idx * step + (step - barW) / 2;
+      const ratio = Math.max(0.08, (v - Math.min(0, min)) / (Math.max(0, max) - Math.min(0, min) || 1));
+      const bh = innerH * ratio;
+      page.drawRectangle({ x: bx, y: y + padY, width: barW, height: bh, color: lineColor });
+    });
+    return;
+  }
+
+  const pts = vals.map((v, idx) => ({
+    x: vals.length === 1 ? x + padX + innerW / 2 : x + padX + (idx / (vals.length - 1)) * innerW,
+    y: y + padY + ((v - min) / span) * innerH,
+  }));
+  for (let i = 1; i < pts.length; i += 1) {
+    page.drawLine({
+      start: pts[i - 1],
+      end: pts[i],
+      thickness: Math.max(0.8, (sp.lineWidth ?? 0.5) * MM_TO_PT),
+      color: lineColor,
+    });
+  }
+}
+
+async function drawGaugePdf(pdfDoc: PDFDocument, page: PDFPage, gg: RenderGauge, x: number, y: number, width: number, height: number, fonts: PdfFontSet): Promise<void> {
+  const min = Number.isFinite(gg.min) ? gg.min : 0;
+  const max = Number.isFinite(gg.max) && gg.max > min ? gg.max : min + 100;
+  const value = Number.isFinite(gg.value) ? gg.value : min;
+  const ratio = Math.max(0, Math.min(1, (value - min) / (max - min)));
+  const activeHex = gg.dangerThreshold !== undefined && value <= gg.dangerThreshold
+    ? '#dc2626'
+    : gg.warningThreshold !== undefined && value <= gg.warningThreshold
+      ? '#f59e0b'
+      : (gg.accentColor || '#1677ff');
+  const pad = Math.min(6, width * 0.08);
+  const trackW = Math.max(4, width - pad * 2);
+  const barH = Math.max(5, Math.min(12, height * 0.24));
+  const barY = y + height * 0.35;
+  page.drawRectangle({ x: x + pad, y: barY, width: trackW, height: barH, color: parsePdfColor(gg.trackColor || '#e2e8f0') });
+  if (ratio > 0) {
+    page.drawRectangle({ x: x + pad, y: barY, width: trackW * ratio, height: barH, color: parsePdfColor(activeHex) });
+  }
+  const valueText = `${Number.isInteger(value) ? value : Math.round(value * 10) / 10}${gg.unit ?? ''}`;
+  await drawPdfText(pdfDoc, page, gg.label ? `${gg.label}: ${valueText}` : valueText, {
+    x: x + pad,
+    y: barY + barH + 5,
+    size: Math.max(8, Math.min(12, height * 0.2)),
+    font: fonts.bold,
+    color: parsePdfColor('#0f172a'),
+    colorCss: '#0f172a',
+    maxWidth: trackW,
+    bold: true,
+  });
 }
 
 function selectPdfFont(fonts: PdfFontSet, style?: PdfFontStyle): PDFFont {

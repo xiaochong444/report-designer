@@ -16,7 +16,23 @@ export type { CssStyleMap, RenderComponentDomOptions } from './renderers/dom/ren
 export { ensureViewerStyles, VIEWER_BASE_CSS } from './styles/inject-styles';
 export { installBrowserTextMetrics } from './renderers/text-metrics';
 export { ensureReportFontsLoaded } from './renderers/font-loading';
-export { exportToPDF, printReport, downloadPDF } from './export';
+export {
+  exportToPDF,
+  exportToExcel,
+  exportToDocx,
+  exportToHtml,
+  exportToCsv,
+  exportToSvg,
+  printReport,
+  downloadPDF,
+  downloadExcel,
+  downloadDocx,
+  downloadHtml,
+  downloadCsv,
+  downloadSvg,
+} from './export';
+export type { ExcelExportOptions } from './export/excel/export-excel';
+export { buildSparklineSvgMarkup, buildGaugeSvgMarkup } from './renderers/visual-widgets';
 export { buildChromePrintRequest, printRenderDocumentWithChromeExtension, sendChromePrintRequest } from './print/chrome-extension-print';
 export { exportRenderDocumentToPDF } from './export/pdf/export-render-document';
 export { buildPrintHtml, printRenderDocument } from './print/print-frame';

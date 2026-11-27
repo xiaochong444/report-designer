@@ -21,10 +21,18 @@ import type {
 } from '../template-model/types';
 import type { EventLogEntry } from '../event-engine/types';
 
+export interface RenderBookmark {
+  title: string;
+  pageNumber: number;
+  y: number;
+  componentId?: string;
+}
+
 export interface RenderDocument {
   pages: RenderPage[];
   fonts?: ReportFont[];
   eventLogs?: EventLogEntry[];
+  bookmarks?: RenderBookmark[];
 }
 
 export interface RenderPage {
@@ -67,6 +75,15 @@ export interface RenderStyle {
   lineHeightMm?: number;
   /** 行盒顶部到文字基线的距离 */
   ascentMm?: number;
+  lineHeight?: number;
+  letterSpacing?: number;
+  shrinkFontToFit?: boolean;
+}
+
+export interface RenderInteraction {
+  sortField?: string;
+  drillDownPageId?: string;
+  drillDownParameters?: Record<string, unknown>;
 }
 
 export interface RenderComponentBase {
@@ -78,6 +95,12 @@ export interface RenderComponentBase {
   height: number;
   style?: RenderStyle;
   overflow?: boolean;
+  rotation?: number;
+  opacity?: number;
+  processingDuplicates?: 'none' | 'merge' | 'hide';
+  sourceComponentId?: string;
+  bookmark?: string;
+  interaction?: RenderInteraction;
 }
 
 export interface RenderContainerBase extends RenderComponentBase {
@@ -190,6 +213,43 @@ export interface RenderTable extends RenderComponentBase {
   showBorder: boolean;
 }
 
+export interface RenderCrossTab extends RenderComponentBase {
+  type: 'crosstab';
+  columnWidths: number[];
+  rows: RenderTableCell[][];
+  rowHeaderCount: number;
+  colHeaderCount: number;
+  showBorder: boolean;
+}
+
+export interface RenderSparkline extends RenderComponentBase {
+  type: 'sparkline';
+  sparklineType: 'line' | 'bar' | 'area' | 'winLoss';
+  values: number[];
+  lineColor?: string;
+  fillColor?: string;
+  highlightMaxColor?: string;
+  highlightMinColor?: string;
+  lineWidth?: number;
+  showPoints?: boolean;
+}
+
+export interface RenderGauge extends RenderComponentBase {
+  type: 'gauge';
+  gaugeType: 'radial' | 'semicircle' | 'linear';
+  value: number;
+  min: number;
+  max: number;
+  target?: number;
+  label?: string;
+  unit?: string;
+  accentColor?: string;
+  trackColor?: string;
+  warningThreshold?: number;
+  dangerThreshold?: number;
+  font?: FontConfig;
+}
+
 export interface RenderPanel extends RenderContainerBase {
   type: 'panel';
 }
@@ -211,6 +271,9 @@ export type RenderComponentBox =
   | RenderBarcode
   | RenderQRCode
   | RenderTable
+  | RenderCrossTab
+  | RenderSparkline
+  | RenderGauge
   | RenderPanel
   | RenderSubreport
   | RenderComponentBase;

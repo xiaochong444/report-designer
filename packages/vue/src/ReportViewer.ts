@@ -27,6 +27,10 @@ export const ReportViewer = defineComponent({
       type: Object as PropType<RenderReportOptions['subreports']>,
       default: undefined,
     },
+    parameters: {
+      type: Object as PropType<Record<string, unknown>>,
+      default: undefined,
+    },
     expressionVariables: {
       type: Object as PropType<RenderReportOptions['expressionVariables']>,
       default: undefined,
@@ -60,6 +64,8 @@ export const ReportViewer = defineComponent({
     'event-log-select': (_entry: EventLogEntry) => true,
     'event-logs-clear': () => true,
     'event-logs-export': (_logs: EventLogEntry[]) => true,
+    'parameters-change': (_params: Record<string, unknown>) => true,
+    'drill-down': (_payload: { pageId?: string; parameters?: Record<string, unknown> }) => true,
     ready: (_instance: ViewerInstance) => true,
   },
   setup(props, { emit, expose }) {
@@ -75,6 +81,7 @@ export const ReportViewer = defineComponent({
         data: props.data,
         className: props.viewerClass,
         subreports: props.subreports,
+        parameters: props.parameters,
         expressionVariables: props.expressionVariables,
         expressionFunctions: props.expressionFunctions,
         printOptions: props.printOptions,
@@ -85,6 +92,8 @@ export const ReportViewer = defineComponent({
         onEventLogSelect: (entry) => emit('event-log-select', entry),
         onEventLogsClear: () => emit('event-logs-clear'),
         onEventLogsExport: (logs) => emit('event-logs-export', logs),
+        onParametersChange: (params) => emit('parameters-change', params),
+        onDrillDown: (payload) => emit('drill-down', payload),
       });
       emit('ready', instance);
     });
@@ -95,6 +104,7 @@ export const ReportViewer = defineComponent({
         props.data,
         props.viewerClass,
         props.subreports,
+        props.parameters,
         props.expressionVariables,
         props.expressionFunctions,
         props.printOptions,
@@ -110,6 +120,7 @@ export const ReportViewer = defineComponent({
           data: props.data,
           className: props.viewerClass,
           subreports: props.subreports,
+          parameters: props.parameters,
           expressionVariables: props.expressionVariables,
           expressionFunctions: props.expressionFunctions,
           printOptions: props.printOptions,
@@ -130,6 +141,7 @@ export const ReportViewer = defineComponent({
       getInstance: () => instance,
       setTemplate: (template: ReportTemplate) => instance?.setTemplate(template),
       setData: (data: unknown) => instance?.setData(data),
+      setParameters: (params: Record<string, unknown>) => instance?.setParameters(params),
       setPage: (page: number) => instance?.setPage(page),
       setZoom: (zoom: number) => instance?.setZoom(zoom),
       setLocale: (locale: ViewerLocale) => instance?.setLocale(locale),
@@ -141,6 +153,8 @@ export const ReportViewer = defineComponent({
         }
       },
       exportPDF: async (filename?: string) => instance?.exportPDF(filename),
+      exportExcel: (filename?: string) => instance?.exportExcel(filename),
+      exportDocx: (filename?: string) => instance?.exportDocx(filename),
       openEventLogs: () => instance?.openEventLogs(),
       closeEventLogs: () => instance?.closeEventLogs(),
     });

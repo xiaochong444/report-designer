@@ -23,6 +23,26 @@ export interface ViewerMessages {
   ownerBand: string;
   ownerComponent: string;
   line: string;
+  exportMore: string;
+  exportExcel: string;
+  exportWord: string;
+  exportHtml: string;
+  exportCsv: string;
+  exportSvg: string;
+  search: string;
+  searchPlaceholder: string;
+  searchPrev: string;
+  searchNext: string;
+  searchNoMatch: string;
+  sidebarToggle: string;
+  thumbnails: string;
+  bookmarks: string;
+  bookmarksEmpty: string;
+  parameters: string;
+  applyParameters: string;
+  resetParameters: string;
+  fitWidth: string;
+  fitPage: string;
 }
 
 export const viewerMessages: Record<ViewerLocale, ViewerMessages> = {
@@ -49,6 +69,26 @@ export const viewerMessages: Record<ViewerLocale, ViewerMessages> = {
     ownerBand: 'Band',
     ownerComponent: 'Component',
     line: 'Line',
+    exportMore: 'Export As',
+    exportExcel: 'Export Excel (.xlsx)',
+    exportWord: 'Export Word (.docx)',
+    exportHtml: 'Export HTML',
+    exportCsv: 'Export CSV',
+    exportSvg: 'Export SVG',
+    search: 'Find in Report',
+    searchPlaceholder: 'Search text...',
+    searchPrev: 'Previous match',
+    searchNext: 'Next match',
+    searchNoMatch: '0 / 0',
+    sidebarToggle: 'Pages & Bookmarks',
+    thumbnails: 'Pages',
+    bookmarks: 'Bookmarks',
+    bookmarksEmpty: 'No bookmarks',
+    parameters: 'Parameters',
+    applyParameters: 'Apply',
+    resetParameters: 'Reset',
+    fitWidth: 'Fit Width',
+    fitPage: 'Fit Page',
   },
   'zh-CN': {
     print: '打印',
@@ -73,6 +113,26 @@ export const viewerMessages: Record<ViewerLocale, ViewerMessages> = {
     ownerBand: '带区',
     ownerComponent: '组件',
     line: '行',
+    exportMore: '更多导出',
+    exportExcel: '导出 Excel (.xlsx)',
+    exportWord: '导出 Word (.docx)',
+    exportHtml: '导出 HTML',
+    exportCsv: '导出 CSV',
+    exportSvg: '导出 SVG',
+    search: '查找文本',
+    searchPlaceholder: '搜索报表内容...',
+    searchPrev: '上一个',
+    searchNext: '下一个',
+    searchNoMatch: '0 / 0',
+    sidebarToggle: '页面与书签',
+    thumbnails: '页面缩略图',
+    bookmarks: '书签目录',
+    bookmarksEmpty: '暂无书签',
+    parameters: '报表参数',
+    applyParameters: '查询',
+    resetParameters: '重置',
+    fitWidth: '适应页宽',
+    fitPage: '适应整页',
   },
 };
 

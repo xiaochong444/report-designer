@@ -1,6 +1,6 @@
 import bwipjs from 'bwip-js';
 
-export const BARCODE_FORMATS = ['CODE128', 'EAN13', 'EAN8', 'UPC', 'CODE39', 'ITF14'] as const;
+export const BARCODE_FORMATS = ['CODE128', 'EAN13', 'EAN8', 'UPC', 'CODE39', 'ITF14', 'CODE93', 'CODABAR', 'GS1_128', 'DATA_MATRIX', 'PDF417'] as const;
 export const QR_CODE_FORMATS = ['QR_CODE'] as const;
 
 export type BarcodeFormat = typeof BARCODE_FORMATS[number];
@@ -41,6 +41,11 @@ const BWIP_BCID: Record<BarcodeFormat | QRCodeFormat, string> = {
   UPC: 'upca',
   CODE39: 'code39',
   ITF14: 'itf14',
+  CODE93: 'code93',
+  CODABAR: 'rationalizedCodabar',
+  GS1_128: 'gs1-128',
+  DATA_MATRIX: 'datamatrix',
+  PDF417: 'pdf417',
   QR_CODE: 'qrcode',
 };
 

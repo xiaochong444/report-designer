@@ -10,7 +10,7 @@ import {
   type TableCell,
   type TableComponent,
 } from '@report-designer/core';
-import { renderCodeSymbolSvg } from '@report-designer/viewer';
+import { buildGaugeSvgMarkup, buildSparklineSvgMarkup, renderCodeSymbolSvg } from '@report-designer/viewer';
 import type { TableCellSelection } from '../../store/designer-store';
 import {
   normalizeTable,
@@ -82,6 +82,9 @@ export function getCompBoxStyle(comp: ReportComponent): Record<string, string | 
     paddingRight: padding?.right ? `${mmToPx(padding.right)}px` : undefined,
     paddingBottom: padding?.bottom ? `${mmToPx(padding.bottom)}px` : undefined,
     paddingLeft: padding?.left ? `${mmToPx(padding.left)}px` : undefined,
+    opacity: comp.opacity !== undefined ? comp.opacity : undefined,
+    transform: comp.rotation ? `rotate(${comp.rotation}deg)` : undefined,
+    transformOrigin: comp.rotation ? 'center center' : undefined,
   };
   if (comp.type === 'text') {
     return {
@@ -91,7 +94,8 @@ export function getCompBoxStyle(comp: ReportComponent): Record<string, string | 
       alignItems: verticalAlignToFlex(anyComp.verticalAlign),
       textAlign: anyComp.textAlign || 'left',
       whiteSpace: 'pre-wrap',
-      lineHeight: '1.2',
+      lineHeight: anyComp.lineHeight ? String(anyComp.lineHeight) : '1.2',
+      letterSpacing: anyComp.letterSpacing ? `${anyComp.letterSpacing}px` : undefined,
     };
   }
   return base;
@@ -228,6 +232,57 @@ export function renderComponentCanvasContent(
       return renderTablePreview(comp as TableComponent, bandId, selectedTableCell, tableEditing);
     case 'chart':
       return renderChartPreview(comp as ChartComponent);
+    case 'crosstab':
+      return renderCrossTabPreview(anyComp);
+    case 'sparkline': {
+      const values = Array.isArray(anyComp.values) && anyComp.values.length > 0
+        ? anyComp.values.map((v: unknown) => Number(v) || 0)
+        : [12, 26, 18, 38, 30, 46];
+      const svgMarkup = buildSparklineSvgMarkup(
+        {
+          sparklineType: anyComp.sparklineType ?? 'line',
+          values,
+          lineColor: anyComp.lineColor ?? '#1677ff',
+          fillColor: anyComp.fillColor,
+          highlightMaxColor: anyComp.highlightMaxColor,
+          highlightMinColor: anyComp.highlightMinColor,
+          lineWidth: anyComp.lineWidth ?? 0.5,
+          showPoints: Boolean(anyComp.showPoints),
+        },
+        comp.width,
+        comp.height,
+      );
+      return h('div', {
+        attrs: { 'data-testid': 'designer-component-sparkline-content' },
+        html: svgMarkup,
+        style: { width: '100%', height: '100%', overflow: 'hidden', background: anyComp.backgroundColor || 'transparent' },
+      });
+    }
+    case 'gauge': {
+      const numericVal = typeof anyComp.value === 'number' ? anyComp.value : (Number(anyComp.value) || 72);
+      const svgMarkup = buildGaugeSvgMarkup(
+        {
+          gaugeType: anyComp.gaugeType ?? 'semicircle',
+          value: numericVal,
+          min: anyComp.min ?? 0,
+          max: anyComp.max ?? 100,
+          target: anyComp.target,
+          label: anyComp.label ?? 'KPI',
+          unit: anyComp.unit ?? '%',
+          accentColor: anyComp.accentColor ?? '#1677ff',
+          trackColor: anyComp.trackColor ?? '#e2e8f0',
+          warningThreshold: anyComp.warningThreshold,
+          dangerThreshold: anyComp.dangerThreshold,
+        },
+        comp.width,
+        comp.height,
+      );
+      return h('div', {
+        attrs: { 'data-testid': 'designer-component-gauge-content' },
+        html: svgMarkup,
+        style: { width: '100%', height: '100%', overflow: 'hidden', background: anyComp.backgroundColor || 'transparent' },
+      });
+    }
     case 'richtext':
       return h('div', {
         attrs: { 'data-testid': 'designer-component-richtext-content' },
@@ -710,6 +765,76 @@ function renderChartPreview(chart: ChartComponent): HTMLDivElement {
 
   root.appendChild(plotHost);
   return root;
+}
+
+function renderCrossTabPreview(ct: any): HTMLDivElement {
+  const rowLabel = ct.rowFields?.[0]?.label || ct.rowFields?.[0]?.field || '行维度';
+  const colLabel = ct.columnFields?.[0]?.label || ct.columnFields?.[0]?.field || '列维度';
+  const sumLabel = ct.summaries?.[0]
+    ? `${String(ct.summaries[0].aggregation || 'sum').toUpperCase()}(${ct.summaries[0].label || ct.summaries[0].field})`
+    : 'SUM(金额)';
+  const corner = ct.cornerText || `${rowLabel} \\ ${colLabel}`;
+  const headerBg = ct.headerBackgroundColor || '#eff6ff';
+  const totalBg = ct.totalBackgroundColor || '#f8fafc';
+  const fontSize = `${(ct.font?.size ?? 9) * 1.25}px`;
+
+  const cellStyle = (bg?: string, bold = false): Record<string, string | number> => ({
+    border: '1px solid #cbd5e1',
+    padding: '2px 4px',
+    fontSize,
+    fontWeight: bold ? '600' : '400',
+    backgroundColor: bg || '#ffffff',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  });
+
+  const table = h('table', {
+    style: {
+      width: '100%',
+      height: '100%',
+      borderCollapse: 'collapse',
+      tableLayout: 'fixed',
+      fontFamily: ct.font?.family || DEFAULT_REPORT_FONT_FAMILY,
+      color: ct.font?.color || '#1e293b',
+    },
+  });
+
+  const rows: Array<Array<{ text: string; bg?: string; bold?: boolean }>> = [
+    [
+      { text: corner, bg: headerBg, bold: true },
+      { text: `${colLabel} A`, bg: headerBg, bold: true },
+      { text: `${colLabel} B`, bg: headerBg, bold: true },
+      ...(ct.showRowTotals !== false ? [{ text: '行合计', bg: totalBg, bold: true }] : []),
+    ],
+    [
+      { text: `${rowLabel} 1`, bg: headerBg, bold: true },
+      { text: sumLabel },
+      { text: sumLabel },
+      ...(ct.showRowTotals !== false ? [{ text: '∑', bg: totalBg, bold: true }] : []),
+    ],
+    ...(ct.showColumnTotals !== false
+      ? [[
+          { text: '列合计', bg: totalBg, bold: true },
+          { text: '∑', bg: totalBg, bold: true },
+          { text: '∑', bg: totalBg, bold: true },
+          ...(ct.showRowTotals !== false ? [{ text: ct.showGrandTotal !== false ? '总计' : '', bg: totalBg, bold: true }] : []),
+        ]]
+      : []),
+  ];
+
+  for (const row of rows) {
+    const tr = h('tr');
+    for (const c of row) {
+      tr.appendChild(h('td', { text: c.text, style: cellStyle(c.bg, c.bold) }));
+    }
+    table.appendChild(tr);
+  }
+
+  return h('div', {
+    attrs: { 'data-testid': 'designer-component-crosstab-content' },
+    style: { width: '100%', height: '100%', overflow: 'hidden', background: ct.backgroundColor || '#ffffff' },
+  }, table);
 }
 
 function tableFontTextDecoration(font?: TableCell['font']): string | undefined {

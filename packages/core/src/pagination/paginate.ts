@@ -1,4 +1,4 @@
-import { buildBandPlan, executeBandPlan } from '../band-planner';
+import { buildBandPlan, buildPageBandPlan, executeBandPlan } from '../band-planner';
 import { expandJsonDataBySources, mergeInferredDataSources } from '../data-dictionary';
 import type { LogicalBandItem, RenderContext } from '../band-planner';
 import { createLayoutEventState, layoutBand } from '../layout-engine/layout-band';
@@ -10,6 +10,7 @@ import { normalizeTemplate } from '../template-model';
 import { evalExpression } from '../expression-engine/evaluator';
 import type { BuiltinFunction } from '../expression-engine/evaluator';
 import { applyPageNumberPass } from './page-number-pass';
+import { applyProcessingDuplicatesPass } from './duplicates-pass';
 import {
   cloneReportTemplate,
   createEventContext,
@@ -159,14 +160,136 @@ export function renderReport(
   return renderReportInternal(template, data, options);
 }
 
+function resolveParametersWithDefaults(
+  template: ReportTemplate,
+  runtimeParams: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = {};
+  for (const param of template.parameters ?? []) {
+    if (param.defaultValue !== undefined) {
+      merged[param.name] = param.defaultValue;
+    }
+  }
+  if (runtimeParams) {
+    Object.assign(merged, runtimeParams);
+  }
+  return merged;
+}
+
+function resolveTemplateVariables(
+  template: ReportTemplate,
+  parameters: Record<string, unknown>,
+  baseVars: Record<string, unknown> | undefined,
+  functions: Record<string, BuiltinFunction> | undefined,
+): Record<string, unknown> {
+  const vars: Record<string, unknown> = { ...parameters, ...(baseVars ?? {}) };
+  for (const v of template.variables ?? []) {
+    if (v.expression && v.expression.trim()) {
+      try {
+        vars[v.name] = evalExpression(
+          v.expression,
+          (_source, field) => (field in vars ? vars[field] : parameters[field]),
+          0,
+          vars,
+          undefined,
+          functions,
+        );
+      } catch {
+        vars[v.name] = v.value;
+      }
+    } else if (v.value !== undefined) {
+      vars[v.name] = v.value;
+    }
+  }
+  return vars;
+}
+
+function enrichCalculatedColumns(
+  template: ReportTemplate,
+  expandedData: Record<string, Record<string, unknown>[]>,
+  variables: Record<string, unknown>,
+  functions: Record<string, BuiltinFunction> | undefined,
+): Record<string, Record<string, unknown>[]> {
+  const hasCalc = (template.dataSources ?? []).some(ds => (ds.calculatedColumns?.length ?? 0) > 0);
+  if (!hasCalc) return expandedData;
+
+  const nextData: Record<string, Record<string, unknown>[]> = { ...expandedData };
+  for (const ds of template.dataSources ?? []) {
+    if (!ds.calculatedColumns?.length) continue;
+    const rows = nextData[ds.id];
+    if (!rows) continue;
+    nextData[ds.id] = rows.map((row, rowIndex) => {
+      const nextRow: Record<string, unknown> = { ...row };
+      for (const col of ds.calculatedColumns!) {
+        if (!col.name || !col.expression?.trim()) continue;
+        try {
+          nextRow[col.name] = evalExpression(
+            col.expression,
+            (_src, field) => (field in nextRow ? nextRow[field] : variables[field]),
+            rowIndex,
+            { ...variables, row: nextRow },
+            undefined,
+            functions,
+          );
+        } catch {
+          nextRow[col.name] = undefined;
+        }
+      }
+      return nextRow;
+    });
+  }
+  return nextData;
+}
+
+function collectDocumentBookmarks(pages: RenderPage[]) {
+  const bookmarks: Array<{ title: string; pageNumber: number; y: number; componentId?: string }> = [];
+  for (const page of pages) {
+    for (const band of page.items) {
+      for (const comp of band.components) {
+        if (comp.bookmark) {
+          bookmarks.push({
+            title: comp.bookmark,
+            pageNumber: page.pageNumber,
+            y: comp.y,
+            componentId: comp.id,
+          });
+        }
+      }
+    }
+  }
+  return bookmarks;
+}
+
 function renderReportInternal(
   template: ReportTemplate,
   data: unknown,
   options: InternalRenderReportOptions,
 ): RenderDocument {
   const normalizedTemplate = normalizeTemplate(mergeInferredDataSources(cloneReportTemplate(template), data));
-  const expandedData = expandJsonDataBySources(data, normalizedTemplate.dataSources);
-  const eventRuntime = createRenderEventRuntime(normalizedTemplate, expandedData, options);
+  const resolvedParameters = resolveParametersWithDefaults(normalizedTemplate, options.parameters);
+  const resolvedVariables = resolveTemplateVariables(
+    normalizedTemplate,
+    resolvedParameters,
+    options.expressionVariables,
+    options.expressionFunctions,
+  );
+  const rawExpandedData = expandJsonDataBySources(data, normalizedTemplate.dataSources);
+  const expandedData = enrichCalculatedColumns(
+    { ...normalizedTemplate, dataSources: [...(template.dataSources ?? []), ...(normalizedTemplate.dataSources ?? [])] },
+    rawExpandedData,
+    resolvedVariables,
+    options.expressionFunctions,
+  );
+  const effectiveOptions: InternalRenderReportOptions = {
+    ...options,
+    parameters: resolvedParameters,
+    expressionVariables: {
+      ...resolvedVariables,
+      IsFirstPass: true,
+      IsSecondPass: false,
+    },
+  };
+  const eventRuntime = createRenderEventRuntime(normalizedTemplate, expandedData, effectiveOptions);
 
   if (!options.suppressEvents) {
     const modeEvent: ReportEventName = eventRuntime.mode === 'preview' ? 'beforePreview' : 'beforePrint';
@@ -183,20 +306,58 @@ function renderReportInternal(
     }
   }
 
-  const templatePage = normalizedTemplate.pages[0];
-  const plan = buildBandPlan(normalizedTemplate);
-  const logicalItems = executeBandPlan(plan, expandedData, {
-    expressionVariables: options.expressionVariables,
-    expressionFunctions: options.expressionFunctions,
-  });
+  const runPass = (passVars: Record<string, unknown>, suppressEventsInPass: boolean): RenderPage[] => {
+    const passOptions: InternalRenderReportOptions = {
+      ...effectiveOptions,
+      expressionVariables: { ...effectiveOptions.expressionVariables, ...passVars },
+      eventRuntime: (options.suppressEvents || suppressEventsInPass) ? undefined : eventRuntime,
+    };
+
+    const allPages: RenderPage[] = [];
+    const templatePages = normalizedTemplate.pages.length > 0 ? normalizedTemplate.pages : [];
+    for (const templatePage of templatePages) {
+      const pagePlan = templatePages.length === 1
+        ? buildBandPlan(normalizedTemplate)
+        : buildPageBandPlan(templatePage.bands);
+      const logicalItems = executeBandPlan(pagePlan, expandedData, {
+        expressionVariables: passOptions.expressionVariables,
+        expressionFunctions: passOptions.expressionFunctions,
+        relations: normalizedTemplate.relations,
+      });
+      const pageResults = paginate(
+        templatePage,
+        pagePlan.pageBands,
+        logicalItems,
+        expandedData,
+        normalizedTemplate.styles,
+        normalizedTemplate.conditionalFormats,
+        passOptions,
+      );
+      allPages.push(...pageResults);
+    }
+    return applyProcessingDuplicatesPass(allPages);
+  };
+
   if (!options.suppressEvents) {
     runReportEvent(normalizedTemplate, 'afterData', eventRuntime);
   }
-  const pages = paginate(templatePage, plan.pageBands, logicalItems, expandedData, normalizedTemplate.styles, normalizedTemplate.conditionalFormats, {
-    ...options,
-    eventRuntime: options.suppressEvents ? undefined : eventRuntime,
+
+  let pages = runPass({ IsFirstPass: true, IsSecondPass: false, TotalPages: 1, TotalPageCount: 1 }, Boolean(normalizedTemplate.twoPass));
+  if (normalizedTemplate.twoPass) {
+    pages = runPass({ IsFirstPass: false, IsSecondPass: true, TotalPages: pages.length, TotalPageCount: pages.length }, false);
+  }
+
+  pages.forEach((page, idx) => {
+    page.pageNumber = idx + 1;
+    page.totalPages = pages.length;
   });
-  const document = applyPageNumberPass({ pages, fonts: normalizedTemplate.fonts, eventLogs: eventRuntime.log.entries });
+
+  const document = applyPageNumberPass({
+    pages,
+    fonts: normalizedTemplate.fonts,
+    eventLogs: eventRuntime.log.entries,
+    bookmarks: collectDocumentBookmarks(pages),
+  });
   if (!options.suppressEvents) {
     runReportEvent(normalizedTemplate, 'afterRender', eventRuntime);
   }
@@ -217,7 +378,10 @@ export function paginate(
   const printableX = templatePage.margins.left;
   const printableWidth = templatePage.width - templatePage.margins.left - templatePage.margins.right;
   const footerHeight = pageBands.pageFooter.reduce((sum, band) => sum + band.height, 0);
-  const pageBottomY = templatePage.height - templatePage.margins.bottom - footerHeight;
+  const isUnlimitedHeight = Boolean(templatePage.unlimitedHeight);
+  const pageBottomY = isUnlimitedHeight
+    ? Number.POSITIVE_INFINITY
+    : templatePage.height - templatePage.margins.bottom - footerHeight;
   const lastPageBandIds = collectLastPageBandIds(templatePage);
   const repeatedGroups: Band[] = [];
   const pageRows = new WeakMap<RenderPage, Record<string, Record<string, unknown>[]>>();
@@ -568,7 +732,11 @@ export function paginate(
       }
     }
 
-    let footerY = templatePage.height - templatePage.margins.bottom - footerHeight;
+    if (isUnlimitedHeight) {
+      const contentBottom = page.items.reduce((maxY, item) => Math.max(maxY, item.y + item.height), templatePage.margins.top);
+      page.height = Math.max(templatePage.height, Math.ceil((contentBottom + footerHeight + templatePage.margins.bottom) * 10) / 10);
+    }
+    let footerY = page.height - templatePage.margins.bottom - footerHeight;
     for (const footer of pageBands.pageFooter) {
       const box = renderFixedBand(footer, createEmptyContext(options, rowsByBand), footerY, pageRows.get(page) ?? {}, templatePage, page.pageNumber, printableX, printableWidth, rowsByBand, styles, conditionalFormats, options);
       if (box) {

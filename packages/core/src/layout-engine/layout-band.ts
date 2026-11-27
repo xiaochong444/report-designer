@@ -5,10 +5,13 @@ import { createEventContext, runEventScript } from '../event-engine';
 import type { EventLogCollector, EventMode, EventRuntimeState, EventExecutionState } from '../event-engine';
 import { applyConditionalFormatsToStyle, evaluateConditionalText } from '../conditional-format';
 import type { RenderBandBox, RenderComponentBox, RenderTable, RenderText } from '../render-document/types';
+import { buildCrossTabRenderBox } from '../crosstab';
 import type {
   Band,
   BarcodeComponent,
   ChartComponent,
+  CrossTabComponent,
+  GaugeComponent,
   CheckboxComponent,
   DateTimeComponent,
   ImageComponent,
@@ -24,6 +27,7 @@ import type {
   ReportStyle,
   RichtextComponent,
   ShapeComponent,
+  SparklineComponent,
   SubreportComponent,
   TableCell,
   TableComponent,
@@ -312,9 +316,20 @@ function layoutComponent(
       return undefined;
     }
     const text = resolveText(effective, options.context, options.rowsByBand ?? {}, options.pageRowsByBand ?? {}, execution);
-    const measured = measureTextBox({ ...effective, ...style, backgroundColor: style.background }, text);
+    let activeFont = { ...(style.font ?? effective.font) };
+    let measured = measureTextBox({ ...effective, ...style, font: activeFont, backgroundColor: style.background }, text);
+    if (textComponent.shrinkFontToFit && measured.overflow && activeFont.size && activeFont.size > 5) {
+      let trialSize = activeFont.size;
+      while (trialSize > 5 && measured.overflow) {
+        trialSize = Math.max(5, Math.round((trialSize - 0.5) * 10) / 10);
+        activeFont = { ...activeFont, size: trialSize };
+        measured = measureTextBox({ ...effective, ...style, font: activeFont, backgroundColor: style.background }, text);
+      }
+    }
+    const bookmark = resolveOptionalString(component.interaction?.bookmarkExpression, options);
     return {
       id: component.id,
+      sourceComponentId: component.id,
       type: 'text',
       x: options.x + component.x,
       y: options.y + component.y,
@@ -322,8 +337,13 @@ function layoutComponent(
       height: measured.height,
       content: text,
       overflow: measured.overflow,
+      rotation: component.rotation,
+      opacity: component.opacity,
+      processingDuplicates: textComponent.processingDuplicates,
+      bookmark,
+      interaction: resolveInteraction(component, options),
       style: {
-        font: style.font ?? effective.font,
+        font: activeFont,
         border: style.border ?? effective.border,
         backgroundColor: style.background ?? effective.backgroundColor,
         textAlign: style.textAlign ?? effective.textAlign,
@@ -332,8 +352,11 @@ function layoutComponent(
         format: style.format ?? effective.format,
         canGrow: style.canGrow ?? effective.canGrow,
         canShrink: style.canShrink ?? effective.canShrink,
-        lineHeightMm: measured.lineHeightMm,
+        lineHeightMm: textComponent.lineHeight ? (measured.lineHeightMm * textComponent.lineHeight / 1.2) : measured.lineHeightMm,
         ascentMm: measured.ascentMm,
+        lineHeight: textComponent.lineHeight,
+        letterSpacing: textComponent.letterSpacing,
+        shrinkFontToFit: textComponent.shrinkFontToFit,
       },
     };
   }
@@ -428,6 +451,89 @@ function layoutComponent(
 
   if (component.type === 'table') {
     return layoutTable(component as TableComponent, options);
+  }
+
+  if (component.type === 'crosstab') {
+    const ct = component as CrossTabComponent;
+    const rows = (ct.dataSourceId ? options.rowsByBand?.[ct.dataSourceId] : undefined)
+      ?? (options.context.dataSourceId ? options.rowsByBand?.[options.context.dataSourceId] : undefined)
+      ?? [];
+    return buildCrossTabRenderBox(ct, rows, options.x + ct.x, options.y + ct.y);
+  }
+
+  if (component.type === 'sparkline') {
+    const sp = component as SparklineComponent;
+    let values: number[] = [];
+    if (Array.isArray(sp.values)) {
+      values = sp.values.map(Number).filter(Number.isFinite);
+    } else if (typeof sp.values === 'string' && sp.values.trim()) {
+      const resolved = resolveTemplateValue(sp.values, options.context, options.rowsByBand ?? {}, options.pageRowsByBand ?? {});
+      if (Array.isArray(resolved)) {
+        values = resolved.map(Number).filter(Number.isFinite);
+      } else {
+        values = String(resolved).split(/[,;s]+/).map(Number).filter(Number.isFinite);
+      }
+    } else if (sp.dataSourceId && sp.valueField) {
+      const srcRows = options.rowsByBand?.[sp.dataSourceId] ?? [];
+      values = srcRows.map(r => Number(r[sp.valueField!])).filter(Number.isFinite);
+    }
+    return {
+      id: sp.id,
+      type: 'sparkline',
+      x: options.x + sp.x,
+      y: options.y + sp.y,
+      width: sp.width,
+      height: sp.height,
+      sparklineType: sp.sparklineType ?? 'line',
+      values,
+      lineColor: sp.lineColor ?? '#1677ff',
+      fillColor: sp.fillColor ?? 'rgba(22, 119, 255, 0.18)',
+      highlightMaxColor: sp.highlightMaxColor ?? '#16a34a',
+      highlightMinColor: sp.highlightMinColor ?? '#dc2626',
+      lineWidth: sp.lineWidth ?? 0.5,
+      showPoints: sp.showPoints ?? false,
+      rotation: sp.rotation,
+      opacity: sp.opacity,
+      style: buildBaseRenderStyle(sp),
+    };
+  }
+
+  if (component.type === 'gauge') {
+    const gg = component as GaugeComponent;
+    const rawVal = typeof gg.value === 'number'
+      ? gg.value
+      : Number(resolveTemplateValue(String(gg.value ?? '0'), options.context, options.rowsByBand ?? {}, options.pageRowsByBand ?? {}));
+    const rawTarget = gg.target === undefined
+      ? undefined
+      : typeof gg.target === 'number'
+        ? gg.target
+        : Number(resolveTemplateValue(String(gg.target), options.context, options.rowsByBand ?? {}, options.pageRowsByBand ?? {}));
+    const labelText = gg.label
+      ? resolveTemplateValue(gg.label, options.context, options.rowsByBand ?? {}, options.pageRowsByBand ?? {})
+      : undefined;
+    return {
+      id: gg.id,
+      type: 'gauge',
+      x: options.x + gg.x,
+      y: options.y + gg.y,
+      width: gg.width,
+      height: gg.height,
+      gaugeType: gg.gaugeType ?? 'semicircle',
+      value: Number.isFinite(rawVal) ? rawVal : 0,
+      min: gg.min ?? 0,
+      max: gg.max ?? 100,
+      target: Number.isFinite(rawTarget as number) ? rawTarget : undefined,
+      label: labelText,
+      unit: gg.unit,
+      accentColor: gg.accentColor ?? '#1677ff',
+      trackColor: gg.trackColor ?? '#e2e8f0',
+      warningThreshold: gg.warningThreshold,
+      dangerThreshold: gg.dangerThreshold,
+      font: gg.font,
+      rotation: gg.rotation,
+      opacity: gg.opacity,
+      style: buildBaseRenderStyle(gg),
+    };
   }
 
   if (component.type === 'line') {
@@ -1653,11 +1759,39 @@ function applyTextConditionalFormats(component: TextComponent, sourceComponent: 
   });
 }
 
+function resolveOptionalString(expr: string | undefined, options: LayoutBandOptions): string | undefined {
+  if (!expr || !expr.trim()) return undefined;
+  const val = resolveTemplateValue(expr, options.context, options.rowsByBand ?? {}, options.pageRowsByBand ?? {});
+  return val ? String(val) : undefined;
+}
+
+function resolveInteraction(component: ReportComponent, options: LayoutBandOptions) {
+  const inter = component.interaction;
+  if (!inter) return undefined;
+  let drillDownParameters: Record<string, unknown> | undefined;
+  if (inter.drillDownParameters) {
+    drillDownParameters = {};
+    for (const [k, expr] of Object.entries(inter.drillDownParameters)) {
+      drillDownParameters[k] = resolveTemplateValue(expr, options.context, options.rowsByBand ?? {}, options.pageRowsByBand ?? {});
+    }
+  }
+  if (!inter.sortField && !inter.drillDownPageId && !drillDownParameters) return undefined;
+  return {
+    sortField: inter.sortField,
+    drillDownPageId: inter.drillDownPageId,
+    drillDownParameters,
+  };
+}
+
 function expressionVariables(context: RenderContext, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     row: context.row,
+    parentRow: context.parentRow,
     groupValues: context.groupValues,
     parameters: context.parameters,
+    Line: context.line ?? (context.rowIndex + 1),
+    LineThrough: context.lineThrough ?? (context.rowIndex + 1),
+    GroupLine: context.groupLine ?? (context.rowIndex + 1),
     ...extra,
     ...(context.expressionVariables ?? {}),
   };
@@ -1668,12 +1802,22 @@ function resolveField(context: RenderContext, source: string, field: string): un
     return context.parameters?.[field];
   }
 
+  if (!source && field === 'Line') return context.line ?? (context.rowIndex + 1);
+  if (!source && field === 'LineThrough') return context.lineThrough ?? (context.rowIndex + 1);
+  if (!source && field === 'GroupLine') return context.groupLine ?? (context.rowIndex + 1);
+
   if (!source && context.parameters && field in context.parameters) {
     return context.parameters[field];
   }
 
   if (source === 'Group' || source === 'Groups') {
     return context.groupValues[field];
+  }
+
+  if (context.parentRow && (source === context.parentDataSourceId || source === 'Parent')) {
+    if (Object.prototype.hasOwnProperty.call(context.parentRow, field)) {
+      return context.parentRow[field];
+    }
   }
 
   const row = context.row ?? {};
@@ -1691,6 +1835,9 @@ function resolveField(context: RenderContext, source: string, field: string): un
   const dottedField = `${source}.${field}`;
   if (Object.prototype.hasOwnProperty.call(row, dottedField)) {
     return row[dottedField];
+  }
+  if (context.parentRow && Object.prototype.hasOwnProperty.call(context.parentRow, field)) {
+    return context.parentRow[field];
   }
   if (Object.prototype.hasOwnProperty.call(context.groupValues, field)) {
     return context.groupValues[field];

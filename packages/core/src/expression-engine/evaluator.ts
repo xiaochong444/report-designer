@@ -357,6 +357,121 @@ reg('DATEDIFF', (args, ctx) => {
   }
 });
 
+// ---- Extended Stimulsoft-Compatible Functions ----
+
+reg('SWITCH', (args) => {
+  if (args.length < 3) return null;
+  const target = args[0];
+  for (let i = 1; i + 1 < args.length; i += 2) {
+    const [a, b] = coerceCompare(target, args[i]);
+    if (a === b) return args[i + 1];
+  }
+  return args.length % 2 === 0 ? args[args.length - 1] : null;
+});
+
+reg('DEFAULT', (args) => {
+  const val = args[0];
+  return val === null || val === undefined || val === '' ? args[1] : val;
+});
+
+reg('IN', (args) => {
+  if (args.length < 2) return false;
+  const target = args[0];
+  for (let i = 1; i < args.length; i += 1) {
+    const [a, b] = coerceCompare(target, args[i]);
+    if (a === b) return true;
+  }
+  return false;
+});
+
+reg('BETWEEN', (args) => {
+  if (args.length < 3) return false;
+  const v = toNumber(args[0]);
+  return v >= toNumber(args[1]) && v <= toNumber(args[2]);
+});
+
+reg('CLAMP', (args) => {
+  const v = toNumber(args[0]);
+  const lo = toNumber(args[1]);
+  const hi = toNumber(args[2]);
+  return Math.max(lo, Math.min(hi, v));
+});
+
+reg('SIGN', (args) => Math.sign(toNumber(args[0])));
+
+reg('MOD', (args) => {
+  const d = toNumber(args[1]);
+  return d === 0 ? null : toNumber(args[0]) % d;
+});
+
+reg('PADLEFT', (args) => toString(args[0]).padStart(Math.max(0, toNumber(args[1])), toString(args[2] ?? ' ')));
+
+reg('PADRIGHT', (args) => toString(args[0]).padEnd(Math.max(0, toNumber(args[1])), toString(args[2] ?? ' ')));
+
+reg('REPEAT', (args) => toString(args[0]).repeat(Math.max(0, Math.min(1000, Math.floor(toNumber(args[1]))))));
+
+reg('SPLIT', (args) => {
+  const parts = toString(args[0]).split(toString(args[1] ?? ','));
+  if (args.length >= 3) {
+    const idx = Math.floor(toNumber(args[2]));
+    return parts[idx] ?? '';
+  }
+  return parts;
+});
+
+reg('REGEXMATCH', (args) => {
+  try {
+    return new RegExp(toString(args[1]), toString(args[2] ?? '')).test(toString(args[0]));
+  } catch {
+    return false;
+  }
+});
+
+reg('REGEXREPLACE', (args) => {
+  try {
+    return toString(args[0]).replace(new RegExp(toString(args[1]), toString(args[3] ?? 'g')), toString(args[2] ?? ''));
+  } catch {
+    return toString(args[0]);
+  }
+});
+
+reg('FORMATNUMBER', (args) => {
+  const num = toNumber(args[0]);
+  const decimals = args.length > 1 ? Math.max(0, Math.min(10, Math.floor(toNumber(args[1])))) : 2;
+  return num.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+});
+
+reg('FORMATPERCENT', (args) => {
+  const num = toNumber(args[0]);
+  const decimals = args.length > 1 ? Math.max(0, Math.min(6, Math.floor(toNumber(args[1])))) : 1;
+  return (num * 100).toFixed(decimals) + '%';
+});
+
+reg('WEEKDAY', (args) => new Date(args[0]).getDay());
+
+reg('QUARTER', (args) => Math.floor(new Date(args[0]).getMonth() / 3) + 1);
+
+reg('HOUR', (args) => new Date(args[0]).getHours());
+
+reg('MINUTE', (args) => new Date(args[0]).getMinutes());
+
+reg('SECOND', (args) => new Date(args[0]).getSeconds());
+
+reg('MEDIAN', (args) => {
+  const flat = args.flat().filter(isNumeric).map(toNumber).sort((a, b) => a - b);
+  if (flat.length === 0) return 0;
+  const mid = Math.floor(flat.length / 2);
+  return flat.length % 2 === 0 ? (flat[mid - 1] + flat[mid]) / 2 : flat[mid];
+});
+
+reg('STDEV', (args) => {
+  const flat = args.flat().filter(isNumeric).map(toNumber);
+  if (flat.length < 2) return 0;
+  const mean = flat.reduce((s, n) => s + n, 0) / flat.length;
+  const variance = flat.reduce((s, n) => s + (n - mean) ** 2, 0) / (flat.length - 1);
+  return Math.sqrt(variance);
+});
+
 // ---- Core Evaluator ----
 
 export function evaluate(node: ASTNode, ctx: EvalContext): any {

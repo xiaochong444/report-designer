@@ -9,8 +9,9 @@ import { createDesignerRibbon } from '../ribbon/designerRibbon';
 import { createDesignerStatusBar } from './designerStatusBar';
 import { openTextStyleLibraryDialog } from '../textStyleLibraryDialog';
 import { openConditionalFormatManager } from '../conditionalFormatManager';
+import { openReportCheckerDialog } from '../dialogs/reportCheckerDialog';
 import { DisposableStore, h, type DesignerContext } from '../../ui/dom';
-import { createButton, type ModalController } from '../../ui/controls';
+import { createButton, openFloatingMenu, type ModalController } from '../../ui/controls';
 
 type DockMode = 'pinned' | 'auto';
 const LEFT_DOCK_STORAGE_KEY = 'rd-designer-left-panel-dock';
@@ -192,8 +193,54 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
     );
 
     quickTitle.textContent = st.template.name || t('shell.untitledReport');
+    root.dataset.theme = st.designerTheme ?? 'light';
 
+    const isEn = ctx.getLocale() === 'en-US';
     quickMeta.textContent = '';
+    quickMeta.appendChild(
+      createButton({
+        testId: 'quick-report-checker',
+        ariaLabel: isEn ? 'Report Checker' : '报表体检',
+        title: isEn ? 'Report Checker' : '报表体检',
+        icon: 'checker',
+        variant: 'text',
+        onClick: () => openReportCheckerDialog(ctx),
+      }),
+    );
+    quickMeta.appendChild(
+      createButton({
+        testId: 'designer-theme-switcher',
+        ariaLabel: isEn ? 'Switch Theme' : '切换主题',
+        title: isEn ? 'Switch Designer Theme' : '切换设计器主题 (浅色 / 暗色 / Office蓝)',
+        icon: 'palette',
+        variant: 'text',
+        onClick: (ev) => {
+          const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+          openFloatingMenu({
+            x: Math.max(8, rect.right - 130),
+            y: rect.bottom + 4,
+            testId: 'designer-theme-menu',
+            items: [
+              {
+                key: 'light',
+                label: `${st.designerTheme === 'light' ? '✓ ' : ''}${isEn ? 'Light' : '浅色默认'}`,
+                onClick: () => ctx.store.getState().setDesignerTheme('light'),
+              },
+              {
+                key: 'office-blue',
+                label: `${st.designerTheme === 'office-blue' ? '✓ ' : ''}${isEn ? 'Office Blue' : 'Office 蓝'}`,
+                onClick: () => ctx.store.getState().setDesignerTheme('office-blue'),
+              },
+              {
+                key: 'dark',
+                label: `${st.designerTheme === 'dark' ? '✓ ' : ''}${isEn ? 'Dark' : '深色夜间'}`,
+                onClick: () => ctx.store.getState().setDesignerTheme('dark'),
+              },
+            ],
+          });
+        },
+      }),
+    );
     quickMeta.appendChild(h('span', { text: t('shell.designerName') }));
     if (options.showClose !== false) {
       quickMeta.appendChild(

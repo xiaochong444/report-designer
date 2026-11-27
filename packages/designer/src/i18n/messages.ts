@@ -154,6 +154,8 @@ export type DesignerMessageKey =
   | 'band.type.groupFooter'
   | 'band.type.data'
   | 'band.type.hierarchicalData'
+  | 'band.type.child'
+  | 'band.type.emptyData'
   | 'band.type.overlay'
   | 'band.description.reportTitle'
   | 'band.description.reportSummary'
@@ -167,6 +169,8 @@ export type DesignerMessageKey =
   | 'band.description.groupFooter'
   | 'band.description.data'
   | 'band.description.hierarchicalData'
+  | 'band.description.child'
+  | 'band.description.emptyData'
   | 'band.description.overlay'
   | 'styleLibrary.title'
   | 'styleLibrary.searchPlaceholder'
@@ -325,6 +329,9 @@ export type DesignerMessageKey =
   | 'leftPanel.componentTable'
   | 'leftPanel.componentCheckbox'
   | 'leftPanel.componentRichText'
+  | 'leftPanel.componentCrossTab'
+  | 'leftPanel.componentSparkline'
+  | 'leftPanel.componentGauge'
   | 'leftPanel.componentPanel'
   | 'leftPanel.componentLine'
   | 'leftPanel.componentShape'
@@ -860,6 +867,8 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'band.type.groupFooter': '分组尾带',
     'band.type.data': '数据带',
     'band.type.hierarchicalData': '层级数据带',
+    'band.type.child': '子带',
+    'band.type.emptyData': '空数据带',
     'band.type.overlay': '覆盖带',
     'band.description.reportTitle': '该带区用于输出报表标题、封面信息及只在报表开头出现的内容。它在报表第一页顶部输出。',
     'band.description.reportSummary': '该带区用于输出报表汇总、总计及结束说明。它在报表所有数据输出完成后输出。',
@@ -873,6 +882,8 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'band.description.groupFooter': '该带区用于输出分组合计和分组结束信息。它会在对应分组数据之后输出。',
     'band.description.data': '该带区用于绑定数据表并逐行输出明细记录。分页、排序和过滤都围绕该带区展开。',
     'band.description.hierarchicalData': '该带区用于从自动推断的数组路径输出树形行，并按子字段展开明细。',
+    'band.description.child': '紧跟在上一带区之后自动输出的子内容带，适合拆分复杂行的附加说明或扩展区。',
+    'band.description.emptyData': '当关联数据带没有数据时自动展示的占位提示带区。',
     'band.description.overlay': '该带区用于输出覆盖层内容，如背景标记、套打参考或页面浮层元素。',
     'styleLibrary.title': '文本样式库',
     'styleLibrary.searchPlaceholder': '搜索样式',
@@ -1031,6 +1042,9 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'leftPanel.componentTable': '表格',
     'leftPanel.componentCheckbox': '复选框',
     'leftPanel.componentRichText': '富文本',
+    'leftPanel.componentCrossTab': '交叉表',
+    'leftPanel.componentSparkline': '迷你图',
+    'leftPanel.componentGauge': '仪表盘',
     'leftPanel.componentPanel': '面板',
     'leftPanel.componentLine': '线条',
     'leftPanel.componentShape': '形状',
@@ -1563,6 +1577,8 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'band.type.groupFooter': 'GroupFooterBand',
     'band.type.data': 'DataBand',
     'band.type.hierarchicalData': 'HierarchicalDataBand',
+    'band.type.child': 'ChildBand',
+    'band.type.emptyData': 'EmptyDataBand',
     'band.type.overlay': 'OverlayBand',
     'band.description.reportTitle': 'Outputs the report title, cover information, and content that appears once at the beginning of the report.',
     'band.description.reportSummary': 'Outputs report summaries, grand totals, and closing notes after all report data has been rendered.',
@@ -1576,6 +1592,8 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'band.description.groupFooter': 'Outputs group totals and closing information after the records in a group.',
     'band.description.data': 'Binds to a data table and outputs detail records row by row. Pagination, sorting, and filtering are centered on this band.',
     'band.description.hierarchicalData': 'Outputs tree-like rows from an inferred array path and expands child records by their children field.',
+    'band.description.child': 'Renders immediately after its preceding parent band, ideal for splitting multi-part rows or conditional footers.',
+    'band.description.emptyData': 'Renders automatically when the preceding DataBand has zero rows.',
     'band.description.overlay': 'Outputs overlay content such as background marks, preprinted-form references, or floating page elements.',
     'styleLibrary.title': 'Text Style Library',
     'styleLibrary.searchPlaceholder': 'Search styles',
@@ -1734,6 +1752,9 @@ export const designerMessages: Record<DesignerLocale, DesignerMessages> = {
     'leftPanel.componentTable': 'Table',
     'leftPanel.componentCheckbox': 'Checkbox',
     'leftPanel.componentRichText': 'Rich Text',
+    'leftPanel.componentCrossTab': 'Cross-Tab',
+    'leftPanel.componentSparkline': 'Sparkline',
+    'leftPanel.componentGauge': 'Gauge',
     'leftPanel.componentPanel': 'Panel',
     'leftPanel.componentLine': 'Line',
     'leftPanel.componentShape': 'Shape',

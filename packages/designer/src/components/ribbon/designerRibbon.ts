@@ -1,20 +1,36 @@
-import { getReportFontOptions, type BandType, type ComponentType, type Margins, type Page, type ReportComponent, type TextComponent } from '@report-designer/core';
+import {
+  checkReportTemplate,
+  getReportFontOptions,
+  type Band,
+  type BandType,
+  type ChartComponent,
+  type ChartType,
+  type ComponentType,
+  type Margins,
+  type Page,
+  type ReportComponent,
+  type TextComponent,
+} from '@report-designer/core';
 import type { DesignerMessageKey } from '../../i18n';
 import { isTextStylePropertyLocked } from '../../text-style-application';
 import { BAND_COLORS, BAND_DESCRIPTION_KEYS, BAND_GLYPH_KEYS, BAND_LABEL_KEYS, SUPPORTED_INSERT_BAND_TYPES } from '../../band-metadata';
 import { createDefaultComponent } from '../../component-factory';
 import { COMPONENT_TYPES } from '../../component-palette-model';
+import { createArrayPathOptions } from '../../data-source-paths';
 import { saveTemplate, saveTemplateAsJson, type DesignerSaveHandler } from '../template-save';
 import { openTemplate } from '../template-open';
 import { openPageSetupDialog } from '../dialogs/pageSetupDialog';
+import { openReportCheckerDialog } from '../dialogs/reportCheckerDialog';
 import { DisposableStore, h, type DesignerContext } from '../../ui/dom';
 import { createButton, createColorPicker, createSelect, openFloatingMenu, type ContextMenuEntry } from '../../ui/controls';
 import { createIcon, type DesignerIconName } from '../../ui/icons';
 
-const TAB_KEYS = ['home', 'insert', 'pageLayout', 'layout', 'preview'] as const;
-type RibbonTab = typeof TAB_KEYS[number];
+const BASE_TAB_KEYS = ['home', 'insert', 'pageLayout', 'layout', 'preview'] as const;
+type BaseRibbonTab = typeof BASE_TAB_KEYS[number];
+type ContextualRibbonTab = 'tableTools' | 'chartTools' | 'dataBandTools';
+type RibbonTab = BaseRibbonTab | ContextualRibbonTab;
 
-const TAB_LABEL_KEYS: Record<RibbonTab, DesignerMessageKey> = {
+const TAB_LABEL_KEYS: Record<BaseRibbonTab, DesignerMessageKey> = {
   home: 'ribbon.home',
   insert: 'ribbon.insert',
   pageLayout: 'ribbon.pageLayout',
@@ -28,7 +44,10 @@ function componentIconName(type: ComponentType): DesignerIconName {
     case 'richtext': return 'fileText';
     case 'image': return 'picture';
     case 'table': return 'table';
+    case 'crosstab': return 'crosstab';
     case 'chart': return 'barChart';
+    case 'sparkline': return 'sparkline';
+    case 'gauge': return 'gauge';
     case 'barcode': return 'barcode';
     case 'qrcode': return 'qrcode';
     case 'checkbox': return 'checkbox';
@@ -56,6 +75,7 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
   const disposables = new DisposableStore();
   let options = { ...initialOptions };
   let activeTab: RibbonTab = 'home';
+  let drawModeEnabled = false;
 
   const root = h('div', { className: 'rd-ribbon', attrs: { 'data-testid': 'designer-ribbon' } });
   const tabsBar = h('div', { className: 'rd-ribbon-tabs' });
@@ -90,6 +110,10 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
 
   const addComponentType = (type: ComponentType) => {
     const state = ctx.store.getState();
+    if (drawModeEnabled) {
+      state.beginComponentInsert(type);
+      return;
+    }
     const page = state.template.pages.find(item => item.id === state.currentPageId);
     if (!page) return;
     const targetBand = page.bands.find(band => band.id === state.selectedBandId)
@@ -110,6 +134,8 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
 
   const render = () => {
     const t = ctx.t;
+    const isEn = ctx.getLocale() === 'en-US';
+    const lbl = (zh: string, en: string) => (isEn ? en : zh);
     const state = ctx.store.getState();
     if (state.mode === 'preview' && activeTab !== 'preview') {
       activeTab = 'preview';
@@ -117,6 +143,7 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
       activeTab = 'home';
     }
 
+    const page = state.template.pages.find(p => p.id === state.currentPageId) ?? state.template.pages[0];
     const selectedCount = state.selectedComponentIds.length;
     const hasSelection = selectedCount > 0;
     const hasMultiSelection = selectedCount >= 2;
@@ -126,12 +153,25 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
     const textAlign = state.getSelectedTextAlign();
 
     const selectedIds = new Set(state.selectedComponentIds);
-    const selectedTexts = selectedCount === 0
-      ? []
-      : state.template.pages
-          .flatMap(p => p.bands)
-          .flatMap(b => b.components)
-          .filter((c): c is TextComponent => selectedIds.has(c.id) && c.type === 'text');
+    const pageComps = page ? page.bands.flatMap(b => b.components.map(c => ({ band: b, comp: c }))) : [];
+    const selectedEntries = pageComps.filter(entry => selectedIds.has(entry.comp.id));
+    const singleEntry = selectedEntries.length === 1 ? selectedEntries[0] : null;
+    const selectedBand: Band | undefined = state.selectedBandId && selectedCount === 0
+      ? page?.bands.find(b => b.id === state.selectedBandId)
+      : undefined;
+
+    const showTableTools = Boolean(state.selectedTableCell) || singleEntry?.comp.type === 'table';
+    const showChartTools = singleEntry?.comp.type === 'chart';
+    const showDataBandTools = Boolean(selectedBand && (selectedBand.type === 'data' || selectedBand.type === 'hierarchicalData'));
+
+    // Reset stale contextual tab if object deselected
+    if (activeTab === 'tableTools' && !showTableTools) activeTab = 'home';
+    if (activeTab === 'chartTools' && !showChartTools) activeTab = 'home';
+    if (activeTab === 'dataBandTools' && !showDataBandTools) activeTab = 'home';
+
+    const selectedTexts = selectedEntries
+      .map(e => e.comp)
+      .filter((c): c is TextComponent => c.type === 'text');
 
     const isStyleLocked = (path: string) => selectedTexts.some(c => isTextStylePropertyLocked(c, path));
     const fontFamilyDisabled = !fontInfo || isStyleLocked('font.family');
@@ -146,15 +186,16 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
     const borderDisabled = (!hasSelection && !state.selectedTableCell) || isStyleLocked('border');
     const fontOptions = getReportFontOptions(state.template.fonts, ctx.getLocale());
     const bgColor = state.getSelectedBackgroundColor();
+    const checkIssues = checkReportTemplate(state.template);
 
     // Tabs
     tabsBar.textContent = '';
-    for (const tab of TAB_KEYS) {
+    for (const tab of BASE_TAB_KEYS) {
       tabsBar.appendChild(
         h('button', {
           className: activeTab === tab ? 'rd-ribbon-tab rd-ribbon-tab-active' : 'rd-ribbon-tab',
           text: t(TAB_LABEL_KEYS[tab]),
-          attrs: { type: 'button' },
+          attrs: { type: 'button', 'data-testid': `ribbon-tab-${tab}` },
           on: {
             click: () => {
               activeTab = tab;
@@ -166,8 +207,213 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
       );
     }
 
+    // Dynamic Contextual Tabs
+    const addContextualTab = (key: ContextualRibbonTab, labelText: string, accentClass: string) => {
+      tabsBar.appendChild(
+        h('button', {
+          className: `rd-ribbon-tab rd-ribbon-tab-contextual ${accentClass}${activeTab === key ? ' rd-ribbon-tab-active' : ''}`,
+          text: labelText,
+          attrs: { type: 'button', 'data-testid': `ribbon-tab-${key}` },
+          on: {
+            click: () => {
+              activeTab = key;
+              if (ctx.store.getState().mode !== 'design') ctx.store.getState().setMode('design');
+              render();
+            },
+          },
+        }),
+      );
+    };
+    if (state.mode === 'design') {
+      if (showTableTools) addContextualTab('tableTools', lbl('表格工具', 'Table Tools'), 'rd-ribbon-tab-ctx-amber');
+      if (showChartTools) addContextualTab('chartTools', lbl('图表工具', 'Chart Tools'), 'rd-ribbon-tab-ctx-purple');
+      if (showDataBandTools) addContextualTab('dataBandTools', lbl('数据带工具', 'DataBand Tools'), 'rd-ribbon-tab-ctx-teal');
+    }
+
     // Content
     contentBar.textContent = '';
+
+    // Contextual: Table Tools
+    if (activeTab === 'tableTools' && showTableTools) {
+      const cellSel = state.selectedTableCell;
+      const curRow = cellSel?.startRow ?? 0;
+      const curCol = cellSel?.startColumn ?? 0;
+      const applyBorderPreset = (preset: 'all' | 'outer' | 'bottom' | 'none') => {
+        const stNow = ctx.store.getState();
+        if (preset === 'none') {
+          stNow.applySelectedTableBorder(
+            { style: 'none', width: 0, color: '#333333', sides: { top: false, right: false, bottom: false, left: false } },
+            { showBorder: false, clearCellOverrides: true },
+          );
+        } else if (preset === 'all') {
+          stNow.applySelectedTableBorder(
+            { style: 'solid', width: 0.2, color: '#333333', sides: { top: true, right: true, bottom: true, left: true } },
+            { showBorder: true, clearCellOverrides: true },
+          );
+        } else if (preset === 'bottom') {
+          stNow.applySelectedTableBorder(
+            { style: 'solid', width: 0.2, color: '#333333', sides: { top: false, right: false, bottom: true, left: false } },
+            { showBorder: true, clearCellOverrides: true },
+          );
+        } else {
+          // outer border on table + clear inner overrides
+          stNow.applySelectedTableBorder(
+            { style: 'solid', width: 0.3, color: '#1e293b', sides: { top: true, right: true, bottom: true, left: true } },
+            { showBorder: true, clearCellOverrides: true },
+          );
+        }
+      };
+
+      contentBar.appendChild(
+        ribbonGroup(
+          lbl('行与列', 'Rows & Columns'),
+          ribbonBtn(lbl('上方插行', 'Row Above'), 'plus', () => ctx.store.getState().insertSelectedTableRow(curRow - 1), { text: lbl('+上行', '+Row↑') }),
+          ribbonBtn(lbl('下方插行', 'Row Below'), 'plus', () => ctx.store.getState().insertSelectedTableRow(curRow), { text: lbl('+下行', '+Row↓') }),
+          ribbonBtn(lbl('左侧插列', 'Col Left'), 'plus', () => ctx.store.getState().insertSelectedTableColumn(curCol - 1), { text: lbl('+左列', '+Col←') }),
+          ribbonBtn(lbl('右侧插列', 'Col Right'), 'plus', () => ctx.store.getState().insertSelectedTableColumn(curCol), { text: lbl('+右列', '+Col→') }),
+          ribbonBtn(lbl('删除行', 'Delete Row'), 'delete', () => ctx.store.getState().deleteSelectedTableRow(), { danger: true, text: lbl('删行', 'Del Row') }),
+          ribbonBtn(lbl('删除列', 'Delete Col'), 'delete', () => ctx.store.getState().deleteSelectedTableColumn(), { danger: true, text: lbl('删列', 'Del Col') }),
+        ),
+      );
+      contentBar.appendChild(
+        ribbonGroup(
+          lbl('合并与分布', 'Merge & Distribute'),
+          ribbonBtn(lbl('合并单元格', 'Merge'), 'appstore', () => {
+            const sel = ctx.store.getState().selectedTableCell;
+            if (sel && (sel.startRow !== sel.endRow || sel.startColumn !== sel.endColumn)) {
+              ctx.store.getState().mergeSelectedTableCellRange();
+            } else {
+              ctx.store.getState().mergeSelectedTableCellRight(curRow, curCol);
+            }
+          }, { text: lbl('合并', 'Merge') }),
+          ribbonBtn(lbl('拆分单元格', 'Split'), 'partition', () => ctx.store.getState().splitSelectedTableCell(curRow, curCol), { text: lbl('拆分', 'Split') }),
+          ribbonBtn(lbl('均分列宽', 'Distribute Cols'), 'colWidth', () => ctx.store.getState().equalizeSelectedTableColumns(), { text: lbl('均分列', 'Eq Cols') }),
+          ribbonBtn(lbl('均分行高', 'Distribute Rows'), 'colHeight', () => ctx.store.getState().equalizeSelectedTableRows(), { text: lbl('均分行', 'Eq Rows') }),
+        ),
+      );
+      contentBar.appendChild(
+        ribbonGroup(
+          lbl('边框预设', 'Border Presets'),
+          ribbonBtn(lbl('全框线', 'All Borders'), 'borderOuter', () => applyBorderPreset('all'), { text: lbl('全框线', 'All') }),
+          ribbonBtn(lbl('仅底边', 'Bottom Only'), 'line', () => applyBorderPreset('bottom'), { text: lbl('仅底边', 'Bottom') }),
+          ribbonBtn(lbl('无边框', 'No Borders'), 'clear', () => applyBorderPreset('none'), { text: lbl('无边框', 'None') }),
+        ),
+      );
+      if (cellSel) {
+        contentBar.appendChild(
+          ribbonGroup(
+            lbl('范围', 'Scope'),
+            ribbonBtn(lbl('编辑整表属性', 'Select Table'), 'table', () => {
+              ctx.store.getState().selectTableCell(null);
+              ctx.store.getState().selectComponents([cellSel.tableId]);
+            }, { variant: 'primary', text: lbl('整表属性', 'Whole Table') }),
+          ),
+        );
+      }
+      return;
+    }
+
+    // Contextual: Chart Tools
+    if (activeTab === 'chartTools' && singleEntry && singleEntry.comp.type === 'chart' && page) {
+      const chart = singleEntry.comp as ChartComponent;
+      const updateChart = (updates: Partial<ChartComponent>) => {
+        ctx.store.getState().updateComponent(page.id, singleEntry.band.id, chart.id, updates);
+      };
+      const chartTypes: Array<{ type: ChartType; zh: string; en: string }> = [
+        { type: 'column', zh: '柱状', en: 'Column' },
+        { type: 'bar', zh: '条形', en: 'Bar' },
+        { type: 'line', zh: '折线', en: 'Line' },
+        { type: 'area', zh: '面积', en: 'Area' },
+        { type: 'pie', zh: '饼图', en: 'Pie' },
+        { type: 'donut', zh: '环形', en: 'Donut' },
+      ];
+      contentBar.appendChild(
+        ribbonGroup(
+          lbl('图表类型', 'Chart Type'),
+          ...chartTypes.map(item => ribbonBtn(lbl(item.zh, item.en), 'barChart', () => updateChart({ chartType: item.type }), {
+            text: lbl(item.zh, item.en),
+            variant: chart.chartType === item.type ? 'primary' : 'default',
+          })),
+        ),
+      );
+      contentBar.appendChild(
+        ribbonGroup(
+          lbl('显示与主题', 'Display & Theme'),
+          ribbonBtn(lbl('切换图例', 'Toggle Legend'), 'listBullet', () => updateChart({
+            legend: { position: 'bottom', ...(chart.legend ?? {}), visible: chart.legend?.visible === false },
+          }), {
+            text: lbl('图例', 'Legend'),
+            variant: chart.legend?.visible !== false ? 'primary' : 'default',
+          }),
+          ribbonBtn(lbl('切换标题', 'Toggle Title'), 'fontSize', () => updateChart({
+            title: { text: '图表标题', ...(chart.title ?? {}), visible: chart.title?.visible === false },
+          }), {
+            text: lbl('标题', 'Title'),
+            variant: chart.title?.visible !== false ? 'primary' : 'default',
+          }),
+          ribbonBtn(lbl('深色配色', 'Dark Theme'), 'palette', () => updateChart({
+            theme: { ...(chart.theme ?? {}), baseTheme: chart.theme?.baseTheme === 'dark' ? 'light' : 'dark' },
+          }), {
+            text: chart.theme?.baseTheme === 'dark' ? lbl('切浅色', 'Light') : lbl('切深色', 'Dark'),
+          }),
+        ),
+      );
+      return;
+    }
+
+    // Contextual: DataBand Tools
+    if (activeTab === 'dataBandTools' && selectedBand && page) {
+      const dsId = selectedBand.dataBand?.dataSourceId ?? selectedBand.dataSource;
+      const dsOptions = createArrayPathOptions(state.template.dataSources, state.dataSources, dsId ? [dsId] : []);
+      contentBar.appendChild(
+        ribbonGroup(
+          lbl('数据源绑定', 'Data Source'),
+          createSelect({
+            ariaLabel: t('dataBand.dataSource'),
+            value: dsId || undefined,
+            allowClear: true,
+            placeholder: lbl('选择数据源', 'Select Data Source'),
+            style: { width: 160 },
+            options: dsOptions,
+            onChange: next => {
+              ctx.store.getState().updateBand(page.id, selectedBand.id, {
+                dataSource: next,
+                dataBand: { ...(selectedBand.dataBand ?? {}), dataSourceId: next },
+              });
+            },
+          }),
+        ),
+      );
+      contentBar.appendChild(
+        ribbonGroup(
+          lbl('斑马纹配色', 'Zebra Striping'),
+          createColorPicker({
+            ariaLabel: t('dataBand.oddRowBackgroundColor'),
+            title: t('dataBand.oddRowBackgroundColor'),
+            value: selectedBand.dataBand?.oddRowBackgroundColor ?? '',
+            allowClear: true,
+            compactIcon: 'fillColor',
+            onChange: color => ctx.store.getState().updateBand(page.id, selectedBand.id, {
+              dataBand: { ...(selectedBand.dataBand ?? {}), oddRowBackgroundColor: color || undefined },
+            }),
+          }),
+          createColorPicker({
+            ariaLabel: t('dataBand.evenRowBackgroundColor'),
+            title: t('dataBand.evenRowBackgroundColor'),
+            value: selectedBand.dataBand?.evenRowBackgroundColor ?? '',
+            allowClear: true,
+            compactIcon: 'fillColor',
+            onChange: color => ctx.store.getState().updateBand(page.id, selectedBand.id, {
+              dataBand: { ...(selectedBand.dataBand ?? {}), evenRowBackgroundColor: color || undefined },
+            }),
+          }),
+          ribbonBtn(lbl('重置斑马纹', 'Clear Stripes'), 'clear', () => ctx.store.getState().updateBand(page.id, selectedBand.id, {
+            dataBand: { ...(selectedBand.dataBand ?? {}), oddRowBackgroundColor: undefined, evenRowBackgroundColor: undefined },
+          }), { text: lbl('清除', 'Clear') }),
+        ),
+      );
+      return;
+    }
 
     if (activeTab === 'insert') {
       const insertBandBtn = createButton({
@@ -230,8 +476,29 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
       contentBar.appendChild(ribbonGroup(t('ribbon.bands'), insertBandBtn));
       contentBar.appendChild(
         ribbonGroup(
+          lbl('绘制模式', 'Draw Mode'),
+          ribbonBtn(
+            lbl('画布框选绘制', 'Drag to Draw on Canvas'),
+            'crosshair',
+            () => {
+              drawModeEnabled = !drawModeEnabled;
+              if (!drawModeEnabled) ctx.store.getState().cancelComponentInsert();
+              render();
+            },
+            {
+              variant: drawModeEnabled || Boolean(state.pendingComponentType) ? 'primary' : 'default',
+              text: lbl('框选绘制', 'Draw'),
+              testId: 'ribbon-draw-mode-toggle',
+            },
+          ),
+        ),
+      );
+      contentBar.appendChild(
+        ribbonGroup(
           t('ribbon.components'),
-          ...COMPONENT_TYPES.map(item => ribbonBtn(t(item.labelKey), componentIconName(item.type), () => addComponentType(item.type))),
+          ...COMPONENT_TYPES.map(item => ribbonBtn(t(item.labelKey), componentIconName(item.type), () => addComponentType(item.type), {
+            variant: state.pendingComponentType === item.type ? 'primary' : 'default',
+          })),
         ),
       );
       return;
@@ -342,6 +609,20 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
         ribbonBtn(t('ribbon.cut'), 'cut', () => ctx.store.getState().cutSelected(), { disabled: !hasSelection }),
         ribbonBtn(t('ribbon.paste'), 'paste', () => ctx.store.getState().pasteClipboard(), { disabled: !hasClipboard }),
         ribbonBtn(t('ribbon.duplicate'), 'duplicate', () => ctx.store.getState().duplicateSelected(), { disabled: !hasSelection }),
+        ribbonBtn(
+          lbl('格式刷', 'Format Painter'),
+          'formatPainter',
+          () => {
+            const stNow = ctx.store.getState();
+            if (stNow.formatPainterStyle) stNow.clearFormatPainter();
+            else stNow.copyFormatPainter();
+          },
+          {
+            disabled: !hasSelection && !state.selectedTableCell && !state.formatPainterStyle,
+            variant: state.formatPainterStyle ? 'primary' : 'default',
+            testId: 'ribbon-format-painter',
+          },
+        ),
         ribbonBtn(t('ribbon.deleteSelected'), 'delete', () => ctx.store.getState().deleteSelected(), { disabled: !hasSelection, danger: true }),
       ),
     );
@@ -451,6 +732,14 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
           label: t('ribbon.conditionalFormats'),
           icon: 'partition',
           onClick: () => ctx.store.getState().openConditionalFormatLibrary(),
+        }),
+        createButton({
+          ariaLabel: lbl('报表体检', 'Report Checker'),
+          title: lbl('报表静态检查（查找表达式、越界、绑定问题）', 'Report Checker'),
+          label: checkIssues.length > 0 ? `${lbl('体检', 'Check')} (${checkIssues.length})` : lbl('体检', 'Check'),
+          icon: 'checker',
+          testId: 'ribbon-report-checker',
+          onClick: () => openReportCheckerDialog(ctx),
         }),
       ),
     );

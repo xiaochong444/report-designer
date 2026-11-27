@@ -76,12 +76,13 @@ export function tokenize(input: string): Token[] {
       continue;
     }
 
-    // 字符串 "..."
-    if (input[pos] === '"') {
+    // 字符串 "..." 或 '...'
+    if (input[pos] === '"' || input[pos] === "'") {
+      const quote = input[pos];
       const start = pos;
       pos++;
       let value = '';
-      while (pos < input.length && input[pos] !== '"') {
+      while (pos < input.length && input[pos] !== quote) {
         if (input[pos] === '\\' && pos + 1 < input.length) {
           pos++;
           value += input[pos];
@@ -130,6 +131,16 @@ export function tokenize(input: string): Token[] {
       }
       if (twoChar === '<=') {
         tokens.push({ type: TokenType.LTE, value: '<=', position: pos });
+        pos += 2;
+        continue;
+      }
+      if (twoChar === '&&') {
+        tokens.push({ type: TokenType.AND, value: 'AND', position: pos });
+        pos += 2;
+        continue;
+      }
+      if (twoChar === '||') {
+        tokens.push({ type: TokenType.OR, value: 'OR', position: pos });
         pos += 2;
         continue;
       }

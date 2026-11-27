@@ -63,7 +63,16 @@ export type DesignerIconName =
   | 'listOrdered'
   | 'clear'
   | 'bgColor'
-  | 'fontColor';
+  | 'fontColor'
+  | 'crosstab'
+  | 'sparkline'
+  | 'gauge'
+  | 'formatPainter'
+  | 'checker'
+  | 'palette'
+  | 'lock'
+  | 'unlock'
+  | 'crosshair';
 
 const PATHS: Record<DesignerIconName, string> = {
   open: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
@@ -131,6 +140,15 @@ const PATHS: Record<DesignerIconName, string> = {
   clear: '<path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/>',
   bgColor: '<path d="M19 11l-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11z"/><path d="M5 2l5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4z"/>',
   fontColor: '<path d="M4 20h16"/><path d="M6 16l6-12 6 12"/><path d="M8 12h8"/>',
+  crosstab: '<rect x="3" y="3" width="18" height="18" rx="1"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="9" y1="15" x2="21" y2="15"/><line x1="15" y1="9" x2="15" y2="21"/>',
+  sparkline: '<polyline points="2 16 7 10 11 14 16 6 22 11"/>',
+  gauge: '<path d="M4 17a8 8 0 1 1 16 0"/><line x1="12" y1="17" x2="16.5" y2="11.5"/><circle cx="12" cy="17" r="1.5"/>',
+  formatPainter: '<path d="M19 3H7a2 2 0 0 0-2 2v3h14V5a2 2 0 0 0-2-2z"/><path d="M19 6h2v4h-8v3"/><rect x="11" y="13" width="4" height="8" rx="1"/>',
+  checker: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>',
+  palette: '<circle cx="12" cy="12" r="9"/><circle cx="8.5" cy="10" r="1"/><circle cx="12" cy="8" r="1"/><circle cx="15.5" cy="10" r="1"/><path d="M16 14.5a2 2 0 0 1-2 2h-1.5"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.6"/>',
+  crosshair: '<circle cx="12" cy="12" r="7"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/>',
 };
 
 export function createIcon(name: DesignerIconName, size = 14): SVGSVGElement {
