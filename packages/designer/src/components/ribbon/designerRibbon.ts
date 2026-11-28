@@ -22,6 +22,7 @@ import { saveTemplate, saveTemplateAsJson, type DesignerSaveHandler } from '../t
 import { openTemplate } from '../template-open';
 import { openPageSetupDialog } from '../dialogs/pageSetupDialog';
 import { openReportCheckerDialog } from '../dialogs/reportCheckerDialog';
+import { openReportWizardDialog } from '../dialogs/reportWizardDialog';
 import { DisposableStore, h, type DesignerContext } from '../../ui/dom';
 import { createButton, createColorPicker, createSelect, openFloatingMenu, type ContextMenuEntry } from '../../ui/controls';
 import { createIcon, type DesignerIconName } from '../../ui/icons';
@@ -746,6 +747,14 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
           icon: 'checker',
           testId: 'ribbon-report-checker',
           onClick: () => openReportCheckerDialog(ctx),
+        }),
+        createButton({
+          ariaLabel: lbl('报表向导', 'Report Wizard'),
+          title: lbl('根据当前数据源一键生成标准报表', 'One-Click Report Wizard'),
+          label: lbl('向导', 'Wizard'),
+          icon: 'appstore',
+          testId: 'ribbon-report-wizard',
+          onClick: () => openReportWizardDialog(ctx),
         }),
       ),
     );

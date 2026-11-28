@@ -12,9 +12,14 @@
     "./styles.css": "./dist/styles/designer-shell.css",
     "./ui.css": "./dist/styles/designer-ui.css"
   },
+  "sideEffects": [
+    "./dist/styles/designer-shell.css",
+    "./dist/styles/designer-ui.css"
+  ],
   "files": [
     "dist",
-    "LICENSE"
+    "LICENSE",
+    "README.md"
   ],
   "publishConfig": {
     "access": "public"
@@ -38,7 +43,6 @@
     "@tiptap/extension-underline": "3.23.5",
     "@tiptap/starter-kit": "3.23.5",
     "lodash-es": "^4.17.21",
-    "monaco-editor": "^0.55.1",
     "nanoid": "^5.1.0"
   },
   "devDependencies": {

@@ -90,6 +90,28 @@ export function createDesignerStatusBar(ctx: DesignerContext): DesignerStatusBar
       ),
     );
 
+    // Live data preview toggle
+    root.appendChild(
+      statusBtn(
+        state.liveDataPreview ? (isEn ? 'Data: Live' : '实时数据: 开') : (isEn ? 'Data: Field' : '实时数据: 关'),
+        isEn ? 'Toggle Live JSON Data on Design Canvas' : '切换画布实时数据预览',
+        'status-live-data-toggle',
+        () => ctx.store.getState().setLiveDataPreview(!state.liveDataPreview),
+        state.liveDataPreview ? 'is-ok' : '',
+      ),
+    );
+
+    if ((state.userGuides?.length ?? 0) > 0) {
+      root.appendChild(
+        statusBtn(
+          isEn ? `Guides: ${state.userGuides.length} (Clear)` : `参考线: ${state.userGuides.length} (清除)`,
+          isEn ? 'Clear all ruler guide lines' : '点击清除全部自定义参考线',
+          'status-clear-guides',
+          () => ctx.store.getState().clearUserGuides(),
+        ),
+      );
+    }
+
     // Interactive Unit switcher
     root.appendChild(
       statusBtn(

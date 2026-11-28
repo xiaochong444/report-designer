@@ -1,9 +1,11 @@
 import {
   DEFAULT_REPORT_FONT_FAMILY,
+  type RenderChart,
   type RenderComponentBox,
   type RenderCrossTab,
   type RenderDocument,
   type RenderGauge,
+  type RenderImage,
   type RenderLine,
   type RenderShape,
   type RenderSparkline,
@@ -11,6 +13,7 @@ import {
   type RenderText,
 } from '@report-designer/core';
 import { buildPrintHtml } from '../../print/print-frame';
+import { resolveChartSnapshots } from '../../renderers/chart-registry';
 import { buildGaugeSvgMarkup, buildSparklineSvgMarkup } from '../../renderers/visual-widgets';
 
 function escapeCsvCell(value: string): string {
@@ -31,6 +34,12 @@ function escapeXml(value: string): string {
 
 export function exportRenderDocumentToHtml(document: RenderDocument): string {
   return buildPrintHtml(document);
+}
+
+/** Async HTML export that resolves live chart snapshots into embedded PNGs before serializing. */
+export async function exportRenderDocumentToHtmlAsync(document: RenderDocument): Promise<string> {
+  const resolved = await resolveChartSnapshots(document);
+  return buildPrintHtml(resolved);
 }
 
 export function exportRenderDocumentToCsv(document: RenderDocument): string {
@@ -141,6 +150,22 @@ export function exportRenderDocumentToSvg(document: RenderDocument, pageIndex = 
       return;
     }
 
+    if (comp.type === 'image') {
+      const img = comp as RenderImage;
+      if (img.src) {
+        elements.push(`<image x="${img.x}" y="${img.y}" width="${img.width}" height="${img.height}" href="${escapeXml(img.src)}" preserveAspectRatio="xMidYMid meet"/>`);
+      }
+      return;
+    }
+
+    if (comp.type === 'chart') {
+      const ch = comp as RenderChart;
+      if (ch.imageDataUrl) {
+        elements.push(`<image x="${ch.x}" y="${ch.y}" width="${ch.width}" height="${ch.height}" href="${escapeXml(ch.imageDataUrl)}" preserveAspectRatio="xMidYMid meet"/>`);
+      }
+      return;
+    }
+
     if (comp.type === 'sparkline') {
       elements.push(`<g transform="translate(${comp.x},${comp.y})">${buildSparklineSvgMarkup(comp as RenderSparkline, comp.width, comp.height)}</g>`);
       return;
@@ -158,6 +183,12 @@ export function exportRenderDocumentToSvg(document: RenderDocument, pageIndex = 
   }
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${page.width}mm" height="${page.height}mm" viewBox="0 0 ${page.width} ${page.height}">${elements.join('')}</svg>`;
+}
+
+/** Async SVG export that resolves live chart snapshots into embedded `<image>` nodes. */
+export async function exportRenderDocumentToSvgAsync(document: RenderDocument, pageIndex = 0): Promise<string> {
+  const resolved = await resolveChartSnapshots(document);
+  return exportRenderDocumentToSvg(resolved, pageIndex);
 }
 
 export function triggerFileDownload(blob: Blob, filename: string): void {

@@ -17,13 +17,10 @@ Report Designer is an embeddable, **framework-agnostic** report designer, previe
 ## Product Highlights
 
 - **Framework-agnostic pure JS/TS core, viewer, and designer**: zero React, Vue, Ant Design, or Zustand dependencies in `@report-designer/core`, `@report-designer/viewer`, and `@report-designer/designer`.
+- **Modular Optional Plugins & Lazy Loading**: VisActor Charts (`@report-designer/chart`), full industrial `bwip-js` Barcodes (`@report-designer/barcode`), and minimal JS-only Monaco (`@report-designer/monaco`) are standalone optional packages; `pdf-lib`, `@pdf-lib/fontkit`, and `@tiptap/*` load lazily on demand.
 - **Official React & Vue 3 wrappers**: thin, ergonomic packages (`@report-designer/react` and `@report-designer/vue`) with reactive prop syncing, `v-model:template`, hooks/composables, imperative refs/exposed methods, and zero UI library peer dependencies.
-- Visual report design with a canvas, rulers, bands, report tree, component palette, and property panels.
-- Business-document layout primitives for headers, data bands, tables, rich text, barcodes, QR codes, charts, page numbers, and watermarks.
-- Data-driven rendering from JSON dictionaries, expressions, grouping, aggregates, conditional formats, and event scripts.
-- Browser preview with pagination designed to match print and PDF output.
-- PDF export, browser print, and Chrome extension printing flow for controlled environments.
-- Chinese and English UI support for product teams serving mixed-language users.
+- **Commercial Designer Experience**: live JSON data preview on the canvas, 60fps ruler cursor hairlines & drag-from-ruler guidelines, smooth table row/column drag-resize, undo/redo history timeline, one-click Report Wizard, Space+Drag panning, and Light / Office-Blue / Dark themes.
+- **Interactive Viewer & Styled Exports**: client-side table sorting, collapsible group bands, clickable drill-down/hyperlinks, styled `.xlsx` (colored borders, currency/percent formats, CJK column widths), auto-embedded CJK vector PDF fonts, Word (`.docx`), async HTML/SVG with chart snapshots, CSV, and Chrome silent printing.
 
 ## Use Cases
 
@@ -40,9 +37,11 @@ Report Designer is a good fit when your application needs editable, printable bu
 | Package | Purpose | Peer Dependencies |
 | --- | --- | --- |
 | `@report-designer/core` | Pure TypeScript template model, data dictionary, expression engine, pagination, layout, rendering, events, charts, tables, and shared runtime logic. | None |
-| `@report-designer/viewer` | Pure JS/TS report previewer (`createViewer`), DOM renderer, print helpers, PDF export, and Chrome extension print integration. | `@report-designer/core` |
-| `@report-designer/chart` | **Optional** VisActor VChart/VSeed chart rendering & snapshot plugin. Omit this package when charts are not needed to keep bundles lean. | `@report-designer/core`, `@report-designer/viewer` |
-| `@report-designer/designer` | Pure JS/TS visual designer (`createDesigner`), native UI shell, canvas, panels, dialogs, and reactive store. | `@report-designer/core` |
+| `@report-designer/viewer` | Pure JS/TS interactive previewer (`createViewer`), DOM renderer, built-in lightweight Code 128B/QR SVG fallback, lazy PDF export, styled Excel/Word/HTML/SVG/CSV exports, and Chrome extension print integration. | `@report-designer/core` |
+| `@report-designer/chart` | **Optional** VisActor VChart/VSeed chart rendering & snapshot plugin. Omit when charts are not needed. | `@report-designer/core`, `@report-designer/viewer` |
+| `@report-designer/barcode` | **Optional** full-symbology `bwip-js` barcode/2D code plugin (EAN-13, Code 39, DataMatrix, PDF417, GS1, etc.). Omit to use built-in lightweight Code 128B & QR SVG. | `@report-designer/viewer` |
+| `@report-designer/monaco` | **Optional** minimal JS-only Monaco code editor plugin for expression & event script editors (no heavy `ts.worker` / CSS / HTML workers). Omit to use built-in textarea editor. | `@report-designer/designer` |
+| `@report-designer/designer` | Pure JS/TS visual designer (`createDesigner`), native UI shell, canvas, rulers/guides, wizard, lazy Tiptap rich text, panels, dialogs, and reactive store. | `@report-designer/core` |
 | `@report-designer/react` | Thin React 18/19 wrapper (`<ReportDesigner />`, `<ReportViewer />`, `useReportDesigner`, `useReportViewer`). | `react >=18`, `react-dom >=18` |
 | `@report-designer/vue` | Thin Vue 3 wrapper (`<ReportDesigner />`, `<ReportViewer />`, `useReportDesigner`, `useReportViewer`, `ReportDesignerPlugin`). | `vue ^3.3.0` |
 | `@report-designer/example` | React + Vite example app using `@report-designer/react`. | — |
@@ -145,24 +144,25 @@ const template = ref<ReportTemplate>(props.initialTemplate);
 </template>
 ```
 
-### Optional Charts (`@report-designer/chart`)
+### Optional Plugins (`chart`, `barcode`, `monaco`)
 
-Charts rely on third-party VisActor VChart/VSeed libraries and are packaged separately so apps without charts ship zero chart library bytes. Install and register `@report-designer/chart` only when you need charts:
+Heavy third-party capabilities are decoupled into optional plugin packages so minimal builds stay lean:
 
 ```bash
-pnpm add @report-designer/chart
+# Install only what your app needs:
+pnpm add @report-designer/chart    # VisActor VChart/VSeed charts
+pnpm add @report-designer/barcode  # Full bwip-js 1D/2D barcode symbologies
+pnpm add @report-designer/monaco   # Minimal JS-only Monaco code editor
 ```
 
 ```ts
-// One-line auto-registration at app startup (Vanilla JS, React, or Vue 3)
+// One-line auto-registration at app startup (Vanilla JS, React, or Vue 3):
 import '@report-designer/chart/register';
-
-// Or explicit registration / disposal:
-// import { registerVChartRenderer } from '@report-designer/chart';
-// const dispose = registerVChartRenderer();
+import '@report-designer/barcode/register';
+import '@report-designer/monaco/register';
 ```
 
-You can also plug in your own chart engine via `registerChartRenderer(adapter)` exported from `@report-designer/viewer`.
+You can also register custom implementations via `registerChartRenderer`, `registerCodeSymbolRenderer` (from `@report-designer/viewer`), and `registerMonacoLoader` (from `@report-designer/designer`).
 
 ## Chrome Extension and Silent Printing
 

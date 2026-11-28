@@ -16,9 +16,9 @@ import {
   exportToCsv,
   exportToDocx,
   exportToExcel,
-  exportToHtml,
+  exportToHtmlAsync,
   exportToPDF,
-  exportToSvg,
+  exportToSvgAsync,
   printReport,
   type PdfExportOptions,
   type PrintReportOptions,
@@ -31,8 +31,6 @@ import { getViewerMessages, type ViewerLocale } from '../i18n';
 import { ensureViewerStyles } from '../styles/inject-styles';
 import { createViewerToolbar, type ViewerExportFormat } from './viewerToolbar';
 import { createEventLogPanel } from './eventLogPanel';
-
-installBrowserTextMetrics();
 
 export interface ViewerOptions {
   template: ReportTemplate;
@@ -48,7 +46,9 @@ export interface ViewerOptions {
   onEventLogsClear?: () => void;
   onEventLogsExport?: (logs: EventLogEntry[]) => void;
   onParametersChange?: (params: Record<string, unknown>) => void;
-  onDrillDown?: (payload: { pageId?: string; parameters?: Record<string, unknown> }) => void;
+  onDrillDown?: (payload: { pageId?: string; parameters?: Record<string, unknown>; componentId?: string; sortField?: string }) => void;
+  /** Enable interactive table sorting, collapsible group headers, and drill-down clicks (default: true). */
+  interactive?: boolean;
   locale?: ViewerLocale;
   zoom?: number;
   currentPage?: number;
@@ -94,6 +94,7 @@ function resolveInitialParams(template: ReportTemplate, passed?: Record<string, 
 }
 
 export function createViewer(container: HTMLElement, initialOptions: ViewerOptions): ViewerInstance {
+  installBrowserTextMetrics();
   const ownerDoc = container.ownerDocument ?? document;
   ensureViewerStyles(ownerDoc);
 
@@ -451,9 +452,12 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
     const baseName = options.template.name || 'report';
     if (format === 'excel') handleExportExcel(`${baseName}.xlsx`);
     else if (format === 'word') handleExportDocx(`${baseName}.docx`);
-    else if (format === 'html') downloadHtml(exportToHtml(renderDoc), `${baseName}.html`);
-    else if (format === 'csv') downloadCsv(exportToCsv(renderDoc), `${baseName}.csv`);
-    else if (format === 'svg') downloadSvg(exportToSvg(renderDoc, currentPage - 1), `${baseName}-p${currentPage}.svg`);
+    else if (format === 'html') {
+      void exportToHtmlAsync(renderDoc).then(html => downloadHtml(html, `${baseName}.html`));
+    } else if (format === 'csv') downloadCsv(exportToCsv(renderDoc), `${baseName}.csv`);
+    else if (format === 'svg') {
+      void exportToSvgAsync(renderDoc, currentPage - 1).then(svg => downloadSvg(svg, `${baseName}-p${currentPage}.svg`));
+    }
   };
 
   const computeFitWidthZoom = (): number => {
@@ -479,6 +483,8 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
     currentPage,
     scrollContainer: previewScroll,
     ownerDocument: ownerDoc,
+    interactive: options.interactive !== false,
+    onDrillDown: (payload) => options.onDrillDown?.(payload),
   });
 
   const toolbar = createViewerToolbar({
@@ -680,8 +686,8 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
         if (options.template.fonts !== prevFonts) {
           watchReportFonts();
         }
-      } else if (partial.zoom !== undefined || partial.currentPage !== undefined) {
-        docView.update({ zoom, currentPage });
+      } else if (partial.zoom !== undefined || partial.currentPage !== undefined || partial.interactive !== undefined) {
+        docView.update({ zoom, currentPage, interactive: options.interactive !== false });
         syncChrome();
       } else {
         syncChrome();

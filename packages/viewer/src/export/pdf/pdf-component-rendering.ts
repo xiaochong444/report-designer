@@ -1,6 +1,19 @@
-import { rgb } from 'pdf-lib';
+import type { RGB } from 'pdf-lib';
 
 export const MM_TO_PT = 72 / 25.4;
+
+type PdfRgbFactory = (red: number, green: number, blue: number) => RGB;
+
+let activeRgbFactory: PdfRgbFactory = (red, green, blue) => ({
+  type: 'RGB' as RGB['type'],
+  red,
+  green,
+  blue,
+});
+
+export function configurePdfRgbFactory(rgbFactory: PdfRgbFactory): void {
+  activeRgbFactory = rgbFactory;
+}
 
 export function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   const match = /^data:([^;,]+);base64,(.*)$/i.exec(dataUrl);
@@ -46,10 +59,23 @@ export function safePdfText(text: string, font?: { encodeText?: (value: string) 
   return text.replace(/[^\x00-\x7F]/g, '?');
 }
 
-export function parsePdfColor(color?: string): ReturnType<typeof rgb> {
-  const match = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(color ?? '');
-  if (!match) return rgb(0, 0, 0);
-  return rgb(parseInt(match[1], 16) / 255, parseInt(match[2], 16) / 255, parseInt(match[3], 16) / 255);
+export function parsePdfColor(color?: string): RGB {
+  const trimmed = (color ?? '').trim();
+  const shortMatch = /^#?([a-f\d])([a-f\d])([a-f\d])$/i.exec(trimmed);
+  if (shortMatch) {
+    return activeRgbFactory(
+      parseInt(`${shortMatch[1]}${shortMatch[1]}`, 16) / 255,
+      parseInt(`${shortMatch[2]}${shortMatch[2]}`, 16) / 255,
+      parseInt(`${shortMatch[3]}${shortMatch[3]}`, 16) / 255,
+    );
+  }
+  const match = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(trimmed);
+  if (!match) return activeRgbFactory(0, 0, 0);
+  return activeRgbFactory(
+    parseInt(match[1], 16) / 255,
+    parseInt(match[2], 16) / 255,
+    parseInt(match[3], 16) / 255,
+  );
 }
 
 function decodeBasicEntities(value: string): string {
@@ -59,7 +85,7 @@ function decodeBasicEntities(value: string): string {
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
-    .replace(/&#39;/g, "'");
+    .replace(/&#39;/gi, "'");
 }
 
 function bufferFromBase64(base64: string): string {

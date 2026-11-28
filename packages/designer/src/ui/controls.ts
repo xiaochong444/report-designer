@@ -1,6 +1,25 @@
 import { createIcon, type DesignerIconName } from './icons';
 import { applyStyles, h, type ChildNodeLike, type StyleMap } from './dom';
 
+function resolveDesignerTheme(anchor?: HTMLElement | null): string {
+  const scoped = anchor?.closest?.('.rd-designer-shell')?.getAttribute('data-theme');
+  if (scoped) return scoped;
+  if (typeof document !== 'undefined') {
+    const shell = document.querySelector<HTMLElement>('.rd-designer-shell[data-theme]');
+    if (shell?.dataset.theme) return shell.dataset.theme;
+  }
+  return 'light';
+}
+
+export function syncOpenPortalThemes(theme: string): void {
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll<HTMLElement>(
+    '.rd-ui-modal-backdrop, .rd-ui-menu, .rd-ui-popover, .rd-ui-toast-container',
+  ).forEach(el => {
+    el.dataset.theme = theme;
+  });
+}
+
 export interface ButtonOptions {
   label?: string;
   ariaLabel?: string;
@@ -276,6 +295,7 @@ export function createSelect<T extends string | number = string>(options: Select
     const popover = h('div', {
       className: 'rd-ui-popover rd-select-popover',
       attrs: { role: 'listbox', 'aria-label': options.ariaLabel ?? 'Options' },
+      dataset: { theme: resolveDesignerTheme(trigger) },
     });
 
     let query = '';
@@ -655,6 +675,7 @@ function openColorPickerPopover(options: {
   const popover = h('div', {
     className: 'rd-ui-popover rd-color-popover',
     attrs: { role: 'dialog', 'aria-label': 'Color Picker', 'data-testid': 'rd-color-popover' },
+    dataset: { theme: resolveDesignerTheme(options.anchor) },
   });
 
   // 1. 2D SV Spectrum Pad
@@ -1264,6 +1285,7 @@ export interface ModalController {
 export function openModal(options: ModalOptions): ModalController {
   const backdrop = h('div', {
     className: `rd-ui-modal-backdrop${options.fullscreen ? ' is-fullscreen' : ''}`,
+    dataset: { theme: resolveDesignerTheme() },
   });
   const dialog = h('div', {
     className: 'rd-ui-modal',
@@ -1383,8 +1405,14 @@ export function showToast(message: string, type: 'info' | 'success' | 'error' = 
   if (typeof document === 'undefined' || !document.body) return;
   let container = document.getElementById('rd-ui-toast-container');
   if (!container) {
-    container = h('div', { id: 'rd-ui-toast-container', className: 'rd-ui-toast-container' });
+    container = h('div', {
+      id: 'rd-ui-toast-container',
+      className: 'rd-ui-toast-container',
+      dataset: { theme: resolveDesignerTheme() },
+    });
     document.body.appendChild(container);
+  } else {
+    container.dataset.theme = resolveDesignerTheme();
   }
   const toast = h('div', {
     className: `rd-ui-toast rd-ui-toast-${type}`,
@@ -1472,6 +1500,7 @@ export function openFloatingMenu(options: {
     const menu = h('div', {
       className: depth === 0 ? 'rd-ui-menu' : 'rd-ui-menu rd-ui-submenu',
       attrs: { role: 'menu', 'data-testid': depth === 0 ? options.testId : undefined },
+      dataset: { theme: resolveDesignerTheme() },
     });
 
     for (const entry of items) {

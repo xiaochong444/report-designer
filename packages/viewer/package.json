@@ -11,9 +11,13 @@
     },
     "./styles.css": "./dist/styles/viewer.css"
   },
+  "sideEffects": [
+    "./dist/styles/viewer.css"
+  ],
   "files": [
     "dist",
-    "LICENSE"
+    "LICENSE",
+    "README.md"
   ],
   "publishConfig": {
     "access": "public"
@@ -27,7 +31,6 @@
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",
-    "bwip-js": "^4.11.1",
     "lodash-es": "^4.17.21",
     "pdf-lib": "^1.17.1"
   },

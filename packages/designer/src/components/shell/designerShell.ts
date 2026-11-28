@@ -10,8 +10,9 @@ import { createDesignerStatusBar } from './designerStatusBar';
 import { openTextStyleLibraryDialog } from '../textStyleLibraryDialog';
 import { openConditionalFormatManager } from '../conditionalFormatManager';
 import { openReportCheckerDialog } from '../dialogs/reportCheckerDialog';
+import { openReportWizardDialog } from '../dialogs/reportWizardDialog';
 import { DisposableStore, h, type DesignerContext } from '../../ui/dom';
-import { createButton, openFloatingMenu, type ModalController } from '../../ui/controls';
+import { createButton, openFloatingMenu, syncOpenPortalThemes, type ContextMenuEntry, type ModalController } from '../../ui/controls';
 
 type DockMode = 'pinned' | 'auto';
 const LEFT_DOCK_STORAGE_KEY = 'rd-designer-left-panel-dock';
@@ -195,11 +196,74 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
       }),
     );
 
-    quickTitle.textContent = st.template.name || t('shell.untitledReport');
-    root.dataset.theme = st.designerTheme ?? 'light';
-
     const isEn = ctx.getLocale() === 'en-US';
+    const timeline = st.getHistoryTimeline();
+    const totalHistorySteps = timeline.past.length + timeline.future.length;
+    quickBtns.appendChild(
+      createButton({
+        testId: 'designer-history-btn',
+        ariaLabel: isEn ? 'History Timeline' : '操作历史记录',
+        title: isEn ? 'Undo/Redo History Timeline' : '查看操作历史并跳转任意步骤',
+        icon: 'down',
+        variant: 'text',
+        disabled: totalHistorySteps === 0,
+        onClick: (ev) => {
+          const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+          const currentTimeline = ctx.store.getState().getHistoryTimeline();
+          const currentLen = currentTimeline.past.length;
+          const items: ContextMenuEntry[] = [
+            {
+              key: 'hist-0',
+              label: isEn ? 'Initial State' : '初始状态',
+              checked: currentLen === 0,
+              onClick: () => ctx.store.getState().jumpToHistory(0),
+            },
+            ...currentTimeline.past.map(entry => ({
+              key: `hist-${entry.index}`,
+              label: `${entry.index}. ${entry.label}`,
+              checked: entry.index === currentLen,
+              onClick: () => ctx.store.getState().jumpToHistory(entry.index),
+            })),
+            ...(currentTimeline.future.length > 0 ? [{ type: 'divider' as const, key: 'hist-div' }] : []),
+            ...currentTimeline.future.map(entry => ({
+              key: `hist-f-${entry.index}`,
+              label: `${entry.index}. ${entry.label} (${isEn ? 'redo' : '重做'})`,
+              onClick: () => ctx.store.getState().jumpToHistory(entry.index),
+            })),
+          ];
+          openFloatingMenu({ x: rect.left, y: rect.bottom + 4, testId: 'designer-history-menu', items });
+        },
+      }),
+    );
+
+    quickTitle.textContent = st.template.name || t('shell.untitledReport');
+    const activeTheme = st.designerTheme ?? 'light';
+    root.dataset.theme = activeTheme;
+    syncOpenPortalThemes(activeTheme);
+
     quickMeta.textContent = '';
+    quickMeta.appendChild(
+      createButton({
+        testId: 'open-report-wizard-btn',
+        ariaLabel: isEn ? 'Report Wizard' : '报表向导',
+        title: isEn ? 'One-Click Report Wizard' : '一键报表向导（根据当前数据自动生成报表）',
+        label: isEn ? 'Wizard' : '向导',
+        icon: 'appstore',
+        variant: 'text',
+        onClick: () => openReportWizardDialog(ctx),
+      }),
+    );
+    quickMeta.appendChild(
+      createButton({
+        testId: 'toggle-live-data-preview',
+        ariaLabel: isEn ? 'Live Data Preview' : '画布实时数据预览',
+        title: isEn ? 'Toggle Live JSON Data Values on Canvas' : '切换画布实时数据预览（直接查看绑定字段真实值）',
+        label: st.liveDataPreview ? (isEn ? 'Live Data: On' : '实时数据: 开') : (isEn ? 'Live Data' : '实时数据'),
+        icon: 'eye',
+        variant: st.liveDataPreview ? 'primary' : 'text',
+        onClick: () => ctx.store.getState().setLiveDataPreview(!st.liveDataPreview),
+      }),
+    );
     quickMeta.appendChild(
       createButton({
         testId: 'quick-report-checker',

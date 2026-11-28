@@ -85,10 +85,6 @@ export function onChartRendererChange(listener: ChartRendererListener): () => vo
   };
 }
 
-function isJsdom(): boolean {
-  return typeof window !== 'undefined' && window.navigator.userAgent.toLowerCase().includes('jsdom');
-}
-
 function documentHasCharts(renderDocument: RenderDocument): boolean {
   const checkBox = (box: RenderComponentBox): boolean => {
     if (box.type === 'chart') return true;
@@ -110,9 +106,6 @@ function documentHasCharts(renderDocument: RenderDocument): boolean {
 export async function resolveChartSnapshots(renderDocument: RenderDocument): Promise<RenderDocument> {
   const renderer = activeChartRenderer;
   if (!renderer?.renderChartSnapshot) {
-    return renderDocument;
-  }
-  if (typeof window === 'undefined' || !window.document?.body || isJsdom()) {
     return renderDocument;
   }
   if (!documentHasCharts(renderDocument)) {

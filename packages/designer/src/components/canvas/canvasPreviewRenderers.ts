@@ -133,20 +133,25 @@ export function renderComponentCanvasContent(
   selectedTableCell: TableCellSelection | null,
   labels: ComponentRenderLabels,
   tableEditing?: TableEditingCallbacks,
+  resolveLiveText?: (raw: string) => string,
 ): Node {
   const anyComp = comp as any;
+  const displayText = (raw: unknown): string => {
+    const str = String(raw ?? '');
+    return resolveLiveText ? resolveLiveText(str) : str;
+  };
   switch (comp.type) {
     case 'text': {
       const inner = h('div', {
-        text: anyComp.text ?? '',
+        text: displayText(anyComp.text),
         style: { width: '100%', textAlign: anyComp.textAlign || 'left', whiteSpace: 'pre-wrap' },
       });
       return inner;
     }
     case 'image': {
-      const src = anyComp.src || '';
+      const src = displayText(anyComp.src || '');
       const fitMode = anyComp.fitMode === 'stretch' || anyComp.fitMode === 'fill' ? 'fill' : anyComp.fitMode || 'contain';
-      if (src) {
+      if (src && !src.includes('{')) {
         return h('img', {
           attrs: { src, alt: '', draggable: 'false' },
           style: { width: '100%', height: '100%', objectFit: fitMode },
@@ -166,7 +171,7 @@ export function renderComponentCanvasContent(
       });
     }
     case 'barcode': {
-      const value = String(anyComp.value || '');
+      const value = displayText(anyComp.value || '');
       const symbol = renderCodeSymbolSvg({
         type: 'barcode',
         value,
@@ -191,7 +196,7 @@ export function renderComponentCanvasContent(
     case 'qrcode': {
       const symbol = renderCodeSymbolSvg({
         type: 'qrcode',
-        value: String(anyComp.value || ''),
+        value: displayText(anyComp.value || ''),
         format: anyComp.format || 'QR_CODE',
         foregroundColor: anyComp.foregroundColor,
       });
@@ -202,7 +207,7 @@ export function renderComponentCanvasContent(
       });
     }
     case 'checkbox': {
-      const checked = readDesignBoolean(anyComp.checked);
+      const checked = readDesignBoolean(resolveLiveText ? displayText(anyComp.checked) : anyComp.checked);
       return h(
         'div',
         {
@@ -224,12 +229,12 @@ export function renderComponentCanvasContent(
           },
         }),
         anyComp.label
-          ? h('span', { text: anyComp.label, style: { fontSize: 11, color: '#111', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } })
+          ? h('span', { text: displayText(anyComp.label), style: { fontSize: 11, color: '#111', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } })
           : null,
       );
     }
     case 'table':
-      return renderTablePreview(comp as TableComponent, bandId, selectedTableCell, tableEditing);
+      return renderTablePreview(comp as TableComponent, bandId, selectedTableCell, tableEditing, resolveLiveText);
     case 'chart':
       return renderChartPreview(comp as ChartComponent);
     case 'crosstab':
@@ -429,6 +434,7 @@ function renderTablePreview(
   bandId: string,
   selectedTableCell: TableCellSelection | null,
   editing?: TableEditingCallbacks,
+  resolveLiveText?: (raw: string) => string,
 ): HTMLDivElement {
   const normalized = normalizeTable(table);
   const rows = normalized.rows ?? [];
@@ -598,9 +604,11 @@ function renderTablePreview(
         cellEl.appendChild(input);
         window.setTimeout(() => input.focus(), 0);
       } else {
+        const rawCellText = cell.text ?? '';
+        const shownText = resolveLiveText ? resolveLiveText(rawCellText) : rawCellText;
         cellEl.appendChild(
           h('span', {
-            text: cell.text ?? '',
+            text: shownText,
             style: {
               width: inheritedStyle.wrap ? '100%' : undefined,
               overflow: 'hidden',
@@ -635,6 +643,27 @@ function renderTablePreview(
           }),
         );
       }
+
+      cellEl.appendChild(
+        h('div', {
+          attrs: {
+            'data-table-row-resize': '',
+            'data-table-id': normalized.id,
+            'data-band-id': bandId,
+            'data-table-row': rowIndex,
+            'data-row-height': rowHeights[rowIndex] ?? 8,
+          },
+          style: {
+            position: 'absolute',
+            left: 0,
+            bottom: -3,
+            width: '100%',
+            height: 6,
+            cursor: 'row-resize',
+            zIndex: 3,
+          },
+        }),
+      );
 
       root.appendChild(cellEl);
     });

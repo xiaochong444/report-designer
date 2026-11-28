@@ -36,6 +36,13 @@ export type CssStyleMap = Record<string, string | number | undefined>;
 
 export type MountedChartRecord = MountedChartHandle;
 
+export interface RenderDrillDownPayload {
+  pageId?: string;
+  parameters?: Record<string, unknown>;
+  componentId: string;
+  sortField?: string;
+}
+
 export interface RenderComponentDomOptions {
   zoom: number;
   parentOriginX?: number;
@@ -44,6 +51,8 @@ export interface RenderComponentDomOptions {
   chartKeyPrefix?: string;
   previousCharts?: Map<string, MountedChartHandle>;
   activeCharts?: Map<string, MountedChartHandle>;
+  interactive?: boolean;
+  onDrillDown?: (payload: RenderDrillDownPayload) => void;
 }
 
 const UNITLESS_CSS_PROPS = new Set([
@@ -81,10 +90,13 @@ export function renderComponentToDom(
     chartKeyPrefix = '',
     previousCharts,
     activeCharts,
+    interactive = false,
+    onDrillDown,
   } = options;
   const scale = zoom / 100;
   const style = toAbsoluteStyle(component, scale, parentOriginX, parentOriginY);
 
+  let rendered: HTMLElement | SVGElement;
   switch (component.type) {
     case 'panel':
     case 'subreport': {
@@ -103,11 +115,14 @@ export function renderComponentToDom(
               chartKeyPrefix: `${chartKeyPrefix}${component.id}:`,
               previousCharts,
               activeCharts,
+              interactive,
+              onDrillDown,
             }),
           );
         }
       }
-      return el;
+      rendered = el;
+      break;
     }
     case 'text': {
       const textComp = component as RenderText;
@@ -121,7 +136,8 @@ export function renderComponentToDom(
       applyInlineStyle(content, textContentStyle(textComp));
       content.textContent = textComp.content;
       el.appendChild(content);
-      return el;
+      rendered = el;
+      break;
     }
     case 'image': {
       const imgComp = component as RenderImage;
@@ -131,10 +147,12 @@ export function renderComponentToDom(
       img.src = imgComp.src;
       img.alt = '';
       applyInlineStyle(img, { ...style, objectFit: imageFitMode(imgComp) });
-      return img;
+      rendered = img;
+      break;
     }
     case 'chart': {
-      return renderChartElement(component as RenderChart, style, scale, ownerDocument, `${chartKeyPrefix}${component.id}`, previousCharts, activeCharts);
+      rendered = renderChartElement(component as RenderChart, style, scale, ownerDocument, `${chartKeyPrefix}${component.id}`, previousCharts, activeCharts);
+      break;
     }
     case 'richtext': {
       const richComp = component as RenderRichText;
@@ -143,28 +161,36 @@ export function renderComponentToDom(
       el.setAttribute('data-report-component', component.id);
       applyInlineStyle(el, { ...style, overflow: 'hidden' });
       el.innerHTML = sanitizeRichHtml(richComp.html);
-      return el;
+      rendered = el;
+      break;
     }
     case 'line': {
-      return renderLineElement(component as RenderLine, style, ownerDocument);
+      rendered = renderLineElement(component as RenderLine, style, ownerDocument);
+      break;
     }
     case 'shape': {
-      return renderShapeElement(component as RenderShape, style, ownerDocument);
+      rendered = renderShapeElement(component as RenderShape, style, ownerDocument);
+      break;
     }
     case 'checkbox': {
-      return renderCheckboxElement(component as RenderCheckbox, style, scale, ownerDocument);
+      rendered = renderCheckboxElement(component as RenderCheckbox, style, scale, ownerDocument);
+      break;
     }
     case 'barcode': {
-      return renderBarcodeElement(component as RenderBarcode, style, scale, ownerDocument);
+      rendered = renderBarcodeElement(component as RenderBarcode, style, scale, ownerDocument);
+      break;
     }
     case 'qrcode': {
-      return renderQRCodeElement(component as RenderQRCode, style, ownerDocument);
+      rendered = renderQRCodeElement(component as RenderQRCode, style, ownerDocument);
+      break;
     }
     case 'table': {
-      return renderTableElement(component as RenderTable, style, scale, ownerDocument);
+      rendered = renderTableElement(component as RenderTable, style, scale, ownerDocument, interactive);
+      break;
     }
     case 'crosstab': {
-      return renderCrossTabElement(component as RenderCrossTab, style, scale, ownerDocument);
+      rendered = renderCrossTabElement(component as RenderCrossTab, style, scale, ownerDocument);
+      break;
     }
     case 'sparkline': {
       const sp = component as RenderSparkline;
@@ -173,7 +199,8 @@ export function renderComponentToDom(
       el.setAttribute('data-report-component', component.id);
       applyInlineStyle(el, { ...style, overflow: 'hidden' });
       el.innerHTML = buildSparklineSvgMarkup(sp, sp.width, sp.height);
-      return el;
+      rendered = el;
+      break;
     }
     case 'gauge': {
       const gg = component as RenderGauge;
@@ -182,16 +209,62 @@ export function renderComponentToDom(
       el.setAttribute('data-report-component', component.id);
       applyInlineStyle(el, { ...style, overflow: 'hidden' });
       el.innerHTML = buildGaugeSvgMarkup(gg, gg.width, gg.height);
-      return el;
+      rendered = el;
+      break;
     }
     default: {
       const el = ownerDocument.createElement('div');
       el.setAttribute('data-testid', 'render-component-unknown');
       el.setAttribute('data-report-component', component.id);
       applyInlineStyle(el, style);
-      return el;
+      rendered = el;
+      break;
     }
   }
+
+  if (interactive) {
+    attachInteractiveBehavior(rendered, component, ownerDocument, onDrillDown);
+  }
+  return rendered;
+}
+
+function attachInteractiveBehavior(
+  el: HTMLElement | SVGElement,
+  component: RenderComponentBox,
+  ownerDocument: Document,
+  onDrillDown?: (payload: RenderDrillDownPayload) => void,
+): void {
+  const interaction = component.interaction;
+  const rawLink = (component as { hyperlink?: string }).hyperlink
+    ?? (typeof interaction?.drillDownParameters?.url === 'string' ? interaction.drillDownParameters.url : undefined);
+  const safeUrl = rawLink && /^(https?:\/\/|mailto:)/i.test(rawLink.trim()) ? rawLink.trim() : undefined;
+  const hasDrillDown = Boolean(interaction?.drillDownPageId || interaction?.sortField);
+  if (!hasDrillDown && !safeUrl) return;
+
+  el.setAttribute('data-interactive', 'true');
+  el.classList.add('rd-viewer-interactive');
+  el.style.cursor = 'pointer';
+  if (safeUrl && !el.getAttribute('title')) {
+    el.setAttribute('title', safeUrl);
+  }
+
+  el.addEventListener('click', (ev) => {
+    if (hasDrillDown && onDrillDown) {
+      ev.stopPropagation();
+      onDrillDown({
+        pageId: interaction?.drillDownPageId,
+        parameters: interaction?.drillDownParameters,
+        componentId: component.id,
+        sortField: interaction?.sortField,
+      });
+      return;
+    }
+    if (safeUrl) {
+      ev.stopPropagation();
+      const win = ownerDocument.defaultView ?? (typeof window !== 'undefined' ? window : undefined);
+      win?.open(safeUrl, '_blank', 'noopener,noreferrer');
+    }
+  });
 }
 
 function renderChartElement(
@@ -594,11 +667,26 @@ function renderCrossTabElement(
   return el;
 }
 
+function parseSortableNumber(raw: string): number | null {
+  const norm = raw.trim().replace(/[¥$€£￥,\s%]/g, '');
+  if (!norm || !/^[+-]?\d+(?:\.\d+)?$/.test(norm)) return null;
+  const num = Number(norm);
+  return Number.isFinite(num) ? num : null;
+}
+
+function compareCellContents(a: string, b: string): number {
+  const numA = parseSortableNumber(a);
+  const numB = parseSortableNumber(b);
+  if (numA !== null && numB !== null) return numA - numB;
+  return a.localeCompare(b, 'zh-CN', { numeric: true });
+}
+
 function renderTableElement(
   component: RenderTable,
   style: CssStyleMap,
   scale: number,
   ownerDocument: Document,
+  interactive = false,
 ): HTMLDivElement {
   const rows = component.rows ?? [];
   const el = ownerDocument.createElement('div');
@@ -613,14 +701,91 @@ function renderTableElement(
     backgroundColor: style.backgroundColor ?? '#fff',
   });
 
-  for (const row of rows) {
-    for (const cell of row) {
-      const cellEl = ownerDocument.createElement('div');
-      applyInlineStyle(cellEl, tableCellStyle(cell as StyledRenderTableCell, scale));
-      cellEl.textContent = cell.content;
-      el.appendChild(cellEl);
+  const headerRow = rows[0];
+  const isPlainRow = (r: RenderTable['rows'][number]) => (
+    r.length === headerRow.length && r.every(c => c.rowSpan === 1 && c.colSpan === 1)
+  );
+  // Allow trailing merged footer/total rows to stay pinned at the bottom while sorting data rows above them
+  let sortableEnd = 1;
+  if (interactive && rows.length >= 2 && headerRow.length > 0 && isPlainRow(headerRow)) {
+    while (sortableEnd < rows.length && isPlainRow(rows[sortableEnd])) {
+      sortableEnd += 1;
     }
   }
+  const canSort = interactive && sortableEnd >= 2 && (sortableEnd - 1) >= 2;
+
+  if (!canSort) {
+    for (const row of rows) {
+      for (const cell of row) {
+        const cellEl = ownerDocument.createElement('div');
+        applyInlineStyle(cellEl, tableCellStyle(cell as StyledRenderTableCell, scale));
+        cellEl.textContent = cell.content;
+        el.appendChild(cellEl);
+      }
+    }
+    return el;
+  }
+
+  const originalBodyRows = rows.slice(1, sortableEnd);
+  const pinnedFooterRows = rows.slice(sortableEnd);
+  let sortCol = -1;
+  let sortDir: 'none' | 'asc' | 'desc' = 'none';
+
+  const renderInteractiveRows = () => {
+    const bodyRows = sortCol >= 0 && sortDir !== 'none'
+      ? [...originalBodyRows].sort((rowA, rowB) => {
+          const cmp = compareCellContents(rowA[sortCol]?.content ?? '', rowB[sortCol]?.content ?? '');
+          return sortDir === 'asc' ? cmp : -cmp;
+        })
+      : originalBodyRows;
+    const activeRows = [headerRow, ...bodyRows, ...pinnedFooterRows];
+    el.style.gridTemplateRows = activeRows.map(row => `${(row[0]?.height ?? 8) * MM_TO_PX * scale}px`).join(' ');
+    el.textContent = '';
+
+    headerRow.forEach((cell, colIdx) => {
+      const cellEl = ownerDocument.createElement('div');
+      const dir = sortCol === colIdx ? sortDir : 'none';
+      cellEl.className = 'rd-viewer-sort-header';
+      cellEl.setAttribute('data-sortable-col', String(colIdx));
+      cellEl.setAttribute('data-sort-dir', dir);
+      cellEl.setAttribute('title', '点击按此列排序 / Click to sort');
+      applyInlineStyle(cellEl, {
+        ...tableCellStyle(cell as StyledRenderTableCell, scale),
+        cursor: 'pointer',
+        userSelect: 'none',
+      });
+      cellEl.textContent = dir === 'asc'
+        ? `${cell.content} ▲`
+        : dir === 'desc'
+          ? `${cell.content} ▼`
+          : cell.content;
+      cellEl.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (sortCol !== colIdx) {
+          sortCol = colIdx;
+          sortDir = 'asc';
+        } else if (sortDir === 'asc') {
+          sortDir = 'desc';
+        } else {
+          sortCol = -1;
+          sortDir = 'none';
+        }
+        renderInteractiveRows();
+      });
+      el.appendChild(cellEl);
+    });
+
+    for (const row of [...bodyRows, ...pinnedFooterRows]) {
+      for (const cell of row) {
+        const cellEl = ownerDocument.createElement('div');
+        applyInlineStyle(cellEl, tableCellStyle(cell as StyledRenderTableCell, scale));
+        cellEl.textContent = cell.content;
+        el.appendChild(cellEl);
+      }
+    }
+  };
+
+  renderInteractiveRows();
   return el;
 }
 

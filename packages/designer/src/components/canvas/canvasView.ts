@@ -1,4 +1,4 @@
-import type { Band, BandType, ComponentType, Page, PanelComponent, ReportComponent, TableComponent } from '@report-designer/core';
+import { evalExpression, type Band, type BandType, type ComponentType, type Page, type PanelComponent, type ReportComponent, type TableComponent } from '@report-designer/core';
 import { hasChartRenderer } from '@report-designer/viewer';
 import type { TableCellSelection } from '../../store/designer-store';
 import { normalizeTable } from '../../table/table-structure';
@@ -38,7 +38,10 @@ type InteractionMode =
   | { type: 'idle' }
   | { type: 'move'; compIds: string[]; bandMap: Record<string, string>; origPositions: Record<string, { x: number; y: number }>; startClientX: number; startClientY: number; dragStarted: boolean }
   | { type: 'resize'; compId: string; bandId: string; handle: ResizeHandle; startX: number; startY: number; origX: number; origY: number; origW: number; origH: number }
-  | { type: 'table-cell-resize'; tableId: string; bandId: string; row: number; column: number; startX: number; origWidth: number }
+  | { type: 'table-cell-resize'; tableId: string; bandId: string; row: number; column: number; startX: number; origWidth: number; previewWidth?: number }
+  | { type: 'table-row-resize'; tableId: string; bandId: string; row: number; startY: number; origHeight: number; previewHeight?: number }
+  | { type: 'drag-guide'; orientation: 'horizontal' | 'vertical'; positionMm: number }
+  | { type: 'pan'; startClientX: number; startClientY: number; origScrollLeft: number; origScrollTop: number }
   | { type: 'select'; startX: number; startY: number }
   | { type: 'create-component'; compType: ComponentType; bandId: string; startX: number; startY: number; bandVisualTopPx: number; marginLeftPx: number; marginTopPx: number }
   | { type: 'band-resize'; bandId: string; startY: number; origHeight: number }
@@ -213,6 +216,88 @@ export function createCanvasView(
   let activeRichTextModalClose: (() => void) | null = null;
 
   let pageEl: HTMLDivElement | null = null;
+  let rulerCursorH: HTMLDivElement | null = null;
+  let rulerCursorV: HTMLDivElement | null = null;
+  let dragGuidePreview: { orientation: 'horizontal' | 'vertical'; positionMm: number } | null = null;
+  let spacePressed = false;
+
+  const buildLiveDataResolver = (band: Band): ((raw: string) => string) | undefined => {
+    const st = ctx.store.getState();
+    if (!st.liveDataPreview) return undefined;
+    const rootRow = (st.dataSources?.root?.[0] ?? {}) as Record<string, unknown>;
+    const dsKey = band.dataBand?.dataSourceId ?? band.dataSource;
+    const bandRows = dsKey ? st.dataSources?.[dsKey] : undefined;
+    const firstBandRow = (bandRows?.[0] ?? {}) as Record<string, unknown>;
+    const mergedData: Record<string, unknown> = { ...rootRow, ...firstBandRow };
+    if (dsKey && bandRows?.length) {
+      mergedData[dsKey] = firstBandRow;
+    }
+
+    const getByPath = (obj: Record<string, unknown> | undefined, path: string): unknown => {
+      if (!obj || !path) return undefined;
+      if (path in obj) return obj[path];
+      let cur: unknown = obj;
+      for (const part of path.split('.')) {
+        if (cur == null || typeof cur !== 'object') return undefined;
+        cur = (cur as Record<string, unknown>)[part];
+      }
+      return cur;
+    };
+
+    const resolveField = (source: string, field: string): unknown => {
+      if (!source) return getByPath(mergedData, field) ?? getByPath(rootRow, field);
+      if (!field) return getByPath(mergedData, source) ?? getByPath(rootRow, source);
+      const sourceRow = st.dataSources?.[source]?.[0] as Record<string, unknown> | undefined;
+      const fromSource = getByPath(sourceRow, field);
+      if (fromSource !== undefined) return fromSource;
+      const fullPath = `${source}.${field}`;
+      const fromFull = getByPath(mergedData, fullPath) ?? getByPath(rootRow, fullPath);
+      if (fromFull !== undefined) return fromFull;
+      return getByPath(mergedData, field);
+    };
+
+    const today = new Date().toISOString().slice(0, 10);
+    const variables: Record<string, unknown> = {
+      PageNumber: 1,
+      TotalPages: 1,
+      TotalPageCount: 1,
+      Line: 1,
+      RowIndex: 0,
+      RowNumber: 1,
+      Today: today,
+      Now: new Date().toLocaleString(),
+      ReportName: st.template.name || '',
+    };
+
+    return (raw: string) => {
+      if (!raw || (!raw.includes('{') && !/\b(FORMAT|SUM|AVG|COUNT|MIN|MAX|IIF|ROUND|UPPER|LOWER)\s*\(/i.test(raw))) {
+        return raw;
+      }
+      try {
+        const trimmed = raw.trim();
+        if (/^[A-Z_][A-Z0-9_]*\s*\(/i.test(trimmed)) {
+          const val = evalExpression(trimmed, resolveField, 0, variables);
+          return val == null ? '' : String(val);
+        }
+        return raw.replace(/\{([^{}]+)\}/g, (match, innerExpr) => {
+          try {
+            const val = evalExpression(match, resolveField, 0, variables);
+            if (val !== undefined && val !== null) return String(val);
+          } catch {
+            // Fall through to evaluate inner expression (e.g. {SUM(...)})
+          }
+          try {
+            const innerVal = evalExpression(String(innerExpr).trim(), resolveField, 0, variables);
+            return innerVal == null ? match : String(innerVal);
+          } catch {
+            return match;
+          }
+        });
+      } catch {
+        return raw;
+      }
+    };
+  };
 
   const root = h('div', {
     className: options.className ? `rd-canvas-scroll ${options.className}` : 'rd-canvas-scroll',
@@ -1018,14 +1103,66 @@ export function createCanvasView(
     }
   }, { passive: false });
 
-  // Global mousemove / mouseup for drag/resize/select/band-sort
+  // Global mousemove / mouseup for drag/resize/select/band-sort/ruler-guides/pan
   disposables.on(window, 'mousemove', (e: MouseEvent) => {
+    // 60fps ruler cursor tracking without re-rendering DOM
+    if (pageEl && (rulerCursorH || rulerCursorV)) {
+      const rect = pageEl.getBoundingClientRect();
+      const relX = e.clientX - rect.left;
+      const relY = e.clientY - rect.top;
+      if (rulerCursorH) {
+        if (relX >= 0 && relX <= rect.width) {
+          rulerCursorH.style.display = 'block';
+          rulerCursorH.style.left = `${Math.round(relX)}px`;
+        } else {
+          rulerCursorH.style.display = 'none';
+        }
+      }
+      if (rulerCursorV) {
+        if (relY >= 0 && relY <= rect.height) {
+          rulerCursorV.style.display = 'block';
+          rulerCursorV.style.top = `${Math.round(relY)}px`;
+        } else {
+          rulerCursorV.style.display = 'none';
+        }
+      }
+    }
+
     if (mode.type === 'idle') return;
+    if (mode.type === 'pan') {
+      root.scrollLeft = mode.origScrollLeft - (e.clientX - mode.startClientX);
+      root.scrollTop = mode.origScrollTop - (e.clientY - mode.startClientY);
+      return;
+    }
+
     const st = ctx.store.getState();
     const zoom = st.zoom;
     const page = getCurrentPage();
     if (!page) return;
     const bandLayouts = getBandLayouts(page);
+
+    if (mode.type === 'drag-guide' && pageEl) {
+      const rect = pageEl.getBoundingClientRect();
+      const posMm = mode.orientation === 'horizontal'
+        ? Math.max(0, Math.round(pxToMm(e.clientY - rect.top, zoom) * 10) / 10)
+        : Math.max(0, Math.round(pxToMm(e.clientX - rect.left, zoom) * 10) / 10);
+      mode.positionMm = posMm;
+      dragGuidePreview = { orientation: mode.orientation, positionMm: posMm };
+      render();
+      return;
+    }
+
+    if (mode.type === 'table-cell-resize') {
+      const width = Math.max(3, Math.round((mode.origWidth + pxToMm(e.clientX - mode.startX, zoom)) * 10) / 10);
+      mode.previewWidth = width;
+      return;
+    }
+
+    if (mode.type === 'table-row-resize') {
+      const height = Math.max(3, Math.round((mode.origHeight + pxToMm(e.clientY - mode.startY, zoom)) * 10) / 10);
+      mode.previewHeight = height;
+      return;
+    }
 
     if (mode.type === 'move') {
       const moveMode = mode;
@@ -1159,8 +1296,17 @@ export function createCanvasView(
           );
         }
       } else if (m.type === 'table-cell-resize') {
-        const width = Math.max(1, Math.round((m.origWidth + pxToMm(e.clientX - m.startX, st.zoom)) * 10) / 10);
+        const width = Math.max(3, Math.round((m.origWidth + pxToMm(e.clientX - m.startX, st.zoom)) * 10) / 10);
+        st.selectComponents([m.tableId]);
+        st.selectTableCell({ tableId: m.tableId, bandId: m.bandId, startRow: m.row, startColumn: m.column, endRow: m.row, endColumn: m.column });
         st.setSelectedTableCellWidth(m.row, m.column, width);
+      } else if (m.type === 'table-row-resize') {
+        const height = Math.max(3, Math.round((m.origHeight + pxToMm(e.clientY - m.startY, st.zoom)) * 10) / 10);
+        st.setTableRowHeight(m.tableId, m.bandId, m.row, height);
+      } else if (m.type === 'drag-guide') {
+        if (m.positionMm > 0) {
+          st.addUserGuide(m.orientation, m.positionMm);
+        }
       } else if (m.type === 'band-resize') {
         const band = page.bands.find(b => b.id === m.bandId);
         if (band && band.height !== m.origHeight) {
@@ -1174,10 +1320,18 @@ export function createCanvasView(
     }
     selBox = null;
     guides = [];
+    dragGuidePreview = null;
     bandReorderTarget = null;
     bandDragPreview = null;
     componentMoveTargetBandId = null;
     render();
+  });
+
+  disposables.on(window, 'keyup', (e: KeyboardEvent) => {
+    if (e.code === 'Space' && spacePressed) {
+      spacePressed = false;
+      if (pageEl) pageEl.style.cursor = 'default';
+    }
   });
 
   // Keyboard shortcuts
@@ -1185,6 +1339,16 @@ export function createCanvasView(
     if (!root.isConnected || isEditableKeyboardTarget(e.target)) return;
     const st = ctx.store.getState();
     const isCtrl = e.ctrlKey || e.metaKey;
+
+    if (e.code === 'Space' && !e.repeat) {
+      e.preventDefault();
+      spacePressed = true;
+      if (pageEl) pageEl.style.cursor = 'grab';
+      return;
+    }
+    if (isCtrl && e.key === '0') { e.preventDefault(); st.setZoom(1); return; }
+    if (isCtrl && (e.key === '=' || e.key === '+')) { e.preventDefault(); st.setZoom(Math.min(4, Math.round((st.zoom + 0.1) * 100) / 100)); return; }
+    if (isCtrl && e.key === '-') { e.preventDefault(); st.setZoom(Math.max(0.25, Math.round((st.zoom - 0.1) * 100) / 100)); return; }
 
     if (e.key === 'Escape') {
       if (st.pendingBandInsertType) {
@@ -1258,7 +1422,7 @@ export function createCanvasView(
     }
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && st.selectedComponentIds.length > 0) {
       e.preventDefault();
-      const step = e.altKey ? 0.5 : isCtrl ? (st.gridSizeMm || GRID_MM) : 1;
+      const step = e.altKey ? 0.2 : isCtrl ? (st.gridSizeMm || GRID_MM) : 1;
       const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
       const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
       if (e.shiftKey) st.resizeSelectedBy(dx, dy);
@@ -1268,8 +1432,14 @@ export function createCanvasView(
 
   const buildRuler = (direction: 'horizontal' | 'vertical', lengthMm: number, printableOffsetPx: number, offsetPx: number, crossOffsetPx: number, zoom: number) => {
     const isH = direction === 'horizontal';
+    const isDark = ctx.store.getState().designerTheme === 'dark';
     const lengthPx = Math.max(1, Math.round(mmToPx(lengthMm) * zoom));
     const stepPx = MM_TO_PX * zoom;
+    const majorColor = isDark ? '#94a3b8' : '#555';
+    const minorColor = isDark ? '#475569' : '#8f8f8f';
+    const labelColor = isDark ? '#cbd5e1' : '#444';
+    const borderColor = isDark ? '#334155' : '#b9b9b9';
+    const bgColor = isDark ? '#172033' : '#f1f1f1';
     const svgParts: string[] = [];
     for (let mm = 0; mm <= lengthMm; mm += 1) {
       const pos = printableOffsetPx + mm * stepPx;
@@ -1277,31 +1447,57 @@ export function createCanvasView(
       const major = mm % 10 === 0;
       const medium = mm % 5 === 0;
       const tickLen = major ? 16 : medium ? 11 : 6;
-      const stroke = major ? '#555' : '#8f8f8f';
+      const stroke = major ? majorColor : minorColor;
       const sw = major ? 1 : 0.5;
       if (isH) {
         svgParts.push(`<line x1="${pos}" y1="${RULER_SIZE}" x2="${pos}" y2="${RULER_SIZE - tickLen}" stroke="${stroke}" stroke-width="${sw}"/>`);
-        if (major) svgParts.push(`<text x="${pos + 4}" y="11" font-size="8" fill="#444" font-family="Arial">${mm / 10}</text>`);
+        if (major) svgParts.push(`<text x="${pos + 4}" y="11" font-size="8" fill="${labelColor}" font-family="Arial">${mm / 10}</text>`);
       } else {
         svgParts.push(`<line x1="${RULER_SIZE}" y1="${pos}" x2="${RULER_SIZE - tickLen}" y2="${pos}" stroke="${stroke}" stroke-width="${sw}"/>`);
-        if (major) svgParts.push(`<text x="2" y="${pos + 3}" font-size="8" fill="#444" font-family="Arial">${mm / 10}</text>`);
+        if (major) svgParts.push(`<text x="2" y="${pos + 3}" font-size="8" fill="${labelColor}" font-family="Arial">${mm / 10}</text>`);
       }
     }
 
-    return h('div', {
+    const cursorLine = h('div', {
+      attrs: { 'data-testid': isH ? 'ruler-cursor-h' : 'ruler-cursor-v' },
+      style: {
+        position: 'absolute',
+        display: 'none',
+        pointerEvents: 'none',
+        backgroundColor: '#ef4444',
+        zIndex: 5,
+        ...(isH ? { top: 0, bottom: 0, width: 1 } : { left: 0, right: 0, height: 1 }),
+      },
+    });
+    if (isH) rulerCursorH = cursorLine;
+    else rulerCursorV = cursorLine;
+
+    const rulerEl = h('div', {
       attrs: { 'data-testid': `designer-ruler-${direction}`, 'data-printable-offset-px': Math.round(printableOffsetPx) },
+      title: ctx.getLocale() === 'en-US' ? 'Drag from ruler to create a guide line' : '从标尺拖出可创建持久化辅助参考线',
       html: `<svg width="${isH ? lengthPx : RULER_SIZE}" height="${isH ? RULER_SIZE : lengthPx}" style="display:block">${svgParts.join('')}</svg>`,
       style: {
         position: 'absolute',
         ...(isH
-          ? { left: offsetPx, top: crossOffsetPx, width: lengthPx, height: RULER_SIZE, borderBottom: '1px solid #b9b9b9' }
-          : { left: crossOffsetPx, top: offsetPx, width: RULER_SIZE, height: lengthPx, borderRight: '1px solid #b9b9b9' }),
+          ? { left: offsetPx, top: crossOffsetPx, width: lengthPx, height: RULER_SIZE, borderBottom: `1px solid ${borderColor}`, cursor: 'ns-resize' }
+          : { left: crossOffsetPx, top: offsetPx, width: RULER_SIZE, height: lengthPx, borderRight: `1px solid ${borderColor}`, cursor: 'ew-resize' }),
         overflow: 'hidden',
-        backgroundColor: '#f1f1f1',
+        backgroundColor: bgColor,
         zIndex: 1000,
         userSelect: 'none',
       },
+      on: {
+        mousedown: (rawEv: Event) => {
+          const ev = rawEv as MouseEvent;
+          if (ev.button !== 0) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          mode = { type: 'drag-guide', orientation: direction, positionMm: 0 };
+        },
+      },
     });
+    rulerEl.appendChild(cursorLine);
+    return rulerEl;
   };
 
   const render = () => {
@@ -1366,6 +1562,17 @@ export function createCanvasView(
       on: {
         mousedown: (rawEv: Event) => {
           const ev = rawEv as MouseEvent;
+          if (ev.button === 1 || (ev.button === 0 && spacePressed)) {
+            ev.preventDefault();
+            mode = {
+              type: 'pan',
+              startClientX: ev.clientX,
+              startClientY: ev.clientY,
+              origScrollLeft: root.scrollLeft,
+              origScrollTop: root.scrollTop,
+            };
+            return;
+          }
           if (ev.button !== 0) return;
           const target = ev.target as HTMLElement;
 
@@ -1436,6 +1643,21 @@ export function createCanvasView(
               column: Number(cellResize.dataset.tableColumn),
               startX: ev.clientX,
               origWidth: Number(cellResize.dataset.cellWidth) || 20,
+            };
+            return;
+          }
+
+          // Check table row height resize
+          const rowResize = target.closest('[data-table-row-resize]') as HTMLElement | null;
+          if (rowResize) {
+            ev.stopPropagation();
+            mode = {
+              type: 'table-row-resize',
+              tableId: rowResize.dataset.tableId!,
+              bandId: rowResize.dataset.bandId!,
+              row: Number(rowResize.dataset.tableRow),
+              startY: ev.clientY,
+              origHeight: Number(rowResize.dataset.rowHeight) || 8,
             };
             return;
           }
@@ -1831,6 +2053,7 @@ export function createCanvasView(
           compInner.appendChild(input);
           window.setTimeout(() => input.focus(), 0);
         } else {
+          const liveResolver = buildLiveDataResolver(band);
           compInner.appendChild(
             renderComponentCanvasContent(comp, band.id, st.selectedTableCell, labels, {
               editingCell,
@@ -1844,7 +2067,7 @@ export function createCanvasView(
               },
               onEditTextChange: text => { editText = text; },
               onFinishTableCellEdit: text => finishTableCellEdit(text),
-            }),
+            }, liveResolver),
           );
         }
 
@@ -2015,6 +2238,38 @@ export function createCanvasView(
 
     paper.appendChild(contentArea);
 
+    // Persistent user guidelines (dragged from rulers; double-click to remove)
+    const allUserGuides = [
+      ...(st.userGuides ?? []),
+      ...(dragGuidePreview ? [{ id: '__preview__', ...dragGuidePreview }] : []),
+    ];
+    for (const ug of allUserGuides) {
+      const isH = ug.orientation === 'horizontal';
+      const posPx = mmToPx(ug.positionMm);
+      paper.appendChild(
+        h('div', {
+          attrs: { 'data-testid': `designer-user-guide-${ug.orientation}`, 'data-guide-id': ug.id },
+          title: ctx.getLocale() === 'en-US'
+            ? `Guide ${ug.positionMm} mm (double-click to delete)`
+            : `参考线 ${ug.positionMm} mm（双击删除）`,
+          style: {
+            position: 'absolute',
+            zIndex: 9992,
+            ...(isH
+              ? { left: 0, right: 0, top: posPx, height: 1, borderTop: '1px dashed #06b6d4', cursor: 'ns-resize' }
+              : { top: 0, bottom: 0, left: posPx, width: 1, borderLeft: '1px dashed #06b6d4', cursor: 'ew-resize' }),
+            pointerEvents: ug.id === '__preview__' ? 'none' : 'auto',
+          },
+          on: ug.id === '__preview__' ? undefined : {
+            dblclick: (ev: Event) => {
+              ev.stopPropagation();
+              ctx.store.getState().removeUserGuide(ug.id);
+            },
+          },
+        }),
+      );
+    }
+
     // Marquee selection box
     if (selBox) {
       paper.appendChild(
@@ -2038,6 +2293,7 @@ export function createCanvasView(
     root.appendChild(stage);
 
     // Floating Zoom bar
+    const isDarkTheme = st.designerTheme === 'dark';
     const zoomBtn = (label: string, title: string, onClick: () => void, width = 24) => h('button', {
       text: label,
       title,
@@ -2045,16 +2301,16 @@ export function createCanvasView(
       style: {
         width,
         height: 24,
-        border: '1px solid #d9d9d9',
+        border: `1px solid ${isDarkTheme ? '#475569' : '#d9d9d9'}`,
         borderRadius: 3,
-        backgroundColor: '#fff',
+        backgroundColor: isDarkTheme ? '#1e293b' : '#fff',
         cursor: 'pointer',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         fontSize: width > 24 ? 10 : 13,
         padding: 0,
-        color: '#555',
+        color: isDarkTheme ? '#e2e8f0' : '#555',
       },
       on: { click: onClick },
     });
@@ -2068,10 +2324,10 @@ export function createCanvasView(
           float: 'right',
           right: 16,
           bottom: 16,
-          backgroundColor: '#fff',
-          border: '1px solid #d9d9d9',
+          backgroundColor: isDarkTheme ? '#172033' : '#fff',
+          border: `1px solid ${isDarkTheme ? '#334155' : '#d9d9d9'}`,
           borderRadius: 4,
-          boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
+          boxShadow: isDarkTheme ? '0 4px 12px rgba(0,0,0,0.45)' : '0 2px 8px rgba(0,0,0,0.12)',
           zIndex: 10000,
           display: 'inline-flex',
           alignItems: 'center',
@@ -2085,11 +2341,11 @@ export function createCanvasView(
       h('span', {
         text: `${Math.round(zoom * 100)}%`,
         title: t('canvas.zoomReset'),
-        style: { fontSize: 11, color: '#555', cursor: 'pointer', padding: '0 6px', minWidth: 40, textAlign: 'center' },
+        style: { fontSize: 11, color: isDarkTheme ? '#cbd5e1' : '#555', cursor: 'pointer', padding: '0 6px', minWidth: 40, textAlign: 'center' },
         on: { click: () => st.setZoom(1) },
       }),
       zoomBtn('+', t('canvas.zoomIn'), () => st.setZoom(Math.min(4, Math.round((zoom + 0.1) * 100) / 100))),
-      h('div', { style: { width: 1, height: 18, backgroundColor: '#d9d9d9', margin: '0 2px' } }),
+      h('div', { style: { width: 1, height: 18, backgroundColor: isDarkTheme ? '#334155' : '#d9d9d9', margin: '0 2px' } }),
       zoomBtn('50%', '50%', () => st.setZoom(0.5), 30),
       zoomBtn('100%', '100%', () => st.setZoom(1), 36),
       zoomBtn('200%', '200%', () => st.setZoom(2), 36),

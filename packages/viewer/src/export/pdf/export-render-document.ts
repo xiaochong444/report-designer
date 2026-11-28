@@ -1,17 +1,55 @@
-import { degrees, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
-import fontkit from '@pdf-lib/fontkit';
+import type { PDFDocument, StandardFonts as StandardFontsType } from 'pdf-lib';
 import { DEFAULT_REPORT_FONT_FAMILY, type PageBorder, type PageWatermark, type RenderDocument } from '@report-designer/core';
 import { drawRenderComponent, normalizeFontFamilyKey, type PdfFontSet, type PdfFontVariants } from './pdf-draw-component';
-import { dataUrlToUint8Array, safePdfText } from './pdf-component-rendering';
+import { configurePdfRgbFactory, dataUrlToUint8Array, safePdfText } from './pdf-component-rendering';
 import { resolveChartSnapshots } from '../../renderers/chart-registry';
 import { printableBorderWidthPt } from '../../renderers/border-width';
+import { installBrowserTextMetrics } from '../../renderers/text-metrics';
 
 const MM_TO_PT = 72 / 25.4;
+
+type PdfLibModule = typeof import('pdf-lib');
+
+const pdfFontBytesCache = new Map<string, Promise<Uint8Array | undefined>>();
+
+/**
+ * Fetch and cache binary font bytes (TTF/OTF/WOFF2) from a URL or data URL
+ * so vector CJK fonts can be embedded cleanly into exported PDFs.
+ */
+export async function loadPdfFontBytes(url: string): Promise<Uint8Array | undefined> {
+  const trimmed = url.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('data:')) {
+    const bytes = dataUrlToUint8Array(trimmed);
+    return bytes.byteLength > 0 ? bytes : undefined;
+  }
+  const existing = pdfFontBytesCache.get(trimmed);
+  if (existing) return existing;
+  const pending = (async () => {
+    try {
+      if (typeof fetch !== 'function') return undefined;
+      const res = await fetch(trimmed);
+      if (!res.ok) return undefined;
+      const buf = await res.arrayBuffer();
+      return buf.byteLength > 0 ? new Uint8Array(buf) : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  pdfFontBytesCache.set(trimmed, pending);
+  return pending;
+}
+
+export function clearPdfFontCache(): void {
+  pdfFontBytesCache.clear();
+}
 
 export interface PdfExportOptions {
   fontBytes?: Uint8Array;
   fontBytesByFamily?: Record<string, Uint8Array | PdfFontFamilyBytes>;
   fallbackFontName?: string;
+  /** Automatically fetch & embed vector fonts declared in `document.fonts` (default: true). */
+  autoEmbedDocumentFonts?: boolean;
 }
 
 export interface PdfFontFamilyBytes {
@@ -21,16 +59,58 @@ export interface PdfFontFamilyBytes {
   boldItalic?: Uint8Array;
 }
 
+async function resolveDocumentFontBytes(
+  document: RenderDocument,
+  options: PdfExportOptions,
+): Promise<Record<string, Uint8Array | PdfFontFamilyBytes>> {
+  const merged: Record<string, Uint8Array | PdfFontFamilyBytes> = {
+    ...(options.fontBytesByFamily ?? {}),
+  };
+  if (options.autoEmbedDocumentFonts === false || !document.fonts?.length) {
+    return merged;
+  }
+
+  const existingKeys = new Set(Object.keys(merged).map(normalizeFontFamilyKey));
+  await Promise.all(
+    document.fonts.map(async (font) => {
+      const source = font.source?.dataUrl || font.source?.url;
+      if (!source) return;
+      const key = normalizeFontFamilyKey(font.family);
+      if (!key || existingKeys.has(key)) return;
+      const bytes = await loadPdfFontBytes(source);
+      if (bytes && bytes.byteLength > 0) {
+        merged[font.family] = bytes;
+        existingKeys.add(key);
+      }
+    }),
+  );
+  return merged;
+}
+
 export async function exportRenderDocumentToPDF(
   document: RenderDocument,
   options: PdfExportOptions = {},
 ): Promise<Uint8Array> {
-  const resolvedDocument = await resolveChartSnapshots(document);
-  const pdfDoc = await PDFDocument.create();
-  if (options.fontBytes || hasFamilyFontBytes(options.fontBytesByFamily)) {
+  installBrowserTextMetrics();
+  const [pdfLib, resolvedDocument, resolvedFontFamilies] = await Promise.all([
+    import('pdf-lib'),
+    resolveChartSnapshots(document),
+    resolveDocumentFontBytes(document, options),
+  ]);
+  const { degrees, PDFDocument: PDFDoc, rgb } = pdfLib;
+  configurePdfRgbFactory(rgb);
+
+  const effectiveOptions: PdfExportOptions = {
+    ...options,
+    fontBytesByFamily: resolvedFontFamilies,
+  };
+
+  const pdfDoc = await PDFDoc.create();
+  if (effectiveOptions.fontBytes || hasFamilyFontBytes(effectiveOptions.fontBytesByFamily)) {
+    const { default: fontkit } = await import('@pdf-lib/fontkit');
     pdfDoc.registerFontkit(fontkit);
   }
-  const fonts = await createPdfFontSet(pdfDoc, options);
+  const fonts = await createPdfFontSet(pdfDoc, effectiveOptions, pdfLib);
 
   for (const renderPage of resolvedDocument.pages) {
     const page = pdfDoc.addPage([renderPage.width * MM_TO_PT, renderPage.height * MM_TO_PT]);
@@ -40,11 +120,11 @@ export async function exportRenderDocumentToPDF(
         y: 0,
         width: renderPage.width * MM_TO_PT,
         height: renderPage.height * MM_TO_PT,
-        color: parsePdfColor(renderPage.backgroundColor),
+        color: parsePdfColor(renderPage.backgroundColor, rgb),
       });
     }
     if (renderPage.watermark?.showBehind !== false) {
-      await drawPageWatermark(pdfDoc, page, renderPage.width, renderPage.height, renderPage.watermark, fonts.regular);
+      await drawPageWatermark(pdfDoc, page, renderPage.width, renderPage.height, renderPage.watermark, fonts.regular, degrees, rgb);
     }
     for (const band of renderPage.items) {
       if (band.backgroundColor) {
@@ -53,7 +133,7 @@ export async function exportRenderDocumentToPDF(
           y: (renderPage.height - band.y - band.height) * MM_TO_PT,
           width: band.width * MM_TO_PT,
           height: band.height * MM_TO_PT,
-          color: parsePdfColor(band.backgroundColor),
+          color: parsePdfColor(band.backgroundColor, rgb),
         });
       }
       for (const component of band.components) {
@@ -61,23 +141,24 @@ export async function exportRenderDocumentToPDF(
       }
     }
     if (renderPage.watermark?.showBehind === false) {
-      await drawPageWatermark(pdfDoc, page, renderPage.width, renderPage.height, renderPage.watermark, fonts.regular);
+      await drawPageWatermark(pdfDoc, page, renderPage.width, renderPage.height, renderPage.watermark, fonts.regular, degrees, rgb);
     }
-    drawPageBorder(page, renderPage.width, renderPage.height, renderPage.pageBorder);
+    drawPageBorder(page, renderPage.width, renderPage.height, renderPage.pageBorder, rgb);
   }
 
   return pdfDoc.save();
 }
 
-async function createPdfFontSet(pdfDoc: PDFDocument, options: PdfExportOptions): Promise<PdfFontSet> {
+async function createPdfFontSet(pdfDoc: PDFDocument, options: PdfExportOptions, pdfLib: PdfLibModule): Promise<PdfFontSet> {
+  const { StandardFonts } = pdfLib;
   const base = options.fontBytes
     ? await embedSingleFontForAllStyles(pdfDoc, options.fontBytes)
-    : await embedStandardFontFamily(pdfDoc, StandardFonts.Helvetica);
+    : await embedStandardFontFamily(pdfDoc, StandardFonts.Helvetica, StandardFonts);
   const families = await embedFamilyFonts(pdfDoc, options.fontBytesByFamily);
 
-  for (const [family, standardFont] of standardFontFamilies()) {
+  for (const [family, standardFont] of standardFontFamilies(StandardFonts)) {
     if (!families.has(family)) {
-      families.set(family, await embedStandardFontFamily(pdfDoc, standardFont));
+      families.set(family, await embedStandardFontFamily(pdfDoc, standardFont, StandardFonts));
     }
   }
 
@@ -117,8 +198,12 @@ async function embedSingleFontForAllStyles(pdfDoc: PDFDocument, bytes: Uint8Arra
   return { regular: font, bold: font, italic: font, boldItalic: font };
 }
 
-async function embedStandardFontFamily(pdfDoc: PDFDocument, regular: StandardFonts): Promise<PdfFontVariants> {
-  const variants = standardFontFamilyVariants(regular);
+async function embedStandardFontFamily(
+  pdfDoc: PDFDocument,
+  regular: StandardFontsType,
+  StandardFonts: PdfLibModule['StandardFonts'],
+): Promise<PdfFontVariants> {
+  const variants = standardFontFamilyVariants(regular, StandardFonts);
   return {
     regular: await pdfDoc.embedFont(variants.regular),
     bold: await pdfDoc.embedFont(variants.bold),
@@ -127,7 +212,7 @@ async function embedStandardFontFamily(pdfDoc: PDFDocument, regular: StandardFon
   };
 }
 
-function standardFontFamilies(): Array<[string, StandardFonts]> {
+function standardFontFamilies(StandardFonts: PdfLibModule['StandardFonts']): Array<[string, StandardFontsType]> {
   return [
     ['arial', StandardFonts.Helvetica],
     ['helvetica', StandardFonts.Helvetica],
@@ -139,7 +224,10 @@ function standardFontFamilies(): Array<[string, StandardFonts]> {
   ];
 }
 
-function standardFontFamilyVariants(regular: StandardFonts): Record<keyof PdfFontVariants, StandardFonts> {
+function standardFontFamilyVariants(
+  regular: StandardFontsType,
+  StandardFonts: PdfLibModule['StandardFonts'],
+): Record<keyof PdfFontVariants, StandardFontsType> {
   if (regular === StandardFonts.TimesRoman) {
     return {
       regular: StandardFonts.TimesRoman,
@@ -173,8 +261,10 @@ async function drawPageWatermark(
   page: ReturnType<PDFDocument['addPage']>,
   pageWidthMm: number,
   pageHeightMm: number,
-  watermark?: PageWatermark,
-  font?: Awaited<ReturnType<PDFDocument['embedFont']>>,
+  watermark: PageWatermark | undefined,
+  font: Awaited<ReturnType<PDFDocument['embedFont']>> | undefined,
+  degrees: PdfLibModule['degrees'],
+  rgb: PdfLibModule['rgb'],
 ): Promise<void> {
   if (!watermark?.enabled || !watermark.text || !font) return;
   const text = safePdfText(watermark.text, font);
@@ -208,7 +298,7 @@ async function drawPageWatermark(
     y,
     size: fontSize,
     font,
-    color: parsePdfColor(watermark.color),
+    color: parsePdfColor(watermark.color, rgb),
     opacity: watermark.opacity,
     rotate: degrees(watermark.angle),
   });
@@ -240,14 +330,20 @@ function rasterizeWatermarkText(
   return bytes.byteLength > 0 ? { bytes, width, height } : undefined;
 }
 
-function drawPageBorder(page: ReturnType<PDFDocument['addPage']>, pageWidthMm: number, pageHeightMm: number, pageBorder?: PageBorder): void {
+function drawPageBorder(
+  page: ReturnType<PDFDocument['addPage']>,
+  pageWidthMm: number,
+  pageHeightMm: number,
+  pageBorder: PageBorder | undefined,
+  rgb: PdfLibModule['rgb'],
+): void {
   if (!pageBorder?.enabled || pageBorder.style === 'none' || pageBorder.width <= 0) return;
 
   const offset = pageBorder.offset * MM_TO_PT;
   const width = pageWidthMm * MM_TO_PT;
   const height = pageHeightMm * MM_TO_PT;
   const thickness = printableBorderWidthPt(pageBorder.width);
-  const color = parsePdfColor(pageBorder.color);
+  const color = parsePdfColor(pageBorder.color, rgb);
   const dashArray = pageBorder.style === 'dashed'
     ? [6, 4]
     : pageBorder.style === 'dotted'
@@ -330,7 +426,7 @@ function watermarkTextCenterY(pageHeight: number, textHeight: number, align: Pag
   return pageHeight - textHeight / 2;
 }
 
-function parsePdfColor(color: unknown) {
+function parsePdfColor(color: unknown, rgb: PdfLibModule['rgb']) {
   if (typeof color !== 'string') {
     return rgb(1, 1, 1);
   }

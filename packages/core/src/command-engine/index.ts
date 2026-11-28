@@ -128,6 +128,45 @@ export class CommandDispatcher {
     return this.history.length;
   }
 
+  /** Inspect past executed commands for history timeline UI */
+  getHistoryEntries(): Array<{ index: number; type: string; label?: string }> {
+    return this.history.map((cmd, idx) => ({
+      index: idx + 1,
+      type: cmd.type,
+      label: typeof cmd.payload?.label === 'string' ? cmd.payload.label : undefined,
+    }));
+  }
+
+  /** Inspect undone commands available for redo */
+  getFutureEntries(): Array<{ index: number; type: string; label?: string }> {
+    const base = this.history.length;
+    return this.future
+      .slice()
+      .reverse()
+      .map((cmd, offset) => ({
+        index: base + offset + 1,
+        type: cmd.type,
+        label: typeof cmd.payload?.label === 'string' ? cmd.payload.label : undefined,
+      }));
+  }
+
+  /** Jump directly to a target history length (0 = initial state, historySize = current, up to historySize + future.length) */
+  jumpToHistoryIndex(targetLength: number, state: ReportTemplate): ReportTemplate {
+    const clamped = Math.max(0, Math.min(this.history.length + this.future.length, Math.floor(targetLength)));
+    let current = state;
+    while (this.history.length > clamped) {
+      const next = this.undo(current);
+      if (!next) break;
+      current = next;
+    }
+    while (this.history.length < clamped) {
+      const next = this.redo(current);
+      if (!next) break;
+      current = next;
+    }
+    return current;
+  }
+
   /** Clear history */
   clear(): void {
     this.history = [];

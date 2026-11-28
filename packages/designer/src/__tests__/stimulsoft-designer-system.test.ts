@@ -352,4 +352,109 @@ describe('Stimulsoft-inspired systematic designer upgrades', () => {
 
     designer.destroy();
   });
+
+  it('supports Live Data Preview on canvas, History Timeline jumpToHistory, User Guides, Table row resize, and One-Click Report Wizard with dark-theme portal sync', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    containers.push(host);
+    const tpl = createDefaultTemplate();
+    tpl.name = 'Original Report';
+    const dataBand = tpl.pages[0].bands.find(b => b.type === 'data') ?? tpl.pages[0].bands[0];
+    dataBand.components.push(
+      {
+        id: 'txt_live',
+        name: 'OrderNoText',
+        type: 'text',
+        x: 5,
+        y: 2,
+        width: 50,
+        height: 8,
+        text: '{orderNo}',
+      } as TextComponent,
+      {
+        id: 'tbl_resize',
+        name: 'ResizeTable',
+        type: 'table',
+        x: 5,
+        y: 12,
+        width: 80,
+        height: 16,
+        rows: [
+          { id: 'r1', height: 8, cells: [{ id: 'c1', text: '商品' }, { id: 'c2', text: '金额' }] },
+          { id: 'r2', height: 8, cells: [{ id: 'c3', text: '{items.name}' }, { id: 'c4', text: '{items.amount}' }] },
+        ],
+      } as TableComponent,
+    );
+
+    const designer = createDesigner(host, {
+      template: tpl,
+      data: {
+        orderNo: 'SO-2026-888',
+        customer: '星辰科技',
+        items: [
+          { name: '云服务器', amount: 3200 },
+          { name: '对象存储', amount: 800 },
+        ],
+      },
+      locale: 'zh-CN',
+    });
+    const store = designer.store;
+
+    // 1. Live Data Preview toggle evaluates bound expressions on design canvas
+    expect(designer.element.querySelector('[data-component-id="txt_live"]')?.textContent).toContain('{orderNo}');
+    store.getState().setLiveDataPreview(true);
+    expect(designer.element.querySelector('[data-component-id="txt_live"]')?.textContent).toContain('SO-2026-888');
+    store.getState().setLiveDataPreview(false);
+    expect(designer.element.querySelector('[data-component-id="txt_live"]')?.textContent).toContain('{orderNo}');
+
+    // 2. History Timeline jumpToHistory & Table row height resize
+    store.getState().selectComponents(['txt_live']);
+    store.getState().setFontBold(true);
+    store.getState().setFontColor('#dc2626');
+    store.getState().setTableRowHeight('tbl_resize', dataBand.id, 0, 14);
+    const tblAfterResize = store.getState().template.pages[0].bands.flatMap(b => b.components).find(c => c.id === 'tbl_resize') as TableComponent;
+    expect(tblAfterResize.rows[0].height).toBe(14);
+
+    const timeline = store.getState().getHistoryTimeline();
+    expect(timeline.past.length).toBe(3);
+    store.getState().jumpToHistory(1);
+    expect(store.getState().getHistoryTimeline().past.length).toBe(1);
+    expect(store.getState().getHistoryTimeline().future.length).toBe(2);
+    const tblAfterJump = store.getState().template.pages[0].bands.flatMap(b => b.components).find(c => c.id === 'tbl_resize') as TableComponent;
+    expect(tblAfterJump.rows[0].height).toBe(8);
+    store.getState().jumpToHistory(3);
+    expect((store.getState().template.pages[0].bands.flatMap(b => b.components).find(c => c.id === 'tbl_resize') as TableComponent).rows[0].height).toBe(14);
+
+    // 3. Persistent User Guides CRUD
+    store.getState().addUserGuide('vertical', 42.5);
+    store.getState().addUserGuide('horizontal', 60);
+    expect(store.getState().userGuides).toHaveLength(2);
+    store.getState().removeUserGuide(store.getState().userGuides[0].id);
+    expect(store.getState().userGuides).toHaveLength(1);
+    store.getState().clearUserGuides();
+    expect(store.getState().userGuides).toHaveLength(0);
+
+    // 4. Dark theme propagates to floating modal portals (Report Wizard) & wizard generation is 100% undoable
+    store.getState().setDesignerTheme('dark');
+    const wizardBtn = designer.element.querySelector('[data-testid="open-report-wizard-btn"]') as HTMLButtonElement | null;
+    expect(wizardBtn).not.toBeNull();
+    wizardBtn!.click();
+
+    const modalBackdrop = document.querySelector('.rd-ui-modal-backdrop') as HTMLElement | null;
+    expect(modalBackdrop?.getAttribute('data-theme')).toBe('dark');
+    expect(document.querySelector('[data-testid="report-wizard-dialog"]')).not.toBeNull();
+
+    const generateBtn = document.querySelector('[data-testid="report-wizard-generate-btn"]') as HTMLButtonElement | null;
+    expect(generateBtn).not.toBeNull();
+    generateBtn!.click();
+
+    expect(store.getState().template.pages[0].bands.some(b => b.type === 'reportTitle')).toBe(true);
+    expect(store.getState().template.pages[0].bands.flatMap(b => b.components).some(c => c.type === 'table')).toBe(true);
+
+    // Undo restores the pre-wizard template cleanly
+    store.getState().undo();
+    expect(store.getState().template.name).toBe('Original Report');
+
+    designer.destroy();
+  });
 });

@@ -16,6 +16,11 @@ export {
   unregisterChartRenderer,
   getChartRenderer,
   hasChartRenderer,
+  registerCodeSymbolRenderer,
+  unregisterCodeSymbolRenderer,
+  getCodeSymbolRenderer,
+  hasCodeSymbolRenderer,
+  loadPdfFontBytes,
 } from '@report-designer/viewer';
 export type {
   ViewerInstance,
@@ -27,6 +32,9 @@ export type {
   ChartRendererAdapter,
   MountedChartHandle,
   ChartSize,
+  CodeSymbolRenderer,
+  CodeSymbolOptions,
+  RenderedCodeSymbolSvg,
 } from '@report-designer/viewer';
 
 export {
@@ -37,6 +45,10 @@ export {
   saveTemplateAsJson,
   openTemplate,
   ensureDesignerStyles,
+  registerMonacoLoader,
+  unregisterMonacoLoader,
+  getMonacoLoader,
+  hasMonacoLoader,
 } from '@report-designer/designer';
 export type {
   DesignerInstance,

@@ -1,5 +1,7 @@
 import type { EventLogEntry, ReportTemplate } from '@report-designer/core';
+import '@report-designer/barcode/register';
 import '@report-designer/chart/register';
+import '@report-designer/monaco/register';
 import {
   createDesigner,
   type DesignerEventNavigationTarget,

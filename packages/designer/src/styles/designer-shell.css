@@ -13,10 +13,12 @@
 .rd-designer-shell {
   height: 100%;
   width: 100%;
+  min-width: 0;
   min-height: 0;
   color: var(--rd-text);
   background: var(--rd-bg);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 30px 92px minmax(0, 1fr) 26px;
   overflow: hidden;
   font-family: Arial, "Microsoft YaHei", sans-serif;
@@ -24,11 +26,14 @@
 
 .rd-quick-access {
   height: 30px;
+  min-width: 0;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) 220px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
+  gap: 8px;
   border-bottom: 1px solid var(--rd-border);
   background: #f9fbfd;
+  overflow: hidden;
 }
 
 .rd-quick-access-buttons {
@@ -2066,3 +2071,175 @@
   color: #cbd5e1;
   background: rgba(148, 163, 184, 0.2);
 }
+
+/* ==========================================================================
+   Office-Blue & Dark Theme — Full Contrast Polish (Rulers, Trees, Ribbon, Wizard)
+   ========================================================================== */
+.rd-designer-shell[data-theme="office-blue"] .rd-quick-access .rd-ui-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.25);
+}
+.rd-designer-shell[data-theme="office-blue"] .rd-quick-access .rd-ui-btn-primary {
+  background: #ffffff;
+  color: #1e40af;
+  border-color: #ffffff;
+}
+.rd-designer-shell[data-theme="office-blue"] .rd-dock-strip,
+.rd-designer-shell[data-theme="office-blue"] .rd-dock-strip-tab {
+  background: #e7f0fc;
+  color: #1e3a8a;
+  border-color: #b6cbe6;
+}
+.rd-designer-shell[data-theme="office-blue"] .rd-page-tabs {
+  background: #dce8f8;
+}
+.rd-designer-shell[data-theme="office-blue"] .rd-canvas-ruler,
+.rd-designer-shell[data-theme="office-blue"] .rd-canvas-ruler-corner {
+  background: #edf4fd;
+  color: #3b5984;
+}
+
+/* Dark Theme: Rulers, Trees, Ribbon, Dock Strips, Banners, Inputs */
+.rd-designer-shell[data-theme="dark"] .rd-ribbon {
+  background: #1e293b;
+  border-bottom-color: #334155;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ribbon-tab {
+  color: #cbd5e1;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ribbon-tab-active {
+  background: #1e293b;
+  color: #ffffff;
+  border-left-color: #334155;
+  border-right-color: #334155;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ribbon-tab-ctx-amber {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ribbon-tab-ctx-purple {
+  background: rgba(139, 92, 246, 0.18);
+  color: #c4b5fd;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ribbon-tab-ctx-teal {
+  background: rgba(20, 184, 166, 0.16);
+  color: #5eead4;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-btn:hover:not(:disabled) {
+  background: #293548;
+  border-color: #60a5fa;
+  color: #93c5fd;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-btn-text {
+  background: transparent;
+  border-color: transparent;
+  color: #cbd5e1;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-btn-text:hover:not(:disabled) {
+  background: rgba(148, 163, 184, 0.16);
+  color: #ffffff;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-textarea,
+.rd-designer-shell[data-theme="dark"] .rd-ui-select {
+  background: #0f172a;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-color-ribbon-letter {
+  color: #e2e8f0;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-color-ribbon-fill-box {
+  border-color: #94a3b8;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-collapse-header {
+  background: #172033;
+  color: #e2e8f0;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-collapse-header:hover {
+  background: #243247;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-collapse-body {
+  border-top-color: #334155;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-tablist {
+  border-bottom-color: #334155;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-tab.is-active {
+  color: #60a5fa;
+  border-bottom-color: #60a5fa;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-tree-row:hover {
+  background: #243247;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-tree-row.is-selected {
+  background: rgba(59, 130, 246, 0.25);
+  color: #f8fafc;
+}
+.rd-designer-shell[data-theme="dark"] .rd-ui-tree-switcher {
+  color: #94a3b8;
+}
+.rd-designer-shell[data-theme="dark"] .rd-component-toolbox-item:hover {
+  background: #293548;
+  border-color: #60a5fa;
+}
+.rd-designer-shell[data-theme="dark"] .rd-component-palette-group-title {
+  color: #94a3b8;
+}
+.rd-designer-shell[data-theme="dark"] .rd-dock-strip,
+.rd-designer-shell[data-theme="dark"] .rd-dock-strip-tab {
+  background: #172033;
+  color: #cbd5e1;
+  border-color: #334155;
+}
+.rd-designer-shell[data-theme="dark"] .rd-dock-strip-tab:hover,
+.rd-designer-shell[data-theme="dark"] .rd-dock-strip-tab-active {
+  background: #243247;
+  color: #60a5fa;
+}
+.rd-designer-shell[data-theme="dark"] .rd-dock-pin-button {
+  color: #94a3b8;
+}
+.rd-designer-shell[data-theme="dark"] .rd-canvas-ruler,
+.rd-designer-shell[data-theme="dark"] .rd-canvas-ruler-corner,
+.rd-designer-shell[data-theme="dark"] .rd-ruler-horizontal,
+.rd-designer-shell[data-theme="dark"] .rd-ruler-vertical {
+  background: #172033 !important;
+  color: #94a3b8 !important;
+  border-color: #334155 !important;
+}
+.rd-designer-shell[data-theme="dark"] .rd-prop-banner-info {
+  background: rgba(37, 99, 235, 0.18);
+  border-color: #1d4ed8;
+  color: #93c5fd;
+}
+.rd-designer-shell[data-theme="dark"] .rd-prop-banner-warn {
+  background: rgba(217, 119, 6, 0.18);
+  border-color: #b45309;
+  color: #fcd34d;
+}
+.rd-designer-shell[data-theme="dark"] .rd-dict-badge {
+  background: #334155;
+  color: #cbd5e1;
+}
+.rd-designer-shell[data-theme="dark"] .rd-dict-badge.is-str { background: rgba(59, 130, 246, 0.24); color: #93c5fd; }
+.rd-designer-shell[data-theme="dark"] .rd-dict-badge.is-num { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; }
+.rd-designer-shell[data-theme="dark"] .rd-dict-badge.is-date { background: rgba(245, 158, 11, 0.22); color: #fcd34d; }
+.rd-designer-shell[data-theme="dark"] .rd-dict-badge.is-bool { background: rgba(139, 92, 246, 0.24); color: #c4b5fd; }
+.rd-designer-shell[data-theme="dark"] .rd-dict-badge.is-arr { background: rgba(14, 165, 233, 0.24); color: #7dd3fc; }
+.rd-designer-shell[data-theme="dark"] .rd-field-option {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+.rd-designer-shell[data-theme="dark"] .rd-field-option-active {
+  background: rgba(59, 130, 246, 0.24);
+  color: #93c5fd;
+  border-color: #60a5fa;
+}
+.rd-designer-shell[data-theme="dark"] .rd-preview-workspace {
+  background: #0b1120;
+}
+.rd-designer-shell[data-theme="dark"] .rd-status-btn.is-error { color: #f87171; }
+.rd-designer-shell[data-theme="dark"] .rd-status-btn.is-warn { color: #fbbf24; }
+.rd-designer-shell[data-theme="dark"] .rd-status-btn.is-ok { color: #4ade80; }

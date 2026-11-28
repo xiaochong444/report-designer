@@ -1,9 +1,13 @@
-import type { RenderComponentBox, RenderCrossTab, RenderDocument, RenderStyle, RenderTable, RenderText } from '@report-designer/core';
+import type { BorderConfig, RenderComponentBox, RenderCrossTab, RenderDocument, RenderStyle, RenderTable, RenderText } from '@report-designer/core';
 import { createZipArchive } from '../zip-writer';
 
 export interface ExcelExportOptions {
   sheetName?: string;
+  /** Freeze top N rows in the exported sheet (optional) */
+  freezeRows?: number;
 }
+
+type CellNumFmtKind = 'general' | 'int' | 'decimal' | 'currencyCny' | 'currencyUsd' | 'percent';
 
 interface ExcelCellSpec {
   col: number; // 0-based
@@ -20,16 +24,31 @@ interface ExcelRowSpec {
   cells: ExcelCellSpec[];
 }
 
+interface BorderSideDef {
+  style: 'thin' | 'dashed' | 'dotted' | 'double';
+  colorArgb: string;
+}
+
+interface BorderDef {
+  top?: BorderSideDef;
+  right?: BorderSideDef;
+  bottom?: BorderSideDef;
+  left?: BorderSideDef;
+}
+
 interface StyleDef {
   fontName: string;
   fontSize: number;
   bold: boolean;
   italic: boolean;
+  underline: boolean;
+  strikethrough: boolean;
   colorArgb: string;
   fillArgb?: string;
   alignH: 'left' | 'center' | 'right';
   alignV: 'top' | 'center' | 'bottom';
-  border: boolean;
+  border: BorderDef;
+  numFmt: CellNumFmtKind;
 }
 
 function escapeXml(value: string): string {
@@ -63,36 +82,109 @@ function toArgb(css: string | undefined, fallback?: string): string | undefined 
   return fallback;
 }
 
-function isPlainNumber(text: string): number | null {
+function parseExcelNumeric(text: string): { value: number; fmt: CellNumFmtKind } | null {
   const trimmed = text.trim();
-  if (!trimmed || /^0\d+/.test(trimmed)) return null;
-  if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return null;
-  const num = Number(trimmed);
-  return Number.isFinite(num) ? num : null;
+  if (!trimmed) return null;
+  // Preserve leading-zero codes / IDs like "00123" as text
+  if (/^0\d+$/.test(trimmed)) return null;
+
+  // Percentage: e.g. "85.5%" or "-12%"
+  const pctMatch = /^(-?\d+(?:,\d{3})*(?:\.\d+)?)\s*%$/.exec(trimmed);
+  if (pctMatch) {
+    const num = Number(pctMatch[1].replace(/,/g, ''));
+    if (Number.isFinite(num)) return { value: num / 100, fmt: 'percent' };
+  }
+
+  // Currency CNY: ¥ or ￥
+  const cnyMatch = /^[¥￥]\s*(-?\d+(?:,\d{3})*(?:\.\d+)?)$/.exec(trimmed);
+  if (cnyMatch) {
+    const num = Number(cnyMatch[1].replace(/,/g, ''));
+    if (Number.isFinite(num)) return { value: num, fmt: 'currencyCny' };
+  }
+
+  // Currency USD: $
+  const usdMatch = /^\$\s*(-?\d+(?:,\d{3})*(?:\.\d+)?)$/.exec(trimmed);
+  if (usdMatch) {
+    const num = Number(usdMatch[1].replace(/,/g, ''));
+    if (Number.isFinite(num)) return { value: num, fmt: 'currencyUsd' };
+  }
+
+  // Plain or comma-grouped number
+  if (/^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(trimmed) || /^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+    const num = Number(trimmed.replace(/,/g, ''));
+    if (Number.isFinite(num)) {
+      const hasDecimals = trimmed.includes('.');
+      return { value: num, fmt: hasDecimals ? 'decimal' : trimmed.includes(',') ? 'int' : 'general' };
+    }
+  }
+
+  return null;
+}
+
+function measureExcelCharWidth(text: string): number {
+  let width = 0;
+  for (const ch of text) {
+    // Full-width CJK characters take ~2.1 Excel character units
+    width += ch.charCodeAt(0) > 255 ? 2.1 : 1.05;
+  }
+  return width;
+}
+
+function mapBorderStyle(style: BorderConfig['style']): 'thin' | 'dashed' | 'dotted' | 'double' {
+  if (style === 'dashed' || style === 'dotted' || style === 'double') return style;
+  return 'thin';
+}
+
+function extractBorderDef(border?: BorderConfig, forceAllBorder = false): BorderDef {
+  if (border && border.style !== 'none' && border.width > 0) {
+    const sideDef: BorderSideDef = {
+      style: mapBorderStyle(border.style),
+      colorArgb: toArgb(border.color, 'FFCBD5E1')!,
+    };
+    return {
+      ...(border.sides.top ? { top: sideDef } : {}),
+      ...(border.sides.right ? { right: sideDef } : {}),
+      ...(border.sides.bottom ? { bottom: sideDef } : {}),
+      ...(border.sides.left ? { left: sideDef } : {}),
+    };
+  }
+  if (forceAllBorder) {
+    const sideDef: BorderSideDef = { style: 'thin', colorArgb: 'FFCBD5E1' };
+    return { top: sideDef, right: sideDef, bottom: sideDef, left: sideDef };
+  }
+  return {};
 }
 
 function styleKey(def: StyleDef): string {
   return JSON.stringify(def);
 }
 
-function makeStyleDef(style?: RenderStyle): StyleDef {
-  const hasBorder = Boolean(
-    style?.border
-    && style.border.style !== 'none'
-    && style.border.width > 0
-    && (style.border.sides.top || style.border.sides.right || style.border.sides.bottom || style.border.sides.left),
-  );
+function makeStyleDef(style?: RenderStyle, numFmt: CellNumFmtKind = 'general', forceBorder = false): StyleDef {
   return {
     fontName: style?.font?.family || 'Microsoft YaHei',
     fontSize: style?.font?.size || 10,
     bold: Boolean(style?.font?.bold),
     italic: Boolean(style?.font?.italic),
+    underline: Boolean(style?.font?.underline),
+    strikethrough: Boolean(style?.font?.strikethrough),
     colorArgb: toArgb(style?.font?.color, 'FF111827')!,
     fillArgb: toArgb(style?.backgroundColor),
     alignH: style?.textAlign ?? 'left',
     alignV: style?.verticalAlign === 'top' ? 'top' : style?.verticalAlign === 'bottom' ? 'bottom' : 'center',
-    border: hasBorder,
+    border: extractBorderDef(style?.border, forceBorder),
+    numFmt,
   };
+}
+
+function numFmtIdFor(kind: CellNumFmtKind): number {
+  switch (kind) {
+    case 'int': return 3; // #,##0
+    case 'decimal': return 4; // #,##0.00
+    case 'percent': return 10; // 0.00%
+    case 'currencyCny': return 164; // custom "¥"#,##0.00
+    case 'currencyUsd': return 165; // custom "$"#,##0.00
+    default: return 0;
+  }
 }
 
 function flattenTextComponents(components: RenderComponentBox[]): RenderText[] {
@@ -115,8 +207,8 @@ export function exportRenderDocumentToExcel(
   const styleDefs: StyleDef[] = [makeStyleDef()];
   const styleMap = new Map<string, number>([[styleKey(styleDefs[0]), 0]]);
 
-  const internStyle = (style?: RenderStyle): number => {
-    const def = makeStyleDef(style);
+  const internStyle = (style?: RenderStyle, numFmt: CellNumFmtKind = 'general', forceBorder = false): number => {
+    const def = makeStyleDef(style, numFmt, forceBorder);
     const key = styleKey(def);
     const existing = styleMap.get(key);
     if (existing !== undefined) return existing;
@@ -129,7 +221,7 @@ export function exportRenderDocumentToExcel(
   const rows: ExcelRowSpec[] = [];
   const colWidthChars = new Map<number, number>();
   const registerColWidth = (col: number, chars: number) => {
-    colWidthChars.set(col, Math.max(colWidthChars.get(col) ?? 10, Math.min(60, Math.ceil(chars))));
+    colWidthChars.set(col, Math.max(colWidthChars.get(col) ?? 10, Math.min(64, Math.ceil(chars))));
   };
 
   for (const page of document.pages) {
@@ -143,26 +235,28 @@ export function exportRenderDocumentToExcel(
           const colWidthsMm = grid.type === 'crosstab'
             ? grid.columnWidths
             : grid.columns.map(c => c.width ?? 25);
-          colWidthsMm.forEach((wMm, idx) => registerColWidth(idx, wMm * 0.45));
+          colWidthsMm.forEach((wMm, idx) => registerColWidth(idx, wMm * 0.48));
 
           for (const gridRow of grid.rows) {
             const maxH = gridRow.reduce((m, c) => Math.max(m, c.height ?? 7.5), 7.5);
             const rowCells: ExcelCellSpec[] = [];
             for (const cell of gridRow) {
-              const numVal = isPlainNumber(cell.content);
+              const parsed = parseExcelNumeric(cell.content);
               rowCells.push({
                 col: cell.column,
                 value: cell.content,
-                isNumber: numVal !== null,
-                numericValue: numVal ?? undefined,
-                styleIndex: internStyle(cell.style),
+                isNumber: parsed !== null,
+                numericValue: parsed?.value,
+                styleIndex: internStyle(cell.style, parsed?.fmt ?? 'general', Boolean(grid.showBorder)),
                 rowSpan: cell.rowSpan,
                 colSpan: cell.colSpan,
               });
-              registerColWidth(cell.column, cell.content.length * 1.4 + 4);
+              if ((cell.colSpan ?? 1) <= 1) {
+                registerColWidth(cell.column, measureExcelCharWidth(cell.content) + 3);
+              }
             }
             rows.push({
-              heightPt: Math.max(15, Math.round(maxH * 2.835 * 10) / 10),
+              heightPt: Math.max(16, Math.round(maxH * 2.835 * 10) / 10),
               cells: rowCells,
             });
           }
@@ -176,7 +270,6 @@ export function exportRenderDocumentToExcel(
 
       if (texts.length === 0) continue;
 
-      // Group texts into horizontal rows by y proximity
       const lines: RenderText[][] = [];
       for (const item of texts) {
         const currentLine = lines[lines.length - 1];
@@ -191,14 +284,14 @@ export function exportRenderDocumentToExcel(
         line.sort((a, b) => a.x - b.x);
         const maxH = line.reduce((m, item) => Math.max(m, item.height), 7);
         const rowCells: ExcelCellSpec[] = line.map((item, idx) => {
-          const numVal = isPlainNumber(item.content);
-          registerColWidth(idx, Math.max(item.width * 0.45, item.content.length * 1.4 + 4));
+          const parsed = parseExcelNumeric(item.content);
+          registerColWidth(idx, Math.max(item.width * 0.48, measureExcelCharWidth(item.content) + 3));
           return {
             col: idx,
             value: item.content,
-            isNumber: numVal !== null,
-            numericValue: numVal ?? undefined,
-            styleIndex: internStyle(item.style),
+            isNumber: parsed !== null,
+            numericValue: parsed?.value,
+            styleIndex: internStyle(item.style, parsed?.fmt ?? 'general'),
           };
         });
         rows.push({
@@ -209,12 +302,11 @@ export function exportRenderDocumentToExcel(
     }
   }
 
-  // Build styles.xml (fonts, fills, borders, cellXfs)
+  // Build styles.xml with custom numFmts, fonts, fills, per-side colored borders, and cellXfs
   const fontsXml = styleDefs.map(s => (
-    `<font>${s.bold ? '<b/>' : ''}${s.italic ? '<i/>' : ''}<sz val="${s.fontSize}"/><color rgb="${s.colorArgb}"/><name val="${escapeXml(s.fontName)}"/></font>`
+    `<font>${s.bold ? '<b/>' : ''}${s.italic ? '<i/>' : ''}${s.underline ? '<u/>' : ''}${s.strikethrough ? '<strike/>' : ''}<sz val="${s.fontSize}"/><color rgb="${s.colorArgb}"/><name val="${escapeXml(s.fontName)}"/></font>`
   )).join('');
 
-  // Fills: 0=none, 1=gray125 (required by Excel), 2+=solid fills
   const fillColors: string[] = [];
   const fillColorIndex = new Map<string, number>();
   const styleFillIds = styleDefs.map(s => {
@@ -232,25 +324,45 @@ export function exportRenderDocumentToExcel(
     ...fillColors.map(argb => `<fill><patternFill patternType="solid"><fgColor rgb="${argb}"/><bgColor indexed="64"/></patternFill></fill>`),
   ].join('');
 
-  const bordersXml = [
-    '<border><left/><right/><top/><bottom/><diagonal/></border>',
-    '<border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>',
-  ].join('');
+  const borderDefs: BorderDef[] = [{}];
+  const borderIndexMap = new Map<string, number>([['{}', 0]]);
+  const styleBorderIds = styleDefs.map(s => {
+    const key = JSON.stringify(s.border);
+    const existing = borderIndexMap.get(key);
+    if (existing !== undefined) return existing;
+    const idx = borderDefs.length;
+    borderDefs.push(s.border);
+    borderIndexMap.set(key, idx);
+    return idx;
+  });
 
-  const xfsXml = styleDefs.map((s, idx) => (
-    `<xf numFmtId="0" fontId="${idx}" fillId="${styleFillIds[idx]}" borderId="${s.border ? 1 : 0}" xfId="0" applyFont="1" applyFill="${styleFillIds[idx] > 0 ? 1 : 0}" applyBorder="${s.border ? 1 : 0}" applyAlignment="1"><alignment horizontal="${s.alignH}" vertical="${s.alignV}" wrapText="1"/></xf>`
+  const renderBorderSide = (tag: 'left' | 'right' | 'top' | 'bottom', side?: BorderSideDef) => (
+    side ? `<${tag} style="${side.style}"><color rgb="${side.colorArgb}"/></${tag}>` : `<${tag}/>`
+  );
+  const bordersXml = borderDefs.map(b => (
+    `<border>${renderBorderSide('left', b.left)}${renderBorderSide('right', b.right)}${renderBorderSide('top', b.top)}${renderBorderSide('bottom', b.bottom)}<diagonal/></border>`
   )).join('');
+
+  const xfsXml = styleDefs.map((s, idx) => {
+    const fmtId = numFmtIdFor(s.numFmt);
+    const bId = styleBorderIds[idx];
+    const fId = styleFillIds[idx];
+    return `<xf numFmtId="${fmtId}" fontId="${idx}" fillId="${fId}" borderId="${bId}" xfId="0" applyNumberFormat="${fmtId > 0 ? 1 : 0}" applyFont="1" applyFill="${fId > 0 ? 1 : 0}" applyBorder="${bId > 0 ? 1 : 0}" applyAlignment="1"><alignment horizontal="${s.alignH}" vertical="${s.alignV}" wrapText="1"/></xf>`;
+  }).join('');
 
   const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="2">
+    <numFmt numFmtId="164" formatCode="&quot;¥&quot;#,##0.00"/>
+    <numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0.00"/>
+  </numFmts>
   <fonts count="${styleDefs.length}">${fontsXml}</fonts>
   <fills count="${fillColors.length + 2}">${fillsXml}</fills>
-  <borders count="2">${bordersXml}</borders>
+  <borders count="${borderDefs.length}">${bordersXml}</borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
   <cellXfs count="${styleDefs.length}">${xfsXml}</cellXfs>
 </styleSheet>`;
 
-  // Build sheet1.xml
   const maxCol = Math.max(0, ...Array.from(colWidthChars.keys()));
   const colsXml = Array.from({ length: maxCol + 1 }, (_, i) => (
     `<col min="${i + 1}" max="${i + 1}" width="${colWidthChars.get(i) ?? 14}" customWidth="1"/>`
@@ -275,9 +387,13 @@ export function exportRenderDocumentToExcel(
     return `<row r="${rNum}" ht="${row.heightPt}" customHeight="1">${cellsXml}</row>`;
   }).join('');
 
+  const sheetViewsXml = options.freezeRows && options.freezeRows > 0
+    ? `<sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="${options.freezeRows}" topLeftCell="A${options.freezeRows + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
+    : '';
   const mergeXml = merges.length > 0 ? `<mergeCells count="${merges.length}">${merges.join('')}</mergeCells>` : '';
   const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  ${sheetViewsXml}
   <cols>${colsXml}</cols>
   <sheetData>${sheetRowsXml}</sheetData>
   ${mergeXml}

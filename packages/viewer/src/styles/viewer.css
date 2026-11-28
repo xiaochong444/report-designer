@@ -596,3 +596,43 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Interactive Viewer Enhancements (Table Sort, Group Collapse, Drill-Down) */
+.rd-viewer-interactive {
+  transition: box-shadow 120ms ease, filter 120ms ease;
+}
+.rd-viewer-interactive:hover {
+  outline: 1px dashed #2563eb;
+  outline-offset: 1px;
+}
+.rd-viewer-sort-header {
+  transition: filter 120ms ease;
+}
+.rd-viewer-sort-header:hover {
+  filter: brightness(0.95);
+}
+.rd-viewer-group-toggle {
+  position: absolute;
+  left: -14px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 10px;
+  line-height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 6;
+}
+.rd-viewer-group-toggle:hover {
+  border-color: #1677ff;
+  color: #1677ff;
+  background: #eff6ff;
+}

@@ -1,8 +1,3 @@
-import { installBrowserTextMetrics } from './renderers/text-metrics';
-
-// 消费方可能直接调用 core 的 renderReport（如自行组装打印文档），入口装一次度量器即可全覆盖。
-installBrowserTextMetrics();
-
 export { createViewer, mountViewer } from './components/viewer';
 export type { ViewerInstance, ViewerOptions, ViewerStateSnapshot } from './components/viewer';
 export { createViewerToolbar } from './components/viewerToolbar';
@@ -21,8 +16,10 @@ export {
   exportToExcel,
   exportToDocx,
   exportToHtml,
+  exportToHtmlAsync,
   exportToCsv,
   exportToSvg,
+  exportToSvgAsync,
   printReport,
   downloadPDF,
   downloadExcel,
@@ -48,9 +45,27 @@ export type {
 } from './renderers/chart-registry';
 export { buildSparklineSvgMarkup, buildGaugeSvgMarkup } from './renderers/visual-widgets';
 export { buildChromePrintRequest, printRenderDocumentWithChromeExtension, sendChromePrintRequest } from './print/chrome-extension-print';
-export { exportRenderDocumentToPDF } from './export/pdf/export-render-document';
+export { exportRenderDocumentToPDF, loadPdfFontBytes, clearPdfFontCache } from './export/pdf/export-render-document';
 export { buildPrintHtml, printRenderDocument } from './print/print-frame';
-export { BARCODE_FORMATS, QR_CODE_FORMATS, renderCodeSymbolSvg } from './code-symbols';
+export {
+  BARCODE_FORMATS,
+  QR_CODE_FORMATS,
+  renderCodeSymbolSvg,
+  registerCodeSymbolRenderer,
+  unregisterCodeSymbolRenderer,
+  getCodeSymbolRenderer,
+  hasCodeSymbolRenderer,
+  onCodeSymbolRendererChange,
+} from './code-symbols';
+export type {
+  BarcodeFormat,
+  QRCodeFormat,
+  CodeSymbolType,
+  CodeSymbolOptions,
+  CodeSymbolRenderer,
+  CodeSymbolRendererListener,
+  RenderedCodeSymbolSvg,
+} from './code-symbols';
 export { getViewerMessages, viewerMessages } from './i18n';
 export type { PdfExportOptions } from './export/pdf/export-render-document';
 export type { ChromeExtensionPrintOptions, ChromePrintBackend, ChromePrintRequest, ChromePrintResponse, ChromePrintTransport } from './print/chrome-extension-print';

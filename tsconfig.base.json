@@ -18,8 +18,12 @@
     "baseUrl": ".",
     "paths": {
       "@report-designer/core": ["packages/core/src"],
+      "@report-designer/barcode": ["packages/barcode/src"],
+      "@report-designer/barcode/register": ["packages/barcode/src/register.ts"],
       "@report-designer/chart": ["packages/chart/src"],
       "@report-designer/chart/register": ["packages/chart/src/register.ts"],
+      "@report-designer/monaco": ["packages/monaco/src"],
+      "@report-designer/monaco/register": ["packages/monaco/src/register.ts"],
       "@report-designer/designer": ["packages/designer/src"],
       "@report-designer/viewer": ["packages/viewer/src"],
       "@report-designer/react": ["packages/react/src"],

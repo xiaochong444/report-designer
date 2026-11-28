@@ -4,7 +4,14 @@ import { printRenderDocument } from '../print/print-frame';
 import { printRenderDocumentWithChromeExtension, type ChromeExtensionPrintOptions } from '../print/chrome-extension-print';
 import { exportRenderDocumentToExcel, type ExcelExportOptions } from './excel/export-excel';
 import { exportRenderDocumentToDocx } from './word/export-docx';
-import { exportRenderDocumentToCsv, exportRenderDocumentToHtml, exportRenderDocumentToSvg, triggerFileDownload } from './formats/export-formats';
+import {
+  exportRenderDocumentToCsv,
+  exportRenderDocumentToHtml,
+  exportRenderDocumentToHtmlAsync,
+  exportRenderDocumentToSvg,
+  exportRenderDocumentToSvgAsync,
+  triggerFileDownload,
+} from './formats/export-formats';
 
 export { exportRenderDocumentToPDF } from './pdf/export-render-document';
 export type { PdfExportOptions } from './pdf/export-render-document';
@@ -77,6 +84,10 @@ export function exportToHtml(document: RenderDocument): string {
   return exportRenderDocumentToHtml(document);
 }
 
+export async function exportToHtmlAsync(document: RenderDocument): Promise<string> {
+  return exportRenderDocumentToHtmlAsync(document);
+}
+
 export function downloadHtml(html: string, filename = 'report.html'): void {
   triggerFileDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), filename);
 }
@@ -91,6 +102,10 @@ export function downloadCsv(csv: string, filename = 'report.csv'): void {
 
 export function exportToSvg(document: RenderDocument, pageIndex = 0): string {
   return exportRenderDocumentToSvg(document, pageIndex);
+}
+
+export async function exportToSvgAsync(document: RenderDocument, pageIndex = 0): Promise<string> {
+  return exportRenderDocumentToSvgAsync(document, pageIndex);
 }
 
 export function downloadSvg(svg: string, filename = 'report.svg'): void {

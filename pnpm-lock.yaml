@@ -21,6 +21,22 @@ importers:
         specifier: ^3.1.0
         version: 3.2.4(jsdom@26.1.0)(lightningcss@1.32.0)
 
+  packages/barcode:
+    dependencies:
+      bwip-js:
+        specifier: ^4.11.1
+        version: 4.11.1
+    devDependencies:
+      '@report-designer/viewer':
+        specifier: workspace:*
+        version: link:../viewer
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.1.0
+        version: 3.2.4(jsdom@26.1.0)(lightningcss@1.32.0)
+
   packages/chart:
     dependencies:
       '@visactor/vchart':
@@ -103,9 +119,6 @@ importers:
       lodash-es:
         specifier: ^4.17.21
         version: 4.18.1
-      monaco-editor:
-        specifier: ^0.55.1
-        version: 0.55.1
       nanoid:
         specifier: ^5.1.0
         version: 5.1.11
@@ -131,6 +144,9 @@ importers:
 
   packages/example:
     dependencies:
+      '@report-designer/barcode':
+        specifier: workspace:*
+        version: link:../barcode
       '@report-designer/chart':
         specifier: workspace:*
         version: link:../chart
@@ -140,6 +156,9 @@ importers:
       '@report-designer/designer':
         specifier: workspace:*
         version: link:../designer
+      '@report-designer/monaco':
+        specifier: workspace:*
+        version: link:../monaco
       '@report-designer/react':
         specifier: workspace:*
         version: link:../react
@@ -174,6 +193,9 @@ importers:
 
   packages/example-vanilla:
     dependencies:
+      '@report-designer/barcode':
+        specifier: workspace:*
+        version: link:../barcode
       '@report-designer/chart':
         specifier: workspace:*
         version: link:../chart
@@ -183,6 +205,9 @@ importers:
       '@report-designer/designer':
         specifier: workspace:*
         version: link:../designer
+      '@report-designer/monaco':
+        specifier: workspace:*
+        version: link:../monaco
       '@report-designer/viewer':
         specifier: workspace:*
         version: link:../viewer
@@ -196,12 +221,18 @@ importers:
 
   packages/example-vue:
     dependencies:
+      '@report-designer/barcode':
+        specifier: workspace:*
+        version: link:../barcode
       '@report-designer/chart':
         specifier: workspace:*
         version: link:../chart
       '@report-designer/core':
         specifier: workspace:*
         version: link:../core
+      '@report-designer/monaco':
+        specifier: workspace:*
+        version: link:../monaco
       '@report-designer/vue':
         specifier: workspace:*
         version: link:../vue
@@ -218,6 +249,22 @@ importers:
       vite:
         specifier: ^8.0.0
         version: 8.0.16
+
+  packages/monaco:
+    dependencies:
+      monaco-editor:
+        specifier: ^0.55.1
+        version: 0.55.1
+    devDependencies:
+      '@report-designer/designer':
+        specifier: workspace:*
+        version: link:../designer
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.1.0
+        version: 3.2.4(jsdom@26.1.0)(lightningcss@1.32.0)
 
   packages/react:
     dependencies:
@@ -264,9 +311,6 @@ importers:
       '@pdf-lib/fontkit':
         specifier: ^1.1.1
         version: 1.1.1
-      bwip-js:
-        specifier: ^4.11.1
-        version: 4.11.1
       lodash-es:
         specifier: ^4.17.21
         version: 4.18.1

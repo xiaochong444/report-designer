@@ -104,6 +104,18 @@ export type PropertyGridMode = 'categorized' | 'alphabetical';
 export type PropertyGridLevel = 'basic' | 'standard' | 'professional';
 export type DesignerTheme = 'light' | 'dark' | 'office-blue';
 
+export interface CanvasUserGuide {
+  id: string;
+  orientation: 'horizontal' | 'vertical';
+  positionMm: number;
+}
+
+export interface HistoryTimelineEntry {
+  index: number;
+  type: string;
+  label: string;
+}
+
 export interface FormatPainterPayload {
   font?: FontConfig;
   backgroundColor?: string;
@@ -119,6 +131,8 @@ export interface DesignerState {
   gridVisible: boolean;
   gridSizeMm: number;
   snapToGrid: boolean;
+  liveDataPreview: boolean;
+  userGuides: CanvasUserGuide[];
   pendingComponentType: ComponentType | null;
   formatPainterStyle: FormatPainterPayload | null;
   propertyGridMode: PropertyGridMode;
@@ -189,6 +203,9 @@ export interface DesignerState {
   redo: () => void;
   canUndo: () => boolean;
   canRedo: () => boolean;
+  getHistoryTimeline: () => { past: HistoryTimelineEntry[]; future: HistoryTimelineEntry[] };
+  jumpToHistory: (targetPastLength: number) => void;
+  applyWizardTemplate: (template: ReportTemplate) => void;
 
   // Alignment / Size / Layer
   alignComponents: (alignment: string) => void;
@@ -256,6 +273,11 @@ export interface DesignerState {
   setGridVisible: (visible: boolean) => void;
   setGridSizeMm: (sizeMm: number) => void;
   setSnapToGrid: (snap: boolean) => void;
+  setLiveDataPreview: (enabled: boolean) => void;
+  addUserGuide: (orientation: 'horizontal' | 'vertical', positionMm: number) => string;
+  removeUserGuide: (id: string) => void;
+  clearUserGuides: () => void;
+  setTableRowHeight: (tableId: string, bandId: string, rowIndex: number, heightMm: number) => void;
   beginComponentInsert: (type: ComponentType) => void;
   cancelComponentInsert: () => void;
   copyFormatPainter: () => void;
@@ -589,6 +611,8 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
     gridVisible: true,
     gridSizeMm: 5,
     snapToGrid: true,
+    liveDataPreview: false,
+    userGuides: [],
     pendingComponentType: null,
     formatPainterStyle: null,
     propertyGridMode: 'categorized',
@@ -1972,6 +1996,103 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
         : ds
     ));
     commitTemplate({ ...template, dataSources });
+  },
+
+  setLiveDataPreview: (enabled) => set({ liveDataPreview: enabled }),
+
+  addUserGuide: (orientation, positionMm) => {
+    const id = `guide_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const rounded = Math.max(0, Math.round(positionMm * 10) / 10);
+    set(state => ({ userGuides: [...state.userGuides, { id, orientation, positionMm: rounded }] }));
+    return id;
+  },
+
+  removeUserGuide: (id) => set(state => ({ userGuides: state.userGuides.filter(g => g.id !== id) })),
+
+  clearUserGuides: () => set({ userGuides: [] }),
+
+  setTableRowHeight: (tableId, bandId, rowIndex, heightMm) => {
+    const { template, currentPageId } = get();
+    const clamped = Math.max(3, Math.round(heightMm * 10) / 10);
+    const nextTemplate: ReportTemplate = {
+      ...template,
+      pages: template.pages.map(page => (
+        page.id !== currentPageId
+          ? page
+          : {
+              ...page,
+              bands: page.bands.map(band => (
+                band.id !== bandId
+                  ? band
+                  : {
+                      ...band,
+                      components: band.components.map(comp => {
+                        if (comp.id !== tableId || comp.type !== 'table') return comp;
+                        const updated = updateTableRow(comp as TableComponent, rowIndex, { height: clamped });
+                        return updated;
+                      }),
+                    }
+              )),
+            }
+      )),
+    };
+    commitTemplate(nextTemplate);
+  },
+
+  getHistoryTimeline: () => {
+    const { dispatcher } = get();
+    const labelForType = (type: string): string => ({
+      'add-component': '添加组件',
+      'remove-component': '删除组件',
+      'update-component': '修改组件属性',
+      'update-components': '批量修改组件',
+      'move-component': '移动组件',
+      'move-component-to-band': '跨带区移动组件',
+      'resize-band': '调整带区高度',
+      'insert-band': '插入带区',
+      'delete-band': '删除带区',
+      'move-band': '调整带区顺序',
+      'align-components': '对齐组件',
+      'size-components': '统一组件尺寸',
+      'bring-to-front': '置于顶层',
+      'send-to-back': '置于底层',
+      'template-snapshot': '编辑报表结构/样式',
+      'set-template': '更新报表设置',
+    }[type] ?? type);
+    return {
+      past: dispatcher.getHistoryEntries().map(e => ({ index: e.index, type: e.type, label: e.label ?? labelForType(e.type) })),
+      future: dispatcher.getFutureEntries().map(e => ({ index: e.index, type: e.type, label: e.label ?? labelForType(e.type) })),
+    };
+  },
+
+  jumpToHistory: (targetPastLength) => {
+    const { template, dispatcher } = get();
+    const next = dispatcher.jumpToHistoryIndex(targetPastLength, template);
+    if (next !== template) {
+      const nextPageId = next.pages.some(p => p.id === get().currentPageId)
+        ? get().currentPageId
+        : (next.pages[0]?.id ?? '');
+      set({
+        template: next,
+        currentPageId: nextPageId,
+        selectedComponentIds: [],
+        selectedBandId: null,
+        selectedTableRow: null,
+        selectedTableCell: null,
+      });
+    }
+  },
+
+  applyWizardTemplate: (wizardTemplate) => {
+    const normalized = ensureTemplateComponentNames(ensureTemplateBandNames(normalizeTemplate(wizardTemplate)));
+    commitTemplate(normalized);
+    set({
+      currentPageId: normalized.pages[0]?.id ?? '',
+      selectedComponentIds: [],
+      selectedBandId: null,
+      selectedTableRow: null,
+      selectedTableCell: null,
+    });
   },
 
   setFontFamily: (family) => {

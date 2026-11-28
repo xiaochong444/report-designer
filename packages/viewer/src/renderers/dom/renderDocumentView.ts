@@ -3,6 +3,7 @@ import {
   DEFAULT_REPORT_FONT_FAMILY,
   type PageBorder,
   type PageWatermark,
+  type RenderBandBox,
   type RenderDocument,
   type RenderPage,
 } from '@report-designer/core';
@@ -10,8 +11,11 @@ import {
   applyInlineStyle,
   MM_TO_PX,
   renderComponentToDom,
+  type RenderDrillDownPayload,
 } from './renderComponent';
 import { onChartRendererChange, type MountedChartHandle } from '../chart-registry';
+import { onCodeSymbolRendererChange } from '../../code-symbols';
+import { installBrowserTextMetrics } from '../text-metrics';
 import { printableBorderWidthPx } from '../border-width';
 
 export interface RenderDocumentViewOptions {
@@ -20,6 +24,8 @@ export interface RenderDocumentViewOptions {
   currentPage?: number;
   scrollContainer?: HTMLElement | null;
   ownerDocument?: Document;
+  interactive?: boolean;
+  onDrillDown?: (payload: RenderDrillDownPayload) => void;
 }
 
 export interface RenderDocumentViewInstance {
@@ -38,8 +44,14 @@ export interface RenderedDocumentDom {
 
 export function renderDocumentToDom(
   renderDoc: RenderDocument,
-  options: { zoom?: number; ownerDocument?: Document } = {},
+  options: {
+    zoom?: number;
+    ownerDocument?: Document;
+    interactive?: boolean;
+    onDrillDown?: (payload: RenderDrillDownPayload) => void;
+  } = {},
 ): RenderedDocumentDom {
+  installBrowserTextMetrics();
   const ownerDocument = options.ownerDocument ?? document;
   const charts = new Map<string, MountedChartHandle>();
   const pageElements = new Map<number, HTMLDivElement>();
@@ -52,7 +64,17 @@ export function renderDocumentToDom(
     alignItems: 'center',
   });
 
-  populateDocumentRoot(root, renderDoc, options.zoom ?? 100, ownerDocument, pageElements, undefined, charts);
+  populateDocumentRoot(
+    root,
+    renderDoc,
+    options.zoom ?? 100,
+    ownerDocument,
+    pageElements,
+    undefined,
+    charts,
+    options.interactive ?? false,
+    options.onDrillDown,
+  );
 
   return {
     element: root,
@@ -99,6 +121,8 @@ export function createRenderDocumentView(
       pageElements,
       reuseMountedCharts ? charts : undefined,
       nextCharts,
+      state.interactive ?? false,
+      state.onDrillDown,
     );
     // Destroy any chart instances that were removed or replaced in the new document
     for (const staleChart of charts.values()) {
@@ -109,6 +133,9 @@ export function createRenderDocumentView(
 
   const unsubscribeChartRenderer = onChartRendererChange(() => {
     render(false);
+  });
+  const unsubscribeCodeSymbolRenderer = onCodeSymbolRendererChange(() => {
+    render(true);
   });
 
   const scrollToPage = (pageNumber: number) => {
@@ -132,7 +159,7 @@ export function createRenderDocumentView(
   return {
     element: root,
     update(partial) {
-      const shouldRerender = partial.document !== undefined || partial.zoom !== undefined;
+      const shouldRerender = partial.document !== undefined || partial.zoom !== undefined || partial.interactive !== undefined;
       state = { ...state, ...partial };
       if (shouldRerender) {
         render();
@@ -146,6 +173,7 @@ export function createRenderDocumentView(
     getPageElement: (pageNumber: number) => pageElements.get(pageNumber),
     destroy() {
       unsubscribeChartRenderer();
+      unsubscribeCodeSymbolRenderer();
       for (const chart of charts.values()) {
         chart.destroy();
       }
@@ -164,6 +192,8 @@ function populateDocumentRoot(
   pageElements: Map<number, HTMLDivElement>,
   previousCharts: Map<string, MountedChartHandle> | undefined,
   activeCharts: Map<string, MountedChartHandle>,
+  interactive = false,
+  onDrillDown?: (payload: RenderDrillDownPayload) => void,
 ): void {
   root.textContent = '';
 
@@ -176,7 +206,7 @@ function populateDocumentRoot(
   }
 
   for (const page of renderDoc.pages) {
-    const pageEl = renderPageElement(page, zoom, ownerDocument, previousCharts, activeCharts);
+    const pageEl = renderPageElement(page, zoom, ownerDocument, previousCharts, activeCharts, interactive, onDrillDown);
     pageElements.set(page.pageNumber, pageEl);
     root.appendChild(pageEl);
   }
@@ -188,6 +218,8 @@ function renderPageElement(
   ownerDocument: Document,
   previousCharts: Map<string, MountedChartHandle> | undefined,
   activeCharts: Map<string, MountedChartHandle>,
+  interactive = false,
+  onDrillDown?: (payload: RenderDrillDownPayload) => void,
 ): HTMLDivElement {
   const scale = zoom / 100;
   const pageEl = ownerDocument.createElement('div');
@@ -206,6 +238,8 @@ function renderPageElement(
 
   const watermarkEl = renderWatermarkElement(page.watermark, scale, page.watermark?.showBehind === false ? 3 : 1, ownerDocument);
   if (watermarkEl) pageEl.appendChild(watermarkEl);
+
+  const bandEntries: Array<{ band: RenderBandBox; el: HTMLDivElement; collapsed: boolean }> = [];
 
   for (const band of page.items) {
     const bandEl = ownerDocument.createElement('div');
@@ -232,10 +266,88 @@ function renderPageElement(
           chartKeyPrefix: `${page.id}:${band.id}:`,
           previousCharts,
           activeCharts,
+          interactive,
+          onDrillDown,
         }),
       );
     }
     pageEl.appendChild(bandEl);
+    bandEntries.push({ band, el: bandEl, collapsed: false });
+  }
+
+  if (interactive) {
+    const GROUP_CHILD_TYPES = new Set(['data', 'groupFooter', 'child']);
+    const GROUP_STOP_TYPES = new Set(['groupHeader', 'reportSummary', 'footer', 'columnFooter', 'pageFooter']);
+
+    const relayoutCollapsedGroups = () => {
+      let inCollapsedGroup = false;
+      let collapsedOffsetPx = 0;
+
+      for (const entry of bandEntries) {
+        const type = entry.band.bandType;
+        if (type === 'groupHeader') {
+          inCollapsedGroup = entry.collapsed;
+          entry.el.style.display = '';
+          entry.el.style.transform = collapsedOffsetPx > 0 ? `translateY(-${collapsedOffsetPx}px)` : '';
+          continue;
+        }
+        if (inCollapsedGroup && GROUP_CHILD_TYPES.has(type)) {
+          entry.el.style.display = 'none';
+          collapsedOffsetPx += entry.band.height * MM_TO_PX * scale;
+          continue;
+        }
+        if (GROUP_STOP_TYPES.has(type)) {
+          inCollapsedGroup = false;
+        }
+        entry.el.style.display = '';
+        if (type !== 'pageFooter') {
+          entry.el.style.transform = collapsedOffsetPx > 0 ? `translateY(-${collapsedOffsetPx}px)` : '';
+        }
+      }
+    };
+
+    for (let i = 0; i < bandEntries.length; i += 1) {
+      const entry = bandEntries[i];
+      if (entry.band.bandType !== 'groupHeader') continue;
+
+      let hasGroupChildren = false;
+      for (let j = i + 1; j < bandEntries.length; j += 1) {
+        const nextType = bandEntries[j].band.bandType;
+        if (GROUP_CHILD_TYPES.has(nextType)) {
+          hasGroupChildren = true;
+          break;
+        }
+        if (GROUP_STOP_TYPES.has(nextType)) break;
+      }
+      if (!hasGroupChildren) continue;
+
+      entry.el.setAttribute('data-collapsible-group', 'true');
+      entry.el.setAttribute('data-collapsed', 'false');
+      entry.el.style.cursor = 'pointer';
+
+      const toggleBtn = ownerDocument.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'rd-viewer-group-toggle';
+      toggleBtn.setAttribute('data-testid', 'viewer-group-toggle');
+      toggleBtn.setAttribute('aria-expanded', 'true');
+      toggleBtn.setAttribute('title', '折叠/展开分组');
+      toggleBtn.textContent = '▾';
+
+      const toggleGroup = (ev: MouseEvent) => {
+        const target = ev.target as HTMLElement | null;
+        if (target && target !== toggleBtn && target.closest('[data-interactive="true"]')) return;
+        ev.stopPropagation();
+        entry.collapsed = !entry.collapsed;
+        entry.el.setAttribute('data-collapsed', String(entry.collapsed));
+        toggleBtn.setAttribute('aria-expanded', String(!entry.collapsed));
+        toggleBtn.textContent = entry.collapsed ? '▸' : '▾';
+        relayoutCollapsedGroups();
+      };
+
+      toggleBtn.addEventListener('click', toggleGroup);
+      entry.el.addEventListener('click', toggleGroup);
+      entry.el.appendChild(toggleBtn);
+    }
   }
 
   const borderEl = renderPageBorderElement(page.pageBorder, scale, ownerDocument);

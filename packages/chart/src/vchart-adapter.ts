@@ -137,7 +137,11 @@ async function renderVChartDataUrl(
   chart: RenderChart,
   size: ChartSize,
 ): Promise<string | undefined> {
-  if (typeof window === 'undefined' || !window.document?.body) {
+  if (
+    typeof window === 'undefined'
+    || !window.document?.body
+    || window.navigator.userAgent.toLowerCase().includes('jsdom')
+  ) {
     return undefined;
   }
 

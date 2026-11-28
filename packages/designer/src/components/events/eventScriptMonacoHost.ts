@@ -9,6 +9,7 @@ import {
   type MonacoCompletionConstants,
   type MonacoDiagnostic,
 } from './event-script-monaco';
+import { getMonacoLoader } from '../../code-editor-registry';
 import { h } from '../../ui/dom';
 
 export interface EventScriptEditorDiagnostics {
@@ -91,6 +92,18 @@ export function createEventScriptMonacoHost(options: EventScriptMonacoHostOption
     currentValue = textarea.value;
     options.onChange(currentValue);
   });
+  textarea.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Tab') {
+      ev.preventDefault();
+      const start = textarea.selectionStart ?? currentValue.length;
+      const end = textarea.selectionEnd ?? currentValue.length;
+      const next = `${currentValue.slice(0, start)}  ${currentValue.slice(end)}`;
+      currentValue = next;
+      textarea.value = next;
+      textarea.setSelectionRange?.(start + 2, start + 2);
+      options.onChange(next);
+    }
+  });
   root.appendChild(textarea);
 
   const registerExtraLib = (monaco: any) => {
@@ -103,12 +116,14 @@ export function createEventScriptMonacoHost(options: EventScriptMonacoHostOption
     );
   };
 
-  const canLoadMonaco = typeof window !== 'undefined'
+  const monacoLoader = getMonacoLoader();
+  const canLoadMonaco = Boolean(monacoLoader)
+    && typeof window !== 'undefined'
     && typeof ResizeObserver !== 'undefined'
     && !navigator.userAgent.toLowerCase().includes('jsdom');
 
-  if (canLoadMonaco) {
-    import('monaco-editor')
+  if (canLoadMonaco && monacoLoader) {
+    monacoLoader()
       .then((monaco) => {
         if (disposed) return;
         monacoApi = monaco;

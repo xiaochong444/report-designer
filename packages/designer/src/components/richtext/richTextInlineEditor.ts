@@ -1,12 +1,5 @@
 import type { ReportFont, RichTextDocument } from '@report-designer/core';
 import { getReportFontOptions, sanitizeRichHtml } from '@report-designer/core';
-import { Editor } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
-import { Color, FontFamily, FontSize, TextStyle } from '@tiptap/extension-text-style';
-import TextAlign from '@tiptap/extension-text-align';
-import Underline from '@tiptap/extension-underline';
-import Link from '@tiptap/extension-link';
-import Placeholder from '@tiptap/extension-placeholder';
 import type { DesignerI18n } from '../../i18n';
 import { h } from '../../ui/dom';
 import { createButton, createColorPicker, createNumberInput, createSelect } from '../../ui/controls';
@@ -69,7 +62,15 @@ export function createRichTextInlineEditor(options: RichTextInlineEditorOptions)
   });
 
   const content = richDoc ?? (html || '<p></p>');
-  let editor: Editor | null = null;
+  let editor: any = null;
+  let destroyed = false;
+
+  const fallbackEditable = h('div', {
+    attrs: { contenteditable: 'true', 'aria-label': t('richText.editor') },
+    html: sanitizeRichHtml(html || '<p></p>'),
+    style: { outline: 'none', minHeight: 40 },
+  });
+  editorContainer.appendChild(fallbackEditable);
 
   const updateToolbarState = () => {
     if (!editor) return;
@@ -79,46 +80,63 @@ export function createRichTextInlineEditor(options: RichTextInlineEditorOptions)
     strikeBtn.classList.toggle('rd-ui-btn-primary', editor.isActive('strike'));
   };
 
-  try {
-    editor = new Editor({
-      element: editorContainer,
-      extensions: [
-        StarterKit.configure({
-          heading: false,
-          code: false,
-          codeBlock: false,
-          blockquote: false,
-          horizontalRule: false,
-        }),
-        TextStyle,
-        Color,
-        FontFamily,
-        FontSize,
-        TextAlign.configure({ types: ['paragraph'] }),
-        Underline,
-        Link.configure({ openOnClick: false, autolink: false, linkOnPaste: false }),
-        Placeholder.configure({ placeholder: '' }),
-      ],
-      content,
-      editorProps: {
-        attributes: {
-          'aria-label': t('richText.editor'),
-          class: 'rd-richtext-inline-surface',
-          style: 'outline: none;',
+  // Dynamically load Tiptap rich-text extensions only when user actually edits a RichText component
+  void Promise.all([
+    import('@tiptap/core'),
+    import('@tiptap/starter-kit'),
+    import('@tiptap/extension-text-style'),
+    import('@tiptap/extension-text-align'),
+    import('@tiptap/extension-underline'),
+    import('@tiptap/extension-link'),
+    import('@tiptap/extension-placeholder'),
+  ])
+    .then(([
+      { Editor },
+      { default: StarterKit },
+      { Color, FontFamily, FontSize, TextStyle },
+      { default: TextAlign },
+      { default: Underline },
+      { default: Link },
+      { default: Placeholder },
+    ]) => {
+      if (destroyed) return;
+      const liveFallbackHtml = fallbackEditable.innerHTML;
+      fallbackEditable.remove();
+      editor = new Editor({
+        element: editorContainer,
+        extensions: [
+          StarterKit.configure({
+            heading: false,
+            code: false,
+            codeBlock: false,
+            blockquote: false,
+            horizontalRule: false,
+          }),
+          TextStyle,
+          Color,
+          FontFamily,
+          FontSize,
+          TextAlign.configure({ types: ['paragraph'] }),
+          Underline,
+          Link.configure({ openOnClick: false, autolink: false, linkOnPaste: false }),
+          Placeholder.configure({ placeholder: '' }),
+        ],
+        content: richDoc ?? (liveFallbackHtml || content),
+        editorProps: {
+          attributes: {
+            'aria-label': t('richText.editor'),
+            class: 'rd-richtext-inline-surface',
+            style: 'outline: none;',
+          },
         },
-      },
-      onSelectionUpdate: updateToolbarState,
-      onTransaction: updateToolbarState,
+        onSelectionUpdate: updateToolbarState,
+        onTransaction: updateToolbarState,
+      });
+      updateToolbarState();
+    })
+    .catch(() => {
+      // Keep contenteditable fallback active
     });
-  } catch {
-    // Graceful fallback in non-DOM/restricted environments
-    const editable = h('div', {
-      attrs: { contenteditable: 'true', 'aria-label': t('richText.editor') },
-      html: sanitizeRichHtml(html || '<p></p>'),
-      style: { outline: 'none', minHeight: 40 },
-    });
-    editorContainer.appendChild(editable);
-  }
 
   const run = (command: (chain: any) => void) => {
     if (!editor) return;
@@ -208,6 +226,7 @@ export function createRichTextInlineEditor(options: RichTextInlineEditorOptions)
   return {
     element: root,
     destroy() {
+      destroyed = true;
       editor?.destroy();
       editor = null;
       root.remove();

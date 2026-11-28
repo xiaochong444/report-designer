@@ -1,15 +1,19 @@
 /* @vitest-environment jsdom */
 import { fireEvent, screen } from '@testing-library/dom';
-import { describe, expect, it } from 'vitest';
-import { renderReport, type ReportTemplate } from '@report-designer/core';
+import { describe, expect, it, vi } from 'vitest';
+import { renderReport, type RenderDocument, type ReportTemplate } from '@report-designer/core';
 import {
   exportToCsv,
   exportToDocx,
   exportToExcel,
   exportToHtml,
+  exportToHtmlAsync,
   exportToPDF,
   exportToSvg,
+  exportToSvgAsync,
 } from '../export';
+import { registerChartRenderer } from '../renderers/chart-registry';
+import { renderDocumentToDom } from '../renderers/dom/renderDocumentView';
 import { mountViewerForTest } from './dom-test-helpers';
 
 function createProTemplate(): ReportTemplate {
@@ -162,5 +166,245 @@ describe('Stimulsoft Pro Viewer & Multi-Format Exporters', () => {
     expect(screen.getByTestId('viewer-sidebar').hidden).toBe(false);
     fireEvent.click(screen.getByText('书签目录'));
     expect(screen.getByText(/总览/)).toBeTruthy();
+  });
+
+  it('exports styled Excel with currency/percent numFmts, colored borders, freeze pane, and async HTML/SVG chart snapshots', async () => {
+    const styledDoc: RenderDocument = {
+      pages: [
+        {
+          id: 'p1',
+          pageNumber: 1,
+          totalPages: 1,
+          width: 210,
+          height: 297,
+          items: [
+            {
+              id: 'b1',
+              bandId: 'b1',
+              bandType: 'data',
+              x: 10,
+              y: 10,
+              width: 190,
+              height: 80,
+              components: [
+                {
+                  id: 't1',
+                  type: 'table',
+                  x: 10,
+                  y: 10,
+                  width: 120,
+                  height: 24,
+                  showBorder: true,
+                  columns: [{ id: 'c1', width: 40 }, { id: 'c2', width: 40 }, { id: 'c3', width: 40 }],
+                  rows: [
+                    [
+                      { row: 0, column: 0, content: '项目名称', rowSpan: 1, colSpan: 1, height: 8, style: { font: { bold: true, color: '#ffffff' }, backgroundColor: '#1e40af', border: { style: 'solid', width: 0.4, color: '#1e3a8a', sides: { top: true, right: true, bottom: true, left: true } } } },
+                      { row: 0, column: 1, content: '金额', rowSpan: 1, colSpan: 1, height: 8, style: { font: { bold: true } } },
+                      { row: 0, column: 2, content: '占比', rowSpan: 1, colSpan: 1, height: 8, style: { font: { bold: true } } },
+                    ],
+                    [
+                      { row: 1, column: 0, content: '硬件设备', rowSpan: 1, colSpan: 1, height: 8 },
+                      { row: 1, column: 1, content: '¥1,250.50', rowSpan: 1, colSpan: 1, height: 8 },
+                      { row: 1, column: 2, content: '45.5%', rowSpan: 1, colSpan: 1, height: 8 },
+                    ],
+                  ],
+                },
+                {
+                  id: 'ch1',
+                  type: 'chart',
+                  x: 10,
+                  y: 40,
+                  width: 100,
+                  height: 40,
+                  chartType: 'column',
+                  data: [{ category: 'Q1', value: 100, raw: { category: 'Q1', value: 100 } }],
+                  rawData: [{ category: 'Q1', value: 100 }],
+                  binding: { dimensions: [{ field: 'category' }], measures: [{ field: 'value' }] },
+                  showLegend: true,
+                  legendPosition: 'bottom',
+                  showAxes: true,
+                  showGrid: true,
+                  showLabels: false,
+                  aggregate: 'sum',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const xlsx = exportToExcel(styledDoc, { sheetName: '财务', freezeRows: 1 });
+    const rawXml = new TextDecoder().decode(xlsx);
+    expect(rawXml).toContain('numFmtId="164"');
+    expect(rawXml).toContain('1250.5');
+    expect(rawXml).toContain('0.455');
+    expect(rawXml).toContain('FF1E3A8A');
+    expect(rawXml).toContain('ySplit="1"');
+
+    // Async HTML & SVG capture chart snapshot via registered chart renderer
+    const fakeChartPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const disposeChart = registerChartRenderer({
+      name: 'mock-snapshot-chart',
+      mountChart: (_chart, opts) => ({
+        container: opts.ownerDocument.createElement('div'),
+        update: () => undefined,
+        destroy: () => undefined,
+      }),
+      renderChartSnapshot: async () => fakeChartPng,
+    });
+    try {
+      const html = await exportToHtmlAsync(styledDoc);
+      expect(html).toContain('<img');
+      expect(html).toContain(fakeChartPng);
+
+      const svg = await exportToSvgAsync(styledDoc, 0);
+      expect(svg).toContain('<image');
+      expect(svg).toContain(fakeChartPng);
+    } finally {
+      disposeChart();
+    }
+  });
+
+  it('supports interactive table column sorting, collapsible group headers, and drill-down callbacks', () => {
+    const onDrillDown = vi.fn();
+    const interactiveDoc: RenderDocument = {
+      pages: [
+        {
+          id: 'p_inter',
+          pageNumber: 1,
+          totalPages: 1,
+          width: 210,
+          height: 297,
+          items: [
+            {
+              id: 'b_gh',
+              bandId: 'gh_1',
+              bandType: 'groupHeader',
+              x: 10,
+              y: 10,
+              width: 190,
+              height: 10,
+              components: [
+                { id: 'c_gh', type: 'text', x: 10, y: 10, width: 80, height: 10, content: '华东分组' },
+              ],
+            },
+            {
+              id: 'b_data',
+              bandId: 'd_1',
+              bandType: 'data',
+              x: 10,
+              y: 20,
+              width: 190,
+              height: 36,
+              components: [
+                {
+                  id: 'c_drill',
+                  type: 'text',
+                  x: 10,
+                  y: 20,
+                  width: 50,
+                  height: 8,
+                  content: '查看明细',
+                  interaction: { drillDownPageId: 'page_detail', drillDownParameters: { region: '华东' } },
+                },
+                {
+                  id: 'c_tbl',
+                  type: 'table',
+                  x: 10,
+                  y: 30,
+                  width: 120,
+                  height: 24,
+                  showBorder: true,
+                  columns: [{ id: 'col_name', width: 60 }, { id: 'col_amt', width: 60 }],
+                  rows: [
+                    [
+                      { row: 0, column: 0, content: '品类', rowSpan: 1, colSpan: 1, height: 6 },
+                      { row: 0, column: 1, content: '金额', rowSpan: 1, colSpan: 1, height: 6 },
+                    ],
+                    [
+                      { row: 1, column: 0, content: '办公', rowSpan: 1, colSpan: 1, height: 6 },
+                      { row: 1, column: 1, content: '¥250', rowSpan: 1, colSpan: 1, height: 6 },
+                    ],
+                    [
+                      { row: 2, column: 0, content: '耗材', rowSpan: 1, colSpan: 1, height: 6 },
+                      { row: 2, column: 1, content: '¥80', rowSpan: 1, colSpan: 1, height: 6 },
+                    ],
+                    [
+                      { row: 3, column: 0, content: '设备', rowSpan: 1, colSpan: 1, height: 6 },
+                      { row: 3, column: 1, content: '¥1,200', rowSpan: 1, colSpan: 1, height: 6 },
+                    ],
+                  ],
+                },
+              ],
+            },
+            {
+              id: 'b_sum',
+              bandId: 's_1',
+              bandType: 'reportSummary',
+              x: 10,
+              y: 56,
+              width: 190,
+              height: 10,
+              components: [
+                { id: 'c_sum', type: 'text', x: 10, y: 56, width: 80, height: 10, content: '总计' },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const rendered = renderDocumentToDom(interactiveDoc, { interactive: true, onDrillDown });
+    document.body.appendChild(rendered.element);
+
+    try {
+      // 1. Drill-down click fires callback with pageId & parameters
+      const drillEl = rendered.element.querySelector('[data-report-component="c_drill"]') as HTMLElement;
+      expect(drillEl.getAttribute('data-interactive')).toBe('true');
+      fireEvent.click(drillEl);
+      expect(onDrillDown).toHaveBeenCalledWith({
+        pageId: 'page_detail',
+        parameters: { region: '华东' },
+        componentId: 'c_drill',
+        sortField: undefined,
+      });
+
+      // 2. Client-side table sorting cycles asc -> desc -> none numerically
+      const tableEl = rendered.element.querySelector('[data-testid="render-component-table"]') as HTMLElement;
+      const getAmountValues = () => Array.from(tableEl.children).slice(2).filter((_, i) => i % 2 === 1).map(n => n.textContent);
+      expect(getAmountValues()).toEqual(['¥250', '¥80', '¥1,200']);
+
+      fireEvent.click(tableEl.querySelector('[data-sortable-col="1"]')!);
+      expect(tableEl.querySelector('[data-sortable-col="1"]')?.getAttribute('data-sort-dir')).toBe('asc');
+      expect(getAmountValues()).toEqual(['¥80', '¥250', '¥1,200']);
+
+      fireEvent.click(tableEl.querySelector('[data-sortable-col="1"]')!);
+      expect(tableEl.querySelector('[data-sortable-col="1"]')?.getAttribute('data-sort-dir')).toBe('desc');
+      expect(getAmountValues()).toEqual(['¥1,200', '¥250', '¥80']);
+
+      fireEvent.click(tableEl.querySelector('[data-sortable-col="1"]')!);
+      expect(tableEl.querySelector('[data-sortable-col="1"]')?.getAttribute('data-sort-dir')).toBe('none');
+      expect(getAmountValues()).toEqual(['¥250', '¥80', '¥1,200']);
+
+      // 3. Collapsible groupHeader hides child data band and shifts summary up
+      const toggleBtn = rendered.element.querySelector('[data-testid="viewer-group-toggle"]') as HTMLButtonElement;
+      const ghBand = rendered.element.querySelector('[data-band-type="groupHeader"]') as HTMLElement;
+      const dataBand = rendered.element.querySelector('[data-band-type="data"]') as HTMLElement;
+      const sumBand = rendered.element.querySelector('[data-band-type="reportSummary"]') as HTMLElement;
+
+      fireEvent.click(toggleBtn);
+      expect(ghBand.getAttribute('data-collapsed')).toBe('true');
+      expect(dataBand.style.display).toBe('none');
+      expect(sumBand.style.display).toBe('');
+      expect(sumBand.style.transform).toContain('translateY(-');
+
+      fireEvent.click(toggleBtn);
+      expect(ghBand.getAttribute('data-collapsed')).toBe('false');
+      expect(dataBand.style.display).toBe('');
+      expect(sumBand.style.transform).toBe('');
+    } finally {
+      rendered.destroy();
+    }
   });
 });

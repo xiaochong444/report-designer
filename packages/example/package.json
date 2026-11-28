@@ -10,9 +10,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@report-designer/barcode": "workspace:*",
     "@report-designer/chart": "workspace:*",
     "@report-designer/core": "workspace:*",
     "@report-designer/designer": "workspace:*",
+    "@report-designer/monaco": "workspace:*",
     "@report-designer/react": "workspace:*",
     "@report-designer/viewer": "workspace:*",
     "react": "^19.1.0",
