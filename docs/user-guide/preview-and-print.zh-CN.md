@@ -1,185 +1,121 @@
 # 预览与打印
 
-Viewer 包负责报表渲染、分页显示、浏览器打印和 PDF 导出。本指南涵盖 Viewer 组件、渲染管线和打印工作流。
+`@report-designer/viewer` 是纯原生 JS/TS 实现的交互式报表预览器、打印引擎与多格式导出工具包。在原生项目中使用 `createViewer(container, options)`，在 React / Vue 3 项目中使用 `@report-designer/react` 或 `@report-designer/vue` 导出的 `<ReportViewer />`。
 
-## Viewer 组件
+## 挂载预览器
 
-`Viewer` 组件是报表预览的顶层入口：
+### 纯原生 JS / TS
 
-```tsx
-import { Viewer } from '@report-designer/viewer';
+```ts
+import { createViewer } from '@report-designer/viewer';
 import type { ReportTemplate } from '@report-designer/core';
 
-function App({ template, data }: { template: ReportTemplate; data: unknown }) {
-  return (
-    <Viewer
-      template={template}
-      data={data}
-      expressionVariables={{ reportName: '月度报表' }}
-    />
-  );
-}
+const viewer = createViewer(document.getElementById('viewer')!, {
+  template,
+  data,
+  locale: 'zh-CN',
+  interactive: true,
+  expressionVariables: { reportName: '月度经营报表' },
+  onDrillDown: ({ pageId, parameters, componentId }) => {
+    console.log('触发下钻：', pageId, parameters, componentId);
+  },
+});
+
+// 命令式 API：
+viewer.setPage(2);
+viewer.setZoom(125);
+await viewer.print();
+await viewer.exportPDF('report.pdf');
+viewer.exportExcel('report.xlsx');
+viewer.exportDocx('report.docx');
+viewer.destroy();
 ```
 
-### Props
+### React / Vue 3
+
+- **React**：`import { ReportViewer } from '@report-designer/react';`（`<ReportViewer template={template} data={data} onDrillDown={handleDrillDown} />`）
+- **Vue 3**：`import { ReportViewer } from '@report-designer/vue';`（`<ReportViewer :template="template" :data="data" @drill-down="handleDrillDown" />`）
+
+### 配置项（`ViewerOptions`）
 
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
 | `template` | `ReportTemplate` | 要渲染的报表模板。 |
-| `data` | `unknown` | 运行时 JSON 对象或数组。字段和数组行集会自动推断。 |
-| `expressionVariables` | `Record<string, unknown>` | 可选的表达式变量。 |
-| `printOptions` | `PrintReportOptions` | 打印配置（浏览器 vs Chrome 扩展）。 |
-| `onEventLog` | `(entries: EventLogEntry[]) => void` | 事件日志回调。 |
-| `onPageChange` | `(page: number) => void` | 页面导航回调。 |
-| `onRenderComplete` | `(document: RenderDocument) => void` | 渲染完成时调用。 |
+| `data` | `unknown` | 运行时 JSON 对象或数组，字段和数组行集自动推断。 |
+| `parameters` | `Record<string, unknown>` | 运行时参数初始值。 |
+| `subreports` | `Record<string, ReportTemplate>` | 本地子报表模板映射。 |
+| `expressionVariables` / `expressionFunctions` | `Record<string, ...>` | 宿主注入的表达式变量和自定义函数。 |
+| `interactive` | `boolean` | 启用交互式表格列排序、分组折叠与下钻/超链接回调（默认 `true`）。 |
+| `onDrillDown` | `(payload) => void` | 点击配置了 `interaction.drillDownPageId` / `sortField` 组件时的回调。 |
+| `onParametersChange` | `(params) => void` | 用户在交互式参数栏点击应用时的回调。 |
+| `printOptions` | `PrintReportOptions` | 打印配置（浏览器打印或 Chrome 扩展静默打印）。 |
+| `pdfOptions` | `PdfExportOptions` | PDF 导出字体、自动中文字体嵌入与元数据选项。 |
+| `locale` | `'zh-CN' \| 'en-US'` | 工具栏与日志抽屉语言。 |
+| `zoom` / `currentPage` | `number` | 初始缩放百分比（`50-300`）和页码。 |
 
-## Viewer 工具栏
+## 交互式预览能力
 
-`ViewerToolbar` 组件提供标准工具栏操作：
+- **客户端表格列排序**：当 `interactive: true` 时，点击多行表格的任意表头单元格即可按升序（`▲`）→ 降序（`▼`）→ 原始顺序循环排序（自动识别货币 `¥`/`$`、千分位、百分比数值与中文排序），同时自动固定底部的合并合计行不动。
+- **分组带区折叠/展开**：点击 `groupHeader` 分组头（或其 `▾`/`▸` 折叠按钮），可即时折叠/展开该分组下的 `data`/`groupFooter` 带区并平滑上移后续内容（页脚固定在底部）。
+- **下钻与安全超链接**：配置了 `interaction.drillDownPageId` 或 `sortField` 的组件可点击触发 `onDrillDown`；合法的 `http(s):` / `mailto:` 链接会在新窗口安全打开（`noopener,noreferrer`）。
+- **交互式参数栏**：模板中设置 `requestFromUser: true` 的参数会自动在工具栏下方渲染文本、数字、日期、下拉选择或复选框，点击“应用参数”实时重算报表。
+- **全文检索与高亮**：点击工具栏搜索图标，可高亮匹配文本、表格和交叉表单元格，支持上下跳转。
+- **缩略图与书签目录侧边栏**：一键展开左侧边栏切换页码缩略图，或直接点击 `interaction.bookmarkExpression` 生成的书签跳转目标页。
+- **事件日志抽屉**：查看渲染过程中 `ctx.log` 记录的信息/警告/错误条目，支持筛选、定位与导出。
 
-```tsx
-import { ViewerToolbar } from '@report-designer/viewer';
+## 多格式导出矩阵
 
-<ViewerToolbar
-  onPrint={() => printReport(renderDocument)}
-  onExportPDF={() => exportToPDF(renderDocument)}
-  currentPage={1}
-  totalPages={5}
-  onPageChange={(page) => setCurrentPage(page)}
-/>
-```
+所有导出格式均已集成至预览器工具栏并开放函数式 API：
 
-工具栏操作包括：
+| 格式 | 导出 API | 能力说明 |
+| --- | --- | --- |
+| **PDF** | `exportToPDF(doc, opts)` / `downloadPDF` | 按需懒加载 `pdf-lib` 与 `@pdf-lib/fontkit`；自动嵌入 `document.fonts` 矢量中文字体；与预览/打印分页保持一致。 |
+| **Excel (`.xlsx`)** | `exportToExcel(doc, opts)` / `downloadExcel` | 商业级带样式 OOXML：分边彩色边框、加粗/斜体/下划线/删除线、货币（`¥`/`$`）与百分比/千分位数值格式、中文字宽自适应、可选 `freezeRows` 冻结窗格。 |
+| **Word (`.docx`)** | `exportToDocx(doc)` / `downloadDocx` | 标准 OOXML Word 文档，保留分页、表格、样式与中文内容。 |
+| **HTML** | `exportToHtmlAsync(doc)` / `exportToHtml(doc)` / `downloadHtml` | 独立打印就绪 HTML；异步版自动把图表快照嵌入为 PNG。 |
+| **SVG** | `exportToSvgAsync(doc, pageIndex)` / `exportToSvg` / `downloadSvg` | 单页矢量 SVG，支持图片与异步图表快照 `<image>` 嵌入。 |
+| **CSV** | `exportToCsv(doc)` / `downloadCsv` | 带 UTF-8 BOM 编码，Excel 直接双击打开中文无乱码。 |
 
-- **页面导航** —— 首页、上一页、下一页、末页和直接页码输入。
-- **打印** —— 触发浏览器打印对话框。
-- **导出 PDF** —— 生成并下载 PDF 文件。
-- **缩放** —— 放大/缩小控制。
+## 可选图表与条码插件
 
-## RenderDocument
-
-`RenderDocument` 是渲染后报表的核心运行时表示：
-
-```ts
-interface RenderDocument {
-  pages: RenderedPage[];
-  totalPages: number;
-  // ... 内部渲染状态
-}
-```
-
-它由 `@report-designer/core` 的 `renderReport` 函数生成，被 Viewer 用于 DOM 渲染、PDF 导出和打印。
+- **图表**：按需安装并引入 `import '@report-designer/chart/register'`，预览、打印、PDF 和异步 HTML/SVG 导出自动生效。
+- **工业全制式条码**：`CODE128` 和 `QR_CODE` 零依赖内置支持；如需 `EAN13`、`CODE39`、`ITF14`、`DATAMATRIX`、`PDF417`、`AZTEC` 等，引入 `import '@report-designer/barcode/register'`。
 
 ## 渲染管线
 
-1. **模板规范化** —— `normalizeTemplate()` 填充默认值。
-2. **数据处理** —— 自动推断 `root` 字段树和数组行集，然后应用过滤和排序。
-3. **事件：beforeData** —— 宿主事件脚本运行。
-4. **带规划** —— 带被排序并分组到页面中。
-5. **分页** —— 内容分配到各个页面，遵循 `keepTogether`、`canBreak` 和 `printOn` 设置。
-6. **事件：beforeRender** —— 宿主事件脚本运行。
-7. **组件渲染** —— 每个组件以其数据和格式渲染。
-8. **事件：beforePrint/afterPrint** —— 每个带/组件事件运行。
-9. **页码传递** —— 第二轮传递解析 `PAGE()` 和 `TOTALPAGES()` 表达式。
-10. **事件：afterRender** —— 宿主事件脚本运行。
+1. **模板规范化** —— `normalizeTemplate()` 补齐默认值。
+2. **数据处理** —— 自动推断 `root` 字段树和数组行集，计算列、主从关系、过滤与排序生效。
+3. **事件：`beforeData`** —— 报表级结构修改脚本在排版测量前执行。
+4. **带区规划与分页** —— 支持 `unlimitedHeight`、`keepTogether`、`canBreak`、`child` 与 `emptyData`。
+5. **双遍与页码传递** —— 解析 `PAGE()`、`TOTALPAGES()`，启用 `twoPass: true` 时支持前置汇总引用。
+6. **统一输出** —— 基于同一份不可变 `RenderDocument` 输出到 DOM 预览、打印 iframe、PDF、Excel、Word、HTML、SVG 与 CSV。
 
-## 浏览器打印
-
-最简单的打印选项使用浏览器的原生打印对话框：
-
-```tsx
-import { printReport } from '@report-designer/viewer';
-
-// 打印渲染后的文档
-await printReport(renderDocument);
-
-// 或不带文档触发浏览器打印
-await printReport(); // 调用 window.print()
-```
-
-## 打印选项
+## 浏览器打印与 Chrome 静默打印
 
 ```ts
-interface PrintReportOptions {
-  adapter?: 'browser' | 'chrome-extension';
-  chromeExtension?: ChromeExtensionPrintOptions;
-}
+import { printReport } from '@report-designer/viewer';
+
+// 标准浏览器打印（隔离 iframe，样式与分页与 PDF 一致）：
+await printReport(renderDocument);
+
+// 或 Chrome 扩展静默打印：
+await printReport(renderDocument, {
+  adapter: 'chrome-extension',
+  chromeExtension: { backend: 'chromePrinting', printerId: 'printer-01', silent: true },
+});
 ```
 
-- `adapter: 'browser'`（默认）—— 使用浏览器的打印对话框。
-- `adapter: 'chrome-extension'` —— 将 PDF 发送到 Chrome 扩展进行静默打印。
+## 自定义拼装预览壳
 
-## 打印框架
+如需自定义 UI 布局，可以直接组合纯 JS 工厂函数（`createViewerToolbar`、`createRenderDocumentView`、`renderDocumentToDom`、`createEventLogPanel`）：
 
-Viewer 在专用的打印框架（iframe）中渲染报表，以隔离样式并确保打印就绪的输出：
+```ts
+import { createRenderDocumentView } from '@report-designer/viewer';
 
-```tsx
-import { RenderDocumentView } from '@report-designer/viewer';
-
-<RenderDocumentView document={renderDocument} />
-```
-
-打印框架处理：
-
-- CSS 打印媒体查询。
-- 分页符标记。
-- 边距和内边距与模板设置匹配。
-- 字体嵌入以确保正确渲染。
-
-## 事件日志面板
-
-`EventLogPanel` 显示事件执行日志：
-
-```tsx
-import { EventLogPanel } from '@report-designer/viewer';
-
-<EventLogPanel entries={eventLogEntries} />
-```
-
-对调试事件脚本很有用 —— 显示带时间戳和源位置的信息、警告和错误条目。
-
-## 页面导航
-
-Viewer 支持逐页导航：
-
-- 点击工具栏中的页码。
-- 使用键盘快捷键（方向键）。
-- 直接输入页码。
-
-## 缩放控制
-
-Viewer 包含缩放控制以便详细检查：
-
-- 放大/缩小按钮。
-- 适应宽度和适应页面选项。
-- 鼠标滚轮缩放（配合 Ctrl/Cmd 修饰键）。
-
-## 可组合的 Viewer
-
-对于高级布局，可以单独组合 Viewer 的各部分：
-
-```tsx
-import { ViewerToolbar, RenderDocumentView, EventLogPanel } from '@report-designer/viewer';
-
-function CustomViewer({ document }) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
-      <ViewerToolbar
-        onPrint={() => printReport(document)}
-        onExportPDF={() => exportToPDF(document)}
-        currentPage={currentPage}
-        totalPages={document.totalPages}
-        onPageChange={setCurrentPage}
-      />
-      <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-        <div style={{ flex: 1, overflow: 'auto' }}>
-          <RenderDocumentView document={document} />
-        </div>
-        <div style={{ width: 300, borderLeft: '1px solid #eee', overflow: 'auto' }}>
-          <EventLogPanel entries={eventLogEntries} />
-        </div>
-      </div>
-    </div>
-  );
-}
+const view = createRenderDocumentView(container, {
+  document: renderDoc,
+  zoom: 100,
+  interactive: true,
+  onDrillDown: (payload) => console.log(payload),
+});
 ```

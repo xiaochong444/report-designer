@@ -1,6 +1,6 @@
 # Data Binding And Expressions
 
-Use this reference when binding fields, filters, totals, conditional visibility, or formatted text.
+Use this reference when binding fields, parameters, variables, calculated columns, relations, filters, totals, conditional visibility, or formatted text.
 
 ## Input Analysis
 
@@ -52,6 +52,60 @@ For hierarchical arrays, use a `hierarchicalData` band and:
 ```
 
 Only choose this when the JSON rows really have recursive children.
+
+## Parameters, Variables, Calculated Columns & Relations
+
+- **Interactive Parameters (`template.parameters`)**:
+
+```json
+"parameters": [
+  {
+    "id": "p_region",
+    "name": "Region",
+    "label": "区域",
+    "type": "string",
+    "defaultValue": "全国",
+    "requestFromUser": true,
+    "options": [
+      { "label": "全国", "value": "全国" },
+      { "label": "华东", "value": "华东" }
+    ]
+  }
+]
+```
+
+Parameters with `requestFromUser: true` automatically render an interactive parameter bar in Viewer. Reference parameters as `{Region}` in expressions.
+
+- **Template Variables (`template.variables`)**:
+
+```json
+"variables": [
+  { "id": "v_tax", "name": "TaxRate", "type": "number", "value": 0.13 }
+]
+```
+
+- **Calculated Columns (`dataSources[].calculatedColumns`)**:
+
+```json
+"calculatedColumns": [
+  { "id": "cc_total", "name": "lineTotal", "label": "行小计", "type": "number", "expression": "{qty} * {unitPrice}" }
+]
+```
+
+- **Master-Detail Relations (`template.relations`)**:
+
+```json
+"relations": [
+  {
+    "id": "rel_order_items",
+    "name": "OrderToItems",
+    "parentDataSourceId": "orders",
+    "childDataSourceId": "items",
+    "parentField": "id",
+    "childField": "orderId"
+  }
+]
+```
 
 ## Expressions
 

@@ -1,165 +1,74 @@
 # FAQ
 
-Common questions about Report Designer.
+Frequently asked questions about Report Designer.
 
 ## General
 
-### Is Report Designer free?
+### Is Report Designer free and open source?
 
-Yes. Report Designer is open-source and available under its repository license.
+Yes. All publishable packages are MIT-licensed.
 
 ### What browsers are supported?
 
-The designer and viewer work in modern browsers: Chrome, Firefox, Safari, and Edge. Internet Explorer is not supported.
+Modern evergreen browsers: Chrome, Edge, Firefox, and Safari. Internet Explorer is not supported.
 
-### Can I use Report Designer without React?
+### Can I use Report Designer without React (e.g., Vue 3, Angular, Svelte, or plain HTML/JS)?
 
-The `@report-designer/core` package is framework-agnostic and can be used in any JavaScript/TypeScript project, including server-side Node.js. The designer and viewer packages require React.
+Yes! `@report-designer/core`, `@report-designer/viewer`, `@report-designer/designer`, `@report-designer/chart`, `@report-designer/barcode`, and `@report-designer/monaco` are **100% framework-agnostic pure JS/TS** with zero React, Vue, Ant Design, or Zustand dependencies. Use `createDesigner` / `createViewer` directly in any stack, or use the official `@report-designer/react` and `@report-designer/vue` wrappers.
 
-### Can I use Report Designer server-side?
+### Can I run Report Designer server-side?
 
-Yes. `@report-designer/core` can run in Node.js for template validation, data processing, and server-side rendering. You would need to handle DOM rendering separately for the viewer.
+Yes. `@report-designer/core` runs in Node.js for template validation, normalization, data processing, and producing `RenderDocument`.
 
-## Data
+## Bundle Size & Optional Plugins
 
-### What data source types are supported?
+### How do I keep my production bundle as small as possible?
 
-Currently, only **JSON data sources** are supported. The data is passed as a JavaScript object at render time. Future versions may add REST API, SQL, and other data source types.
+1. Install only `@report-designer/core` + `@report-designer/viewer` (and `@report-designer/designer` if users edit templates).
+2. Omit `@report-designer/chart`, `@report-designer/barcode`, and `@report-designer/monaco` if you don't need them:
+   - Bare Viewer initial entry is only **~82 KB gzip** (`pdf-lib` and `@pdf-lib/fontkit` lazy-load only when exporting PDF).
+   - `CODE128` and `QR_CODE` render out of the box with zero third-party libraries.
+   - Designer uses a zero-dependency code editor by default and lazy-loads `@tiptap/*` only when double-clicking a RichText component.
 
-### Can I connect to a database directly?
+### Why does my Chart show a placeholder or why is Chart missing in Designer?
 
-Not directly. Load data from your database into a JSON object on the server, then pass it to the Viewer at render time.
+Charts live in the optional `@report-designer/chart` package. Install it and import `@report-designer/chart/register` once in your application entry.
 
-### How do I handle large datasets?
+### Why are EAN-13 / Code 39 / DataMatrix barcodes falling back to basic SVG?
 
-For large datasets, consider:
-- Filtering data server-side before passing to the renderer.
-- Using pagination in your application and rendering one page at a time.
-- Using server-side rendering instead of browser rendering.
+`@report-designer/viewer` includes a lightweight built-in `CODE128` and `QR_CODE` SVG renderer. For full industrial symbologies, install `@report-designer/barcode` and import `@report-designer/barcode/register`.
 
-### Can I use nested/hierarchical data?
+### Why does the Expression / Event editor show a plain code editor instead of Monaco?
 
-Yes. Use hierarchical data bands (`hierarchicalData` band type) with a `childrenField` configuration, or bind normal data bands to inferred array paths such as `items` or `orders.items`.
+Monaco lives in the optional `@report-designer/monaco` package (a minimal JS-only build excluding heavy TS/CSS/HTML workers). Install it and import `@report-designer/monaco/register`.
 
-## Styling
+## Data & Styling
 
-### How do I add custom fonts?
+### What data sources are supported?
 
-Define custom fonts in the template's `fonts` array:
+JSON objects and arrays passed via `data`. Nested fields and array paths are inferred automatically, and you can define `parameters`, `variables`, `calculatedColumns`, and `relations` directly in the template.
 
-```ts
-template.fonts = [
-  {
-    id: 'font_001',
-    name: 'Noto Sans SC',
-    family: 'Noto Sans SC',
-    source: {
-      url: '/fonts/NotoSansSC-Regular.woff2',
-      format: 'woff2',
-    },
-  },
-];
-```
+### How do I customize the Designer theme or CSS?
 
-### How do I use custom CSS?
+Built-in **Light**, **Office Blue**, and **Dark** themes are switchable via the top-right palette button or `designer.store.getState().setDesignerTheme('dark' | 'office-blue' | 'light')`. You can also override `--rd-*` CSS custom properties (`--rd-bg`, `--rd-surface`, `--rd-accent`, `--rd-border`, `--rd-text`, `--rd-muted`).
 
-The designer and viewer use Ant Design components. You can override styles using CSS custom properties or Ant Design's theme configuration.
+### How do I add custom fonts and embed Chinese fonts in PDF?
 
-## Printing
+Register web fonts in `template.fonts` (automatically embedded in PDF when `autoEmbedDocumentFonts: true`), or pass `fontBytes: await loadPdfFontBytes('/fonts/NotoSansSC-Regular.ttf')` to `exportToPDF`. See [PDF Export](./pdf-export.md).
 
-### Why does my Chinese text not show in PDF?
+## Printing & Troubleshooting
 
-Chinese characters require embedded fonts in the PDF. Provide font bytes through the `PdfExportOptions.fontBytes` or `PdfExportOptions.fontBytesByFamily` options.
+### Can I print silently without the browser dialog?
 
-### Can I print without the browser dialog?
+Yes, via the Chrome Extension print bridge. See [Chrome Extension](./chrome-extension.md) and [Silent Printing](./silent-printing.md).
 
-Yes, using the Chrome extension silent printing bridge. See the [Chrome Extension](./chrome-extension.md) and [Silent Printing](./silent-printing.md) guides.
+### My data band displays no rows
 
-### Why does my printed output look different from the preview?
+Check that:
+- `dataBand.dataSourceId` matches an existing array path (e.g. `items` or `orders.items`).
+- The runtime array is non-empty (add an `emptyData` band for a clean empty-state message).
+- `filterExpression` does not filter out every row.
 
-Browser print rendering may differ slightly from screen rendering due to:
-- Printer DPI vs. screen DPI differences.
-- CSS print media query handling.
-- Printer driver margins.
+### My template fails validation
 
-Ensure your printer settings match the template page size and margins.
-
-## Performance
-
-### How many pages can Report Designer handle?
-
-Performance depends on:
-- Number of components per page.
-- Complexity of expressions and events.
-- Data size.
-- Browser capabilities.
-
-For very large reports (hundreds of pages), consider server-side rendering.
-
-### Why is the designer slow with many components?
-
-Large numbers of components on a single page can slow down rendering. Consider:
-- Splitting content across multiple pages.
-- Using subreports for complex sections.
-- Simplifying event scripts.
-
-## Integration
-
-### How do I save templates?
-
-Templates are plain JSON. You can:
-- Save to a database (recommended for production).
-- Save to localStorage (for development/testing).
-- Save as files on disk.
-
-### How do I load templates from a server?
-
-```ts
-const response = await fetch('/api/templates/' + templateId);
-const template: ReportTemplate = await response.json();
-```
-
-### Can I customize the designer UI?
-
-Yes. The designer provides composable shell components (`DesignerShell`, `DesignerRibbon`, `DesignerLeftPanel`, `DesignerPropertyPanel`, `DesignerCanvasFrame`) that you can arrange in your own layout.
-
-### Can I add custom components?
-
-The current component types are fixed. However, you can:
-- Use the `panel` component to nest components.
-- Use events to dynamically modify component properties at render time.
-- Extend the expression engine with custom functions.
-
-## Troubleshooting
-
-### My expression doesn't evaluate correctly
-
-Check:
-- Field references use braces, for example `{customer.name}` or `{items.amount}`.
-- String literals use single or double quotes.
-- Function names are case-insensitive but arguments are case-sensitive.
-- Use the expression editor's validation to catch syntax errors.
-
-### My data band shows no rows
-
-Check:
-- The band is bound to `root` or to an inferred array path such as `items`.
-- The runtime JSON contains that array path.
-- The array is not empty.
-- Filter expressions are not excluding all rows.
-
-### My chart doesn't render
-
-Check:
-- The chart has a valid `chartType`.
-- The binding has a valid `dataSourceId`.
-- The binding has at least one `dimension` and one `measure`.
-- The inferred `root` field tree contains the referenced fields.
-
-### The designer crashes on load
-
-Check:
-- The template JSON is valid.
-- All required fields are present (use `normalizeTemplate` to fill defaults).
-- There are no duplicate IDs in the template.
-- Run `validateTemplate` to check for structural errors.
+Run `normalizeTemplate(template)` and `validateTemplate(template)` from `@report-designer/core` (or click **Report Checker** in the Designer) to see exact paths and fixes.

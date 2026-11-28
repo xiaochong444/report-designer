@@ -143,10 +143,10 @@ These functions are available during rendering (not in the designer):
 
 ## Expression Editor
 
-The designer provides an inline expression editor and a full Monaco-based expression editor:
+The designer provides an inline expression editor and a dialog code editor:
 
 - **Inline editor** — appears in the property panel for expression fields.
-- **Monaco editor** — full-featured editor with syntax highlighting and autocomplete (accessed via the "Edit Expression" button).
+- **Expression Dialog (Optional Monaco)** — ships with a zero-dependency built-in code editor by default; install and import `@report-designer/monaco/register` to enable minimal JS-only Monaco syntax highlighting and autocomplete.
 
 ### Expression Extensions
 

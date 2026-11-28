@@ -1,282 +1,132 @@
 # API Reference
 
-This page provides a reference for the primary public exports of each package.
-
-## @report-designer/core
-
-### Template Model
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `ReportTemplate` | `interface` | Root template object. |
-| `Page` | `interface` | Page configuration (dimensions, margins, bands). |
-| `Band` | `interface` | Band configuration (type, height, components, behavior). |
-| `ReportComponent` | `interface` | Base component interface. |
-| `TextComponent` | `interface` | Text component with font, alignment, format. |
-| `TableComponent` | `interface` | Table component with columns, rows, binding. |
-| `ChartComponent` | `interface` | Chart component with type, binding, theme. |
-| `ImageComponent` | `interface` | Image component. |
-| `BarcodeComponent` | `interface` | Barcode component. |
-| `QRCodeComponent` | `interface` | QR code component. |
-| `CheckboxComponent` | `interface` | Checkbox component. |
-| `RichtextComponent` | `interface` | Rich text component. |
-| `SubreportComponent` | `interface` | Subreport component. |
-| `PanelComponent` | `interface` | Panel (container) component. |
-| `LineComponent` | `interface` | Line component. |
-| `ShapeComponent` | `interface` | Shape component. |
-| `PageNumberComponent` | `interface` | Page number component. |
-| `DateTimeComponent` | `interface` | DateTime component. |
-| `DataSource` | `interface` | Data source definition. |
-| `DataField` | `interface` | Field definition within a data source. |
-| `ReportStyle` | `interface` | Reusable text style definition. |
-| `ConditionalFormat` | `interface` | Conditional format rule set. |
-| `ReportParameter` | `interface` | Input parameter definition. |
-| `ReportFont` | `interface` | Custom font definition. |
-| `FontConfig` | `interface` | Font configuration (family, size, bold, etc.). |
-| `BorderConfig` | `interface` | Border configuration (style, width, color, sides). |
-| `Padding` | `interface` | Padding values (top, right, bottom, left). |
-| `Margins` | `interface` | Page margins. |
-| `TextFormatConfig` | `interface` | Text formatting (number, date, currency, etc.). |
-| `ChartBinding` | `interface` | Chart data binding configuration. |
-| `TableBinding` | `interface` | Table data binding configuration. |
-| `BandBehavior` | `interface` | Band behavior settings (printOn, keepTogether, etc.). |
-| `DataBandOptions` | `interface` | Data band configuration (filter, sort, columns). |
-| `GroupBandOptions` | `interface` | Group band configuration. |
-| `createDefaultTemplate` | `function` | Create a new template with defaults. |
-| `normalizeTemplate` | `function` | Fill in missing fields with defaults. |
-| `validateTemplate` | `function` | Validate a template structure. |
-| `createDefaultPageWatermark` | `function` | Create default watermark config. |
-| `createDefaultPageBorder` | `function` | Create default page border config. |
-| `isRepeatOnEveryPageBandType` | `function` | Check if a band type repeats on every page. |
-| `STANDARD_BAND_TYPES` | `const` | Array of all standard band type names. |
-
-### Expression Engine
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `tokenize` | `function` | Tokenize an expression string. |
-| `parse` | `function` | Parse tokens into an AST. |
-| `evaluate` | `function` | Evaluate an AST node with a context. |
-| `evalExpression` | `function` | Evaluate an expression string directly. |
-| `builtinFunctions` | `object` | Registry of built-in expression functions. |
-| `EvalContext` | `interface` | Evaluation context interface. |
-| `BuiltinFunction` | `type` | Built-in function type. |
-| AST node types | `interface` | AST node interfaces (Literal, BinaryOp, UnaryOp, FunctionCall, etc.). |
-
-### Event Engine
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `EventContext` | `interface` | Event execution context. |
-| `EventScript` | `interface` | Event script definition. |
-| `EventMap` | `type` | Map of event name to script. |
-| `EventLogEntry` | `interface` | Event log entry. |
-| `EventLogCollector` | `interface` | Event log collector interface. |
-| `EventExecutionState` | `interface` | Event execution state (canceled, hidden, value). |
-| `EventTargetState` | `interface` | Event target metadata. |
-| `EventMode` | `type` | `'preview' \| 'print' \| 'pdf'` |
-| `ReportEventName` | `type` | Report-level event names. |
-| `BandEventName` | `type` | Band-level event names. |
-| `ComponentEventName` | `type` | Component-level event names. |
-| `PageEventName` | `type` | Page-level event names. |
-
-### Render Engine
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `renderReport` | `function` | Render a template with data into a RenderDocument. |
-| `RenderDocument` | `interface` | Rendered report document. |
-| `RenderedPage` | `interface` | Rendered page with positioned components. |
-
-### Pagination
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `paginate` | `function` | Distribute bands across pages. |
-| `pageNumberPass` | `function` | Second pass to resolve page number expressions. |
-
-### Aggregate Engine
-
-| Export | Type | Description |
-| --- | --- | --- |
-| Aggregate functions | `functions` | SUM, AVG, COUNT, MIN, MAX, etc. |
-| Aggregate runtime | `module` | Aggregate computation during data band iteration. |
-
-### Command Engine
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `CommandDispatcher` | `class` | Undo/redo command dispatcher. |
-| `registerCommand` | `function` | Register a new command with execute/undo handlers. |
-
-### Table Structure
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `TableRow` | `interface` | Table row definition. |
-| `TableCell` | `interface` | Table cell definition. |
-| `TableColumn` | `interface` | Table column definition. |
-| `TableStyle` | `interface` | Table styling configuration. |
-| Table manipulation functions | `functions` | Insert/delete rows/columns, merge/split cells, etc. |
-
-### Chart Types
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `ChartType` | `type` | All supported chart types (line, bar, pie, scatter, etc.). |
-| `ChartDimension` | `interface` | Chart dimension (category field). |
-| `ChartMeasure` | `interface` | Chart measure (value field with aggregation). |
-| `ChartThemeConfig` | `interface` | Chart theme configuration. |
-| `ChartTitleConfig` | `interface` | Chart title configuration. |
-| `ChartLegendConfig` | `interface` | Chart legend configuration. |
-| `ChartAxesConfig` | `interface` | Chart axes configuration. |
-| `ChartLabelConfig` | `interface` | Chart label configuration. |
-| `ChartPlotOptions` | `interface` | Chart type-specific plot options. |
-| `ChartDataPoint` | `interface` | Single chart data point. |
-
-### Data Dictionary
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `JsonDictionary` | `interface` | JSON data dictionary structure. |
-| `jsonPath` | `function` | Resolve a JSON path against data. |
-
-### Text Format
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `TextFormatType` | `type` | Format types: text, number, currency, date, time, percent, boolean, custom. |
-| `formatValue` | `function` | Format a value according to a TextFormatConfig. |
-
-### Text Style
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `resolveTextStyle` | `function` | Resolve a style ID to its configuration. |
-| `getDefaultTextStyle` | `function` | Get the default text style from a template. |
-
-### Conditional Format
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `ConditionRule` | `interface` | Single condition rule. |
-| `evaluateCondition` | `function` | Evaluate condition rules against data. |
-
-### Fonts
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `DEFAULT_REPORT_FONTS` | `const` | Default font definitions. |
-| `ReportFont` | `interface` | Font definition with source (URL/dataUrl). |
-
-### Rich Text
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `RichTextDocument` | `type` | Rich text document structure (Tiptap JSON). |
-| Rich text rendering | `functions` | Render rich text to HTML/DOM. |
+Public exports for all **8 publishable packages** in the Report Designer monorepo.
 
 ---
 
-## @report-designer/designer
+## `@report-designer/core`
 
-### Components
+Pure TypeScript engine with zero UI or framework dependencies.
 
-| Export | Type | Description |
+### Template Model & Validation
+
+| Export | Kind | Description |
 | --- | --- | --- |
-| `Designer` | `component` | Top-level designer component. |
-| `DesignerShell` | `component` | Outer layout container. |
-| `DesignerStatusBar` | `component` | Status bar component. |
-| `DesignerRibbon` | `component` | Ribbon toolbar component. |
-| `DesignerLeftPanel` | `component` | Left panel (report tree + palette). |
-| `DesignerPropertyPanel` | `component` | Property editor panel. |
-| `DesignerCanvasFrame` | `component` | Canvas with rulers and zoom. |
-| `JsonDataSourceDialog` | `component` | Dialog that infers the `root` field tree from pasted JSON. |
-| `PageSetupDialog` | `component` | Page setup dialog. |
-| `InlineExpressionEditor` | `component` | Inline expression editor. |
-| `BandPropertyGrid` | `component` | Band property grid. |
-| `ReportTree` | `component` | Report tree component. |
-| `Canvas` | `component` | Canvas component (legacy). |
-| `LeftPanel` | `component` | Left panel (legacy). |
-| `PropertyEditor` | `component` | Property editor (legacy). |
+| `ReportTemplate`, `Page`, `Band`, `BandType` | `interface / type` | Root template (`version: '2.0'`), pages (`unlimitedHeight`), bands (`STANDARD_BAND_TYPES` including `child`, `emptyData`). |
+| `ReportComponent`, `TextComponent`, `TableComponent`, `CrossTabComponent`, `ChartComponent`, `SparklineComponent`, `GaugeComponent`, `ImageComponent`, `BarcodeComponent`, `QRCodeComponent`, `CheckboxComponent`, `RichtextComponent`, `SubreportComponent`, `PanelComponent`, `LineComponent`, `ShapeComponent`, `PageNumberComponent`, `DateTimeComponent` | `interface` | Component definitions, including `interaction` (`ComponentInteractionConfig`). |
+| `DataSource`, `DataField`, `CalculatedColumn`, `DataRelation`, `ReportVariable`, `ReportParameter`, `ReportStyle`, `ConditionalFormat`, `ConditionRule`, `ReportFont`, `TextFormatConfig`, `BorderConfig`, `FontConfig` | `interface` | Dictionary, parameters, variables, relations, styles, conditional formats, and formatting types. |
+| `createDefaultTemplate`, `normalizeTemplate`, `validateTemplate` | `function` | Template creation, normalization, and validation. |
+| `expandJsonDataBySources`, `mergeInferredDataSources`, `inferDataSourcesFromJson` | `function` | Automatic JSON dictionary & rowset inference. |
 
-### Designer Runtime Expression Props
+### Rendering, Expressions, Events & Commands
 
-| Prop | Type | Description |
+| Export | Kind | Description |
 | --- | --- | --- |
-| `expressionVariables` | `Record<string, unknown>` | Runtime variables used by designer preview. They are also listed in the left data dictionary and property expression editor dialogs. |
-| `expressionFunctions` | `Record<string, BuiltinFunction>` | Runtime function implementations used by designer preview. |
+| `renderReport`, `RenderDocument`, `RenderPage`, `RenderBandBox`, `RenderComponentBox`, `RenderInteraction`, `RenderBookmark` | `function / interface` | Pure rendering pipeline producing immutable `RenderDocument` (supports `twoPass`, `unlimitedHeight`, cross-tabs, bookmarks). |
+| `tokenize`, `parse`, `evaluate`, `evalExpression`, `builtinFunctions`, `EvalContext`, `BuiltinFunction` | `function / interface` | Expression lexer, parser, AST evaluator, and built-in function registry. |
+| `EventContext`, `EventScript`, `EventMap`, `EventLogEntry`, `EventMode` | `interface / type` | Lifecycle event system (`beforeData`, `beforeRender`, `beforePrint`, `afterPrint`, `getValue`, etc.). |
+| `CommandDispatcher` | `class` | Command undo/redo dispatcher (`execute`, `undo`, `redo`, `getHistoryEntries`, `getFutureEntries`, `jumpToHistoryIndex`). |
+| `formatValue`, `resolveTextStyle`, `evaluateCondition` | `function` | Structured text formatting, style resolution, and conditional evaluation. |
 
-### Store
+---
 
-| Export | Type | Description |
+## `@report-designer/viewer`
+
+Framework-agnostic pure JS/TS interactive previewer, printer, and multi-format exporter.
+
+### Mounting & DOM Rendering
+
+| Export | Kind | Description |
 | --- | --- | --- |
-| `useDesignerStore` | `hook` | Zustand store hook. |
-| `DesignerState` | `interface` | Full designer state interface. |
-| `DesignerEventNavigationTarget` | `interface` | Event navigation target. |
-| `PendingEventEditorTarget` | `interface` | Pending event editor target. |
-| `TableCellSelection` | `interface` | Table cell selection range. |
-| `TableRowSelection` | `interface` | Table row selection. |
+| `createViewer` (alias `mountViewer`) | `function` | Mounts the full interactive Viewer (`ViewerOptions` -> `ViewerInstance`). |
+| `createViewerToolbar`, `createEventLogPanel` | `function` | Composable pure JS toolbar and event log drawer factories. |
+| `createRenderDocumentView`, `renderDocumentToDom`, `renderComponentToDom` | `function` | DOM document/component renderers supporting `interactive` sorting, collapsible `groupHeader`, and `onDrillDown`. |
+| `ensureViewerStyles`, `installBrowserTextMetrics`, `ensureReportFontsLoaded` | `function` | Style injection, browser canvas text measurement, and webfont loading. |
 
-### I18n
+### Exports & Printing
 
-| Export | Type | Description |
+| Export | Kind | Description |
 | --- | --- | --- |
-| `DesignerI18nProvider` | `component` | i18n provider component. |
-| `useDesignerI18n` | `hook` | i18n hook. |
-| `DesignerLocale` | `type` | Locale identifier (`'en' \| 'zh'`). |
-| `DesignerMessageKey` | `type` | Message key type. |
+| `exportToPDF`, `exportRenderDocumentToPDF`, `downloadPDF`, `loadPdfFontBytes`, `clearPdfFontCache` | `function` | Lazy-loaded PDF export (`pdf-lib` + `@pdf-lib/fontkit`) with auto & cached CJK font embedding. |
+| `exportToExcel`, `downloadExcel`, `ExcelExportOptions` | `function / interface` | Styled OOXML `.xlsx` exporter (per-side colored borders, currency/percent `numFmt`, CJK column widths, `freezeRows`). |
+| `exportToDocx`, `downloadDocx` | `function` | OOXML Word `.docx` exporter. |
+| `exportToHtml`, `exportToHtmlAsync`, `downloadHtml` | `function` | Standalone HTML export (async variant captures chart snapshots). |
+| `exportToSvg`, `exportToSvgAsync`, `downloadSvg` | `function` | Vector SVG export with `<image>` and async chart snapshots. |
+| `exportToCsv`, `downloadCsv` | `function` | UTF-8 BOM CSV export. |
+| `printReport`, `printRenderDocument`, `buildPrintHtml` | `function` | Isolated iframe browser printing. |
+| `printRenderDocumentWithChromeExtension`, `buildChromePrintRequest`, `sendChromePrintRequest` | `function` | Chrome extension silent-print bridge. |
 
-## @report-designer/viewer
+### Plugin Registries & Built-in Visuals
 
-### Components
-
-| Export | Type | Description |
+| Export | Kind | Description |
 | --- | --- | --- |
-| `Viewer` | `component` | Top-level viewer component. |
-| `ViewerToolbar` | `component` | Viewer toolbar component. |
-| `EventLogPanel` | `component` | Event log panel component. |
-| `RenderDocumentView` | `component` | RenderDocument DOM renderer. |
-| `RenderComponent` | `component` | Single component DOM renderer. |
+| `registerChartRenderer`, `unregisterChartRenderer`, `getChartRenderer`, `hasChartRenderer`, `onChartRendererChange`, `resolveChartSnapshots` | `function` | Chart renderer plugin registry (used by `@report-designer/chart` or custom adapters). |
+| `registerCodeSymbolRenderer`, `unregisterCodeSymbolRenderer`, `getCodeSymbolRenderer`, `hasCodeSymbolRenderer`, `onCodeSymbolRendererChange`, `renderCodeSymbolSvg`, `BARCODE_FORMATS`, `QR_CODE_FORMATS` | `function / const` | Barcode/QR plugin registry + built-in zero-dep `CODE128` & `QR_CODE` SVG renderer. |
+| `buildSparklineSvgMarkup`, `buildGaugeSvgMarkup` | `function` | Zero-dep vector SVG generators for Sparkline & Gauge widgets. |
+| `getViewerMessages`, `viewerMessages`, `ViewerLocale` | `function / type` | Viewer i18n (`'en-US' \| 'zh-CN'`). |
 
-### Export
+---
 
-| Export | Type | Description |
+## `@report-designer/designer`
+
+Framework-agnostic pure JS/TS visual report designer.
+
+| Export | Kind | Description |
 | --- | --- | --- |
-| `exportToPDF` | `function` | Export a RenderDocument to PDF bytes. |
-| `exportRenderDocumentToPDF` | `function` | Low-level PDF export with options. |
-| `downloadPDF` | `function` | Trigger PDF download in browser. |
-| `printReport` | `function` | Trigger browser print or Chrome extension print. |
-| `buildPrintHtml` | `function` | Build HTML for print frame. |
-| `printRenderDocument` | `function` | Print a RenderDocument via browser. |
-| `PdfExportOptions` | `interface` | PDF export options (fonts, metadata). |
+| `createDesigner` (alias `mountDesigner`) | `function` | Mounts the complete visual Designer (`DesignerOptions` -> `DesignerInstance`). |
+| `createDesignerShell`, `createDesignerRibbon`, `createLeftPanel`, `createCanvasView`, `createDesignerPropertyPanel`, `createDesignerStatusBar` | `function` | Composable pure JS designer shell region factories. |
+| `openReportWizardDialog`, `buildWizardReportTemplate` | `function` | One-Click Report Wizard dialog and programmatic generator. |
+| `openReportCheckerDialog`, `openPageSetupDialog`, `openJsonDataSourceDialog`, `openExpressionEditorDialog`, `openEventEditorDialog`, `openTextStyleLibraryDialog`, `openConditionalFormatManager` | `function` | Pure JS modal dialogs. |
+| `createInlineExpressionEditor`, `createRichTextInlineEditor` | `function` | Inline expression and lazy Tiptap rich text editors. |
+| `saveTemplate`, `saveTemplateAsJson`, `openTemplate` | `function` | Template JSON import/export helpers. |
+| `createDesignerStore`, `designerStore`, `useDesignerStore` | `function / store` | Lightweight zero-dep reactive store (isolated per instance by default; supports `liveDataPreview`, `userGuides`, `getHistoryTimeline`, `jumpToHistory`, `applyWizardTemplate`, `designerTheme`). |
+| `registerMonacoLoader`, `unregisterMonacoLoader`, `getMonacoLoader`, `hasMonacoLoader` | `function` | Optional Monaco code editor plugin registry (used by `@report-designer/monaco`). |
+| `createDesignerI18n`, `designerMessages`, `ensureDesignerStyles`, `resolveExpressionCatalog` | `function` | i18n (`'zh-CN' \| 'en-US'`), CSS auto-injection, and expression catalog utilities. |
 
-### Print
+---
 
-| Export | Type | Description |
+## Optional Plugin Packages
+
+### `@report-designer/chart`
+
+| Export / Entry | Description |
+| --- | --- |
+| `@report-designer/chart/register` | Side-effect entry that auto-registers VisActor VChart/VSeed renderer on import. |
+| `registerVChartRenderer`, `unregisterVChartRenderer`, `createVChartRenderer`, `vchartRenderer` | Explicit registration/disposal APIs. |
+
+### `@report-designer/barcode`
+
+| Export / Entry | Description |
+| --- | --- |
+| `@report-designer/barcode/register` | Side-effect entry that auto-registers `bwip-js` full-symbology renderer on import. |
+| `registerBwipBarcodeRenderer`, `unregisterBwipBarcodeRenderer`, `createBwipBarcodeRenderer`, `bwipBarcodeRenderer` | Explicit registration/disposal APIs. |
+
+### `@report-designer/monaco`
+
+| Export / Entry | Description |
+| --- | --- |
+| `@report-designer/monaco/register` | Side-effect entry that auto-registers the minimal JS-only Monaco loader on import. |
+| `registerMonacoEditor`, `unregisterMonacoEditor`, `loadMinimalMonaco` | Explicit registration/disposal APIs. |
+
+---
+
+## Framework Wrappers
+
+### `@report-designer/react` (React 18 / 19)
+
+| Export | Kind | Description |
 | --- | --- | --- |
-| `buildChromePrintRequest` | `function` | Build Chrome extension print request. |
-| `printRenderDocumentWithChromeExtension` | `function` | Print via Chrome extension bridge. |
-| `sendChromePrintRequest` | `function` | Send print request to Chrome extension. |
-| `ChromeExtensionPrintOptions` | `interface` | Chrome extension print options. |
-| `ChromePrintBackend` | `type` | Print backend type. |
-| `ChromePrintRequest` | `interface` | Chrome print request payload. |
-| `ChromePrintResponse` | `interface` | Chrome print response payload. |
-| `ChromePrintTransport` | `interface` | Print transport interface. |
+| `ReportDesigner` (alias `Designer`) | `component` | React wrapper with ref (`ReportDesignerRef`). |
+| `ReportViewer` (alias `Viewer`) | `component` | React wrapper with ref (`ReportViewerRef`). |
+| `useReportDesigner`, `useReportViewer` | `hook` | Imperative React hooks mounting into a container ref. |
+| Re-exports | `utilities` | Convenience re-exports (`createDesigner`, `createViewer`, `exportToPDF`, `printReport`, `loadPdfFontBytes`, plugin registries). |
 
-### Code Symbols
+### `@report-designer/vue` (Vue 3)
 
-| Export | Type | Description |
+| Export | Kind | Description |
 | --- | --- | --- |
-| `BARCODE_FORMATS` | `const` | Supported barcode formats. |
-| `QR_CODE_FORMATS` | `const` | Supported QR code formats. |
-| `renderCodeSymbolSvg` | `function` | Render barcode/QR code as SVG. |
-
-### I18n
-
-| Export | Type | Description |
-| --- | --- | --- |
-| `getViewerMessages` | `function` | Get viewer message bundle by locale. |
-| `viewerMessages` | `object` | Default viewer messages (English). |
-| `ViewerLocale` | `type` | Locale identifier. |
-| `ViewerMessages` | `interface` | Viewer message bundle interface. |
+| `ReportDesigner` (alias `Designer`) | `component` | Vue 3 component supporting `v-model:template` and exposed methods. |
+| `ReportViewer` (alias `Viewer`) | `component` | Vue 3 component with reactive props, events, and exposed methods. |
+| `useReportDesigner`, `useReportViewer` | `composable` | Vue 3 composables mounting into a template ref. |
+| `ReportDesignerPlugin` | `Vue plugin` | Global `app.use(ReportDesignerPlugin)` registration. |
+| Re-exports | `utilities` | Convenience re-exports matching `@report-designer/react`. |

@@ -12,18 +12,21 @@ Report Designer 在设计器和 viewer 中使用同样两个表达式输入：
 自定义变量由宿主系统注入，适合放租户名称、当前用户、门店编号、功能开关、业务日期等上下文。
 
 ```tsx
+// React 示例（`@report-designer/react`）；Vue 3（`@report-designer/vue`）与纯 JS（`createDesigner` / `createViewer`）传入相同配置项
+import { ReportDesigner, ReportViewer } from '@report-designer/react';
+
 const expressionVariables = {
   TenantName: '演示租户',
   StoreCode: 'SH-001',
 };
 
-<Designer
+<ReportDesigner
   template={template}
   data={data}
   expressionVariables={expressionVariables}
 />
 
-<Viewer
+<ReportViewer
   template={template}
   data={data}
   expressionVariables={expressionVariables}
@@ -51,14 +54,14 @@ const expressionFunctions: Record<string, BuiltinFunction> = {
   MASKPHONE: ([phone]) => String(phone ?? '').replace(/^(\d{3})\d{4}(\d+)$/, '$1****$2'),
 };
 
-<Designer
+<ReportDesigner
   template={template}
   data={data}
   expressionVariables={expressionVariables}
   expressionFunctions={expressionFunctions}
 />
 
-<Viewer
+<ReportViewer
   template={template}
   data={data}
   expressionVariables={expressionVariables}

@@ -4,7 +4,11 @@
 
 ## 自动数据源
 
-```tsx
+```ts
+// 纯 JS 示例（React 与 Vue 3 中将相同的 `template`、`data` 传给 `<ReportDesigner />` / `<ReportViewer />` 即可）
+import { createDesigner } from '@report-designer/designer';
+import { createViewer } from '@report-designer/viewer';
+
 const data = {
   orderNo: 'SO-202606-001',
   customer: { name: '华东客户', phone: '13812345678' },
@@ -14,8 +18,8 @@ const data = {
   ],
 };
 
-<Designer template={template} data={data} />
-<Viewer template={template} data={data} />
+createDesigner(designerEl, { template, data });
+createViewer(viewerEl, { template, data });
 ```
 
 运行时会自动推断：

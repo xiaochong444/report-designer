@@ -15,7 +15,10 @@ Generate a complete `ReportTemplate`:
   "dataSources": [],
   "styles": [],
   "conditionalFormats": [],
-  "parameters": []
+  "parameters": [],
+  "variables": [],
+  "relations": [],
+  "twoPass": false
 }
 ```
 
@@ -23,9 +26,15 @@ Core rules:
 
 - `version` is always `"2.0"`.
 - `pages` must contain at least one page.
-- `dataSources` should usually be `[]`; runtime data source inference creates `root` and array rowsets automatically.
-- If `dataSources` is non-empty, `validateTemplate` requires `data` and `hierarchicalData` bands to reference a valid `dataBand.dataSourceId`.
-- All ids should be unique across template, pages, bands, components, styles, conditional formats, and parameters.
+- `dataSources` should usually be `[]`; runtime data source inference creates `root` and array rowsets automatically. Populate `dataSources` only when persisting custom field `label`s or `calculatedColumns`.
+- If `dataSources` is non-empty, `validateTemplate` requires `data` and `hierarchicalData` bands to reference a valid `dataBand.dataSourceId` (an explicit source id or a `<path>.` prefix present in declared fields).
+- Optional root collections:
+  - `parameters`: user-promptable runtime parameters (`id`, `name`, `label`, `type`, `defaultValue`, `requestFromUser`, `options`).
+  - `variables`: report-scoped variables (`id`, `name`, `type`, `value`, `expression`).
+  - `relations`: master-detail links (`id`, `name`, `parentDataSourceId`, `childDataSourceId`, `parentField`, `childField`).
+  - `fonts`: custom web/PDF fonts (`id`, `name`, `family`, `source: { url | dataUrl, format }`).
+  - `twoPass`: set `true` when header/title bands need final `TOTALPAGES()` or report-wide totals computed in pass 1.
+- All ids should be unique across template, pages, bands, components, styles, conditional formats, parameters, variables, and relations.
 - Component `name` is the human-readable event lookup key. Use stable names on any component that an event script will mutate.
 
 ## Page
@@ -40,23 +49,28 @@ Use A4 portrait unless the user asks otherwise:
   "height": 297,
   "margins": { "top": 8, "right": 10, "bottom": 8, "left": 10 },
   "orientation": "portrait",
+  "unlimitedHeight": false,
   "bands": []
 }
 ```
 
-Printable content width is `page.width - margins.left - margins.right`. With the common margins above, use `190` mm wide content.
+- Printable content width is `page.width - margins.left - margins.right`. With the common margins above, use `190` mm wide content.
+- For continuous thermal receipts or long single-scroll sheets (e.g. 80mm receipt), set `"width": 80`, `"margins": { "top": 4, "right": 4, "bottom": 4, "left": 4 }`, and `"unlimitedHeight": true` so pagination does not force arbitrary page breaks.
 
 ## Bands
 
 Common band order:
 
-1. `reportTitle`: title and document header fields.
-2. `pageHeader` or `header`: repeated labels or table header.
-3. `groupHeader`: grouping label/header for grouped lists.
-4. `data`: one rendered instance per row of an array rowset.
-5. `footer` or `groupFooter`: detail/group totals.
-6. `reportSummary`: final totals and remarks.
-7. `pageFooter`: page numbers and print metadata.
+1. `reportTitle`: title and document header fields (printed once at start).
+2. `pageHeader` or `header` / `columnHeader`: repeated page labels or section/table headers.
+3. `groupHeader`: grouping label/header for grouped lists (automatically collapsible in interactive Viewer).
+4. `data` or `hierarchicalData`: one rendered instance per row of an array rowset.
+5. `child`: secondary chained band attached after a band (e.g. extra row details / sub-notes).
+6. `emptyData`: fallback band rendered automatically when the bound data source has 0 rows.
+7. `groupFooter`, `columnFooter`, or `footer`: group/section totals.
+8. `reportSummary`: final totals and remarks (printed once at end).
+9. `pageFooter`: page numbers and print metadata.
+10. `overlay`: free-floating overlay band across the page.
 
 Recommended behavior defaults:
 
@@ -96,13 +110,18 @@ All components require:
 
 Common component types:
 
-- `text`: `text`, `font`, `textAlign`, `verticalAlign`, `border`, `canGrow`, `canShrink`.
+- `text`: `text`, `font`, `textAlign`, `verticalAlign`, `border`, `canGrow`, `canShrink`, optional `processingDuplicates`, `shrinkFontToFit`, `lineHeight`, `letterSpacing`.
 - `table`: `rows`, `rowCount`, `columnCount`, `showBorder`, `canBreak`.
+- `crosstab`: `dataSourceId`, `rowFields`, `columnFields`, `summaries`, `showRowTotals`, `showColumnTotals`, `showGrandTotal`.
+- `chart`: `chartType`, `binding`, optional title/legend/axes/labels/theme (requires optional `@report-designer/chart`).
+- `sparkline`: `sparklineType`, `values` or `dataSourceId` + `valueField`.
+- `gauge`: `gaugeType`, `value`, `min`, `max`, optional `target`, `label`, `unit`, thresholds.
 - `barcode`: `value`, `format: "CODE128"`, `showText`.
 - `qrcode`: `value`, `format: "QR_CODE"`.
 - `image`: `src`, `fitMode`.
-- `pagenumber`: `format`, `font`, `textAlign`.
-- `datetime`: `format`, `font`, `textAlign`.
+- `richtext`: `html`, optional `document`.
+- `checkbox`: `checked`, optional `label`.
+- `panel`, `subreport`, `line`, `shape`, `pagenumber`, `datetime`.
 
 For a complete component capability table, read `component-capabilities.md` and the current source files listed in `source-and-docs-audit.md`.
 
@@ -134,7 +153,6 @@ Pages may include:
 ```
 
 Use these only when requested or when matching a business form that needs watermark, page frame, or background.
-- `chart`: `chartType`, `binding`, optional title/legend/axes/labels/theme.
 
 ## Minimal Text Component
 
@@ -148,7 +166,7 @@ Use these only when requested or when matching a business form that needs waterm
   "width": 42,
   "height": 6,
   "text": "{orderNo}",
-  "font": { "family": "Arial", "size": 9, "bold": false, "italic": false, "underline": false, "strikethrough": false, "color": "#1f2937" },
+  "font": { "family": "Microsoft YaHei", "size": 9, "bold": false, "italic": false, "underline": false, "strikethrough": false, "color": "#1f2937" },
   "textAlign": "left",
   "verticalAlign": "middle",
   "border": { "style": "none", "width": 0, "color": "#cfd6df", "sides": { "top": false, "right": false, "bottom": false, "left": false } },

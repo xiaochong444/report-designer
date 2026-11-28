@@ -30,21 +30,22 @@ Report Designer 提供 Chrome 扩展，用于在受控环境中把 Viewer 生成
 
 ## 在 Viewer 中使用
 
-```tsx
-import { Viewer } from '@report-designer/viewer';
+```ts
+// 纯 JS（`@report-designer/viewer`）；在 `@report-designer/react` 或 `@report-designer/vue` 中将相同的 `printOptions` 传给 `<ReportViewer />`
+import { createViewer } from '@report-designer/viewer';
 
-<Viewer
-  template={template}
-  data={data}
-  printOptions={{
+createViewer(container, {
+  template,
+  data,
+  printOptions: {
     adapter: 'chrome-extension',
     chromeExtension: {
       backend: 'chromePrinting',
       printerId: 'printer-01',
       silent: true,
     },
-  }}
-/>
+  },
+});
 ```
 
 ### ChromeExtensionPrintOptions

@@ -12,20 +12,21 @@ Run this checklist before returning template JSON.
 
 - `source-and-docs-audit.md` was consulted.
 - Relevant repository docs were read for the requested features.
-- Relevant source files were read for component shape, validation, normalization, events, charts, or formatting.
+- Relevant source files were read for component shape, validation, normalization, events, charts, cross-tabs, or formatting.
 - Any mismatch between examples, docs, and source was resolved by source precedence.
 
 ## Template Validity
 
 - Root object has `version: "2.0"`.
 - At least one page exists.
-- Page size, orientation, margins, and printable width are coherent.
-- All ids are unique.
-- Bands are in a sensible order.
+- Page size, orientation, margins, printable width, and `unlimitedHeight` (for continuous receipts) are coherent.
+- All ids are unique across template, pages, bands, components, styles, conditional formats, parameters, variables, and relations.
+- Bands are in a sensible order (`reportTitle`, `pageHeader`/`header`, `groupHeader`, `data`/`hierarchicalData`, `child`, `emptyData`, `groupFooter`/`footer`, `reportSummary`, `pageFooter`).
 - `data` bands have `dataBand.dataSourceId` pointing to a real array path from the JSON.
 - `groupHeader` bands have `group.conditionExpression`.
 - `hierarchicalData` bands have a valid array path and `hierarchical.childrenField`.
-- `dataSources` is `[]` unless the user explicitly needs persisted schema metadata.
+- `twoPass: true` is set if early bands reference final totals or total page count.
+- `dataSources` is `[]` unless persisting custom field labels or `calculatedColumns`.
 - `styles`, `conditionalFormats`, and `parameters` arrays exist.
 
 ## Component Validity
@@ -35,13 +36,16 @@ Run this checklist before returning template JSON.
 - Text components include `font`, `textAlign`, `verticalAlign`, `border`, `canGrow`, and `canShrink`.
 - Tables have matching `rowCount`, `columnCount`, and `rows`.
 - Table cells use valid expressions and align numeric fields to the right.
+- Cross-tabs (`crosstab`) specify valid `dataSourceId`, `rowFields`, `columnFields`, and `summaries`.
+- Sparklines (`sparkline`) and Gauges (`gauge`) use valid `sparklineType`/`gaugeType` and numeric/expression inputs.
 - Chart components have dimensions/measures compatible with `chart-capabilities.ts`.
 - Long text fields use `canGrow: true` or enough height.
 - Event-mutated components have unique, readable `name` values.
+- Interactive bookmarks / drill-downs use `interaction.bookmarkExpression` / `interaction.drillDownPageId`.
 
 ## Expression Validity
 
-- Field paths exist in the supplied JSON.
+- Field paths exist in the supplied JSON (or in `parameters`, `variables`, `calculatedColumns`).
 - Detail expressions use the correct array path.
 - Totals use aggregate functions on array fields.
 - Formatting strings use existing project conventions such as `FORMAT("N2", ...)`, `FORMAT("P", ...)`, and `RMBUPPER(...)`.
@@ -60,5 +64,6 @@ Run this checklist before returning template JSON.
 
 - If returning JSON, wrap it in a `json` fenced code block.
 - Mention assumptions briefly before the JSON if any were needed.
+- If the template includes `chart` components or industrial barcode formats beyond `CODE128`/`QR_CODE`, note outside the JSON block that the host app should register `@report-designer/chart/register` or `@report-designer/barcode/register`.
 - Do not include comments inside the JSON.
 - If the JSON is too large, ask whether the user wants a compact full JSON or a smaller focused template fragment.

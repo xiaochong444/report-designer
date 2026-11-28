@@ -30,21 +30,22 @@ Located at `extensions/chrome-silent-print/`:
 
 ## Usage in Viewer
 
-```tsx
-import { Viewer } from '@report-designer/viewer';
+```ts
+// Pure JS (`@report-designer/viewer`) — pass the same `printOptions` prop to `<ReportViewer />` in `@report-designer/react` or `@report-designer/vue`
+import { createViewer } from '@report-designer/viewer';
 
-<Viewer
-  template={template}
-  data={data}
-  printOptions={{
+createViewer(container, {
+  template,
+  data,
+  printOptions: {
     adapter: 'chrome-extension',
     chromeExtension: {
       backend: 'chromePrinting',
       printerId: 'printer-01',
       silent: true,
     },
-  }}
-/>
+  },
+});
 ```
 
 ### ChromeExtensionPrintOptions

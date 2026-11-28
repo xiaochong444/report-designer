@@ -177,7 +177,7 @@ Log entries appear in the `EventLogPanel` in the viewer, which helps debug event
 
 ## Event Editor
 
-The designer provides a full Monaco-based event script editor:
+The designer provides a built-in zero-dependency event script editor dialog (upgradable to minimal JS-only Monaco syntax highlighting by importing `@report-designer/monaco/register`):
 
 - Syntax highlighting for JavaScript.
 - Access to the event catalog and available properties.

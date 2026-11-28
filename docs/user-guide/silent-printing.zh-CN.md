@@ -15,7 +15,10 @@ Report Designer 使用 Chrome 扩展桥接：
 ## Viewer 配置
 
 ```tsx
-<Viewer
+// React（`@report-designer/react`）；Vue 3（`@report-designer/vue`）与纯 JS（`createViewer`）配置项完全一致
+import { ReportViewer } from '@report-designer/react';
+
+<ReportViewer
   template={template}
   data={data}
   printOptions={{
@@ -70,7 +73,7 @@ interface ChromePrintResponse {
 如果当前环境不需要扩展打印，可以继续使用浏览器打印或 PDF 导出：
 
 ```tsx
-<Viewer
+<ReportViewer
   template={template}
   data={data}
   printOptions={{

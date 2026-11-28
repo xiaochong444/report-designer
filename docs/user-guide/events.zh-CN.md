@@ -177,7 +177,7 @@ log.error("无效的金额值：" + row.amount);
 
 ## 事件编辑器
 
-设计器提供基于 Monaco 的完整事件脚本编辑器：
+设计器内置零依赖事件脚本编辑器（按需引入 `import '@report-designer/monaco/register'` 可启用精简版 Monaco 语法高亮与补全）：
 
 - JavaScript 语法高亮。
 - 访问事件目录和可用属性。

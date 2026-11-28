@@ -1,165 +1,74 @@
 # 常见问题
 
-关于 Report Designer 的常见问题。
+关于 Report Designer 的常见问题与排查指南。
 
 ## 概述
 
-### Report Designer 是免费的吗？
+### Report Designer 是免费开源的吗？
 
-是的。Report Designer 是开源的，遵循其仓库许可证。
+是的，所有可发布包均采用 MIT 许可证。
 
 ### 支持哪些浏览器？
 
-设计器和预览器在现代浏览器中运行：Chrome、Firefox、Safari 和 Edge。不支持 Internet Explorer。
+支持现代主流浏览器：Chrome、Edge、Firefox 和 Safari，不支持 IE。
 
-### 我可以不使用 React 使用 Report Designer 吗？
+### 不使用 React（例如 Vue 3、Angular、原生 JS/TS）能用吗？
 
-`@report-designer/core` 包是框架无关的，可以在任何 JavaScript/TypeScript 项目中使用，包括服务端 Node.js。设计器和预览器包需要 React。
+完全可以！`@report-designer/core`、`@report-designer/viewer`、`@report-designer/designer` 以及三个可选插件包均为 **100% 框架无关的纯 JS/TS**，零 React、零 Vue、零 Ant Design、零 Zustand 依赖。既可直接调用 `createDesigner` / `createViewer`，也提供官方 `@report-designer/react` 和 `@report-designer/vue` 封装包。
 
-### 我可以在服务端使用 Report Designer 吗？
+### 可以在服务端 Node.js 使用吗？
 
-可以。`@report-designer/core` 可以在 Node.js 中运行，用于模板验证、数据处理和服务端渲染。你需要单独处理查看器的 DOM 渲染。
+可以。`@report-designer/core` 可在 Node.js 中完成模板校验、数据处理和生成 `RenderDocument`。
 
-## 数据
+## 打包体积与可选插件
 
-### 支持哪些数据源类型？
+### 如何把项目打包体积压到最小？
 
-目前仅支持 **JSON 数据源**。数据在渲染时作为 JavaScript 对象传入。未来版本可能会添加 REST API、SQL 和其他数据源类型。
+1. 只安装 `@report-designer/core` + `@report-designer/viewer`（需要在线设计时再加 `@report-designer/designer`）。
+2. 不需要图表、全制式工业条码或 Monaco 高亮时，**不要安装** `@report-designer/chart`、`@report-designer/barcode`、`@report-designer/monaco`：
+   - 极简 Viewer 首屏 JS 仅 **~82 KB gzip**（`pdf-lib` 和 `@pdf-lib/fontkit` 仅在导出 PDF 时懒加载）。
+   - `CODE128` 和 `QR_CODE` 已零依赖内置支持。
+   - 设计器默认内置零依赖代码编辑器，`@tiptap/*` 仅在双击富文本组件时按需加载。
 
-### 我可以直接连接数据库吗？
+### 为什么图表显示占位提示，或者设计器组件面板里没有“图表”？
 
-不能直接连接。从数据库将数据加载到服务端的 JSON 对象中，然后在渲染时传递给 Viewer。
+图表已独立为可选包 `@report-designer/chart`。按需安装并在应用入口引入一次 `import '@report-designer/chart/register'` 即可自动启用预览、PDF/HTML/SVG 快照和设计器组件面板入口。
 
-### 如何处理大数据集？
+### 为什么 EAN-13 / Code 39 / DataMatrix 等条码没有按工业制式渲染？
 
-对于大数据集，考虑：
-- 在传递给渲染器之前在服务端过滤数据。
-- 在应用中使用分页，一次渲染一页。
-- 使用服务端渲染而不是浏览器渲染。
+`@report-designer/viewer` 默认内置零依赖的 `CODE128` 与 `QR_CODE`。如需全制式条码，请安装并在入口引入 `import '@report-designer/barcode/register'`。
 
-### 我可以使用嵌套/层级数据吗？
+### 为什么表达式/事件弹窗不是 Monaco 编辑器？
 
-可以。使用层级数据带（`hierarchicalData` 带类型）配合 `childrenField` 配置，或者把普通数据带绑定到 `items`、`orders.items` 这样的自动推断数组路径。
+Monaco 已拆为精简版 JS-only 可选包 `@report-designer/monaco`（剔除了 6.7 MB `ts.worker` 与 60+ 冗余语言）。如需高亮与补全，按需安装并引入 `import '@report-designer/monaco/register'`。
 
-## 样式
+## 数据与样式
 
-### 如何添加自定义字体？
+### 支持哪些数据源？
 
-在模板的 `fonts` 数组中定义自定义字体：
+支持任意嵌套结构的 JSON 对象或数组，自动推断字段和数组路径；并支持在模板内配置交互式参数（`parameters`）、模板变量（`variables`）、计算列（`calculatedColumns`）和主从关系（`relations`）。
 
-```ts
-template.fonts = [
-  {
-    id: 'font_001',
-    name: 'Noto Sans SC',
-    family: 'Noto Sans SC',
-    source: {
-      url: '/fonts/NotoSansSC-Regular.woff2',
-      format: 'woff2',
-    },
-  },
-];
-```
+### 如何切换主题或自定义样式？
 
-### 如何使用自定义 CSS？
+设计器内置 **浅色默认**、**Office 蓝**、**深色夜间** 三套主题（通过右上角调色板按钮或 `designer.store.getState().setDesignerTheme('dark' | 'office-blue' | 'light')` 切换），也可直接覆盖 `--rd-bg`、`--rd-surface`、`--rd-accent`、`--rd-border`、`--rd-text`、`--rd-muted` 等 CSS 变量。
 
-设计器和预览器使用 Ant Design 组件。你可以使用 CSS 自定义属性或 Ant Design 的主题配置覆盖样式。
+### PDF 导出中文空白/方块怎么办？
 
-## 打印
+可在 `template.fonts` 注册字体 URL（默认 `autoEmbedDocumentFonts: true` 自动嵌入），或使用 `loadPdfFontBytes('/fonts/NotoSansSC-Regular.ttf')` 传入 `exportToPDF`。详见 [PDF 导出](./pdf-export.zh-CN.md)。
 
-### 为什么我的中文在 PDF 中不显示？
+## 打印与故障排查
 
-中文字符需要在 PDF 中嵌入字体。通过 `PdfExportOptions.fontBytes` 或 `PdfExportOptions.fontBytesByFamily` 选项提供字体字节。
+### 可以不弹浏览器打印对话框直接静默打印吗？
 
-### 我可以不通过浏览器对话框打印吗？
+可以，通过 Chrome 扩展静默打印桥接实现，参见 [Chrome 扩展](./chrome-extension.zh-CN.md) 与 [静默打印](./silent-printing.zh-CN.md)。
 
-可以，使用 Chrome 扩展静默打印桥接。参见 [Chrome 扩展](./chrome-extension.zh-CN.md) 和 [静默打印](./silent-printing.zh-CN.md) 指南。
+### 数据带没有显示任何行？
 
-### 为什么打印输出和预览不一样？
+请检查：
+- `dataBand.dataSourceId` 是否与运行时 JSON 数组路径一致（如 `items`、`orders.items`）。
+- 对应数组是否为空（可添加 `emptyData` 带区显示友好空提示）。
+- `filterExpression` 是否把全部行过滤掉了。
 
-浏览器打印渲染可能与屏幕渲染略有不同，原因包括：
-- 打印机 DPI 与屏幕 DPI 的差异。
-- CSS 打印媒体查询处理。
-- 打印机驱动程序边距。
+### 模板加载异常或校验不通过？
 
-确保打印机设置与模板页面尺寸和边距匹配。
-
-## 性能
-
-### Report Designer 可以处理多少页？
-
-性能取决于：
-- 每页的组件数量。
-- 表达式和事件的复杂度。
-- 数据大小。
-- 浏览器能力。
-
-对于非常大的报表（数百页），考虑服务端渲染。
-
-### 为什么组件多时设计器很慢？
-
-单个页面上大量组件会减慢渲染速度。考虑：
-- 将内容拆分到多个页面。
-- 对复杂部分使用子报表。
-- 简化事件脚本。
-
-## 集成
-
-### 如何保存模板？
-
-模板是纯 JSON。你可以：
-- 保存到数据库（生产环境推荐）。
-- 保存到 localStorage（用于开发/测试）。
-- 保存为磁盘上的文件。
-
-### 如何从服务器加载模板？
-
-```ts
-const response = await fetch('/api/templates/' + templateId);
-const template: ReportTemplate = await response.json();
-```
-
-### 我可以自定义设计器 UI 吗？
-
-可以。设计器提供可组合的 shell 组件（`DesignerShell`、`DesignerRibbon`、`DesignerLeftPanel`、`DesignerPropertyPanel`、`DesignerCanvasFrame`），你可以在自己的布局中排列它们。
-
-### 我可以添加自定义组件吗？
-
-当前组件类型是固定的。但是你可以：
-- 使用 `panel` 组件嵌套组件。
-- 使用事件在渲染时动态修改组件属性。
-- 用自定义函数扩展表达式引擎。
-
-## 故障排查
-
-### 我的表达式求值不正确
-
-检查：
-- 字段引用使用花括号，例如 `{customer.name}` 或 `{items.amount}`。
-- 字符串字面量使用单引号或双引号。
-- 函数名不区分大小写，但参数区分大小写。
-- 使用表达式编辑器的验证来捕获语法错误。
-
-### 我的数据带没有显示行
-
-检查：
-- 数据带绑定到 `root` 或 `items` 这样的自动推断数组路径。
-- 运行时 JSON 中存在该数组路径。
-- 数组不为空。
-- 过滤表达式没有排除所有行。
-
-### 我的图表不渲染
-
-检查：
-- 图表有有效的 `chartType`。
-- 绑定有有效的 `dataSourceId`。
-- 绑定至少有一个 `dimension` 和一个 `measure`。
-- 自动推断的 `root` 字段树中包含引用字段。
-
-### 设计器加载时崩溃
-
-检查：
-- 模板 JSON 有效。
-- 所有必填字段都存在（使用 `normalizeTemplate` 填充默认值）。
-- 模板中没有重复的 ID。
-- 运行 `validateTemplate` 检查结构错误。
+先调用 `@report-designer/core` 的 `normalizeTemplate` 与 `validateTemplate`（或在设计器点击**报表体检**），按错误路径定位重复 ID、越界组件或无效数据源引用。

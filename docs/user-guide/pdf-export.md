@@ -1,10 +1,10 @@
 # PDF Export
 
-Report Viewer can export rendered reports to PDF files. This guide covers the PDF export API, font handling, and configuration options.
+`@report-designer/viewer` exports any `RenderDocument` to vector PDF with matching pagination, borders, styles, barcodes, sparklines, gauges, cross-tabs, and charts. Both `pdf-lib` and `@pdf-lib/fontkit` are **dynamically lazy-loaded on demand**, adding **0 bytes** to your initial JS bundle when users only preview reports.
 
 ## Basic Export
 
-```tsx
+```ts
 import { exportToPDF, downloadPDF } from '@report-designer/viewer';
 import type { RenderDocument } from '@report-designer/core';
 
@@ -14,122 +14,67 @@ async function handleExport(document: RenderDocument) {
 }
 ```
 
+Or use `viewer.exportPDF('my-report.pdf')` directly on a `createViewer` instance (or ref on React/Vue `<ReportViewer />`).
+
 ## PdfExportOptions
 
 ```ts
 interface PdfExportOptions {
-  /** Custom font bytes for PDF text rendering. Required for CJK characters. */
+  /** Primary custom TTF/OTF/WOFF font bytes used for PDF vector text (recommended for CJK). */
   fontBytes?: Uint8Array;
-
-  /** Font bytes keyed by font family name. */
+  /** Per-family font bytes map (e.g. { 'Noto Sans SC': bytes, 'SimSun': bytes }). */
   fontBytesByFamily?: Record<string, Uint8Array>;
-
-  /** Page margins in points (default: template margins). */
-  margins?: { top: number; right: number; bottom: number; left: number };
-
-  /** PDF title metadata. */
+  /** Automatically discover and embed matching vector fonts from document.fonts / @font-face (default: true). */
+  autoEmbedDocumentFonts?: boolean;
+  /** PDF document metadata. */
   title?: string;
-
-  /** PDF author metadata. */
   author?: string;
-
-  /** PDF subject metadata. */
   subject?: string;
 }
 ```
 
-## Font Handling for Chinese Text
+## Automatic & Manual CJK Font Handling
 
-Chinese characters require embedded fonts in the PDF. Without proper fonts, Chinese text will render as blank spaces or squares.
+Standard PDF built-in fonts (`Helvetica`, `Times-Roman`) only cover Latin characters. Report Designer handles Chinese/Japanese/Korean vector fonts in three ways:
 
-### Option 1: Single Font
+### Option 1: Automatic Document Font Embedding (Zero Config)
+
+When `template.fonts` registers a webfont URL/dataUrl (or your page defines `@font-face` rules loaded into `document.fonts`), `exportToPDF` automatically fetches, caches, and embeds those font bytes via `@pdf-lib/fontkit` (`autoEmbedDocumentFonts: true` by default).
+
+### Option 2: Built-In Cached Font Loader (`loadPdfFontBytes`)
 
 ```ts
-import { exportToPDF } from '@report-designer/viewer';
-import { PDFDocument } from 'pdf-lib';
+import { exportToPDF, loadPdfFontBytes } from '@report-designer/viewer';
 
-const fontBytes = await fetch('/fonts/NotoSansSC-Regular.ttf').then(r => r.arrayBuffer()).then(b => new Uint8Array(b));
-
+const fontBytes = await loadPdfFontBytes('/fonts/NotoSansSC-Regular.ttf');
 const pdfBytes = await exportToPDF(document, {
   fontBytes,
+  title: 'Sales Summary',
+  author: 'Finance Team',
 });
 ```
 
-### Option 2: Font by Family
+`loadPdfFontBytes(url)` caches fetched bytes in memory across exports; call `clearPdfFontCache()` if you ever need to evict cached fonts.
+
+### Option 3: Multiple Families (`fontBytesByFamily`)
 
 ```ts
 const pdfBytes = await exportToPDF(document, {
   fontBytesByFamily: {
     'Noto Sans SC': notoSansBytes,
+    'Microsoft YaHei': yaheiBytes,
     'SimSun': simsunBytes,
-    'Arial': arialBytes,
   },
 });
 ```
 
-### Using pdf-lib fontkit
+## Charts & Barcodes in PDF
 
-The PDF export uses `pdf-lib` with `@pdf-lib/fontkit` for font embedding:
+- **Charts**: when `@report-designer/chart` is registered (`import '@report-designer/chart/register'`), `exportToPDF` automatically captures high-resolution chart PNG snapshots via `resolveChartSnapshots`.
+- **Barcodes & QR Codes**: rendered as crisp vector paths matching the browser preview (`CODE128` / `QR_CODE` built-in; full industrial symbologies via `@report-designer/barcode`).
 
-```ts
-import { exportRenderDocumentToPDF } from '@report-designer/viewer';
-import { PDFDocument } from 'pdf-lib';
-import fontkit from '@pdf-lib/fontkit';
+## Performance Notes
 
-const pdfBytes = await exportRenderDocumentToPDF(document, {
-  fontBytes: myFontBytes,
-  title: 'Custom Report',
-  author: 'My App',
-});
-```
-
-## Export from Viewer
-
-The Viewer component provides a direct export helper:
-
-```tsx
-import { Viewer, exportToPDF, downloadPDF } from '@report-designer/viewer';
-
-function MyViewer({ document }) {
-  const handleExport = async () => {
-    const pdfBytes = await exportToPDF(document);
-    await downloadPDF(pdfBytes, 'report.pdf');
-  };
-
-  return (
-    <div>
-      <button onClick={handleExport}>Export PDF</button>
-      <RenderDocumentView document={document} />
-    </div>
-  );
-}
-```
-
-## Page Orientation
-
-The PDF respects the page orientation defined in the template:
-
-- `portrait` — Standard portrait orientation.
-- `landscape` — Landscape orientation (width > height).
-
-## Multi-Page Documents
-
-Multi-page reports are exported as a single PDF with all pages in order. Page breaks are inserted according to the template's pagination settings.
-
-## PDF Metadata
-
-You can set PDF metadata through the export options:
-
-```ts
-const pdfBytes = await exportToPDF(document, {
-  title: 'Monthly Sales Report',
-  author: 'Finance Department',
-  subject: 'January 2026',
-});
-```
-
-## Performance Considerations
-
-- PDF export renders the entire document in memory. Very large reports may consume significant memory.
-- Chinese/Japanese/Korean font embedding increases the PDF file size.
-- For large reports, consider server-side PDF generation instead of browser-based export.
+- Because `pdf-lib` and `@pdf-lib/fontkit` are dynamically imported inside `exportRenderDocumentToPDF`, they load in async chunks only when PDF export is invoked.
+- Embedded CJK fonts increase PDF file size (subsetted automatically by `fontkit`).
+- For very large multi-hundred-page batch exports, consider rendering `RenderDocument` via `@report-designer/core` on Node.js.

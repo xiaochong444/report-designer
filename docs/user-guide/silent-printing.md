@@ -15,7 +15,10 @@ This replaces the earlier Windows helper approach. The project now relies on the
 ## Viewer Configuration
 
 ```tsx
-<Viewer
+// React (`@report-designer/react`) — same `printOptions` works in Vue 3 (`@report-designer/vue`) and pure JS (`createViewer`)
+import { ReportViewer } from '@report-designer/react';
+
+<ReportViewer
   template={template}
   data={data}
   printOptions={{
@@ -70,7 +73,7 @@ Common causes:
 For environments that do not need extension-based printing, keep using browser print or PDF export:
 
 ```tsx
-<Viewer
+<ReportViewer
   template={template}
   data={data}
   printOptions={{

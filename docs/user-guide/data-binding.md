@@ -4,7 +4,11 @@ Data binding connects report templates to runtime JSON. In the current model, yo
 
 ## Automatic Data Sources
 
-```tsx
+```ts
+// Pure JS (or pass the same `template` and `data` props to `<ReportDesigner />` / `<ReportViewer />` in React & Vue 3)
+import { createDesigner } from '@report-designer/designer';
+import { createViewer } from '@report-designer/viewer';
+
 const data = {
   orderNo: 'SO-202606-001',
   customer: { name: 'Acme', phone: '13812345678' },
@@ -14,8 +18,8 @@ const data = {
   ],
 };
 
-<Designer template={template} data={data} />
-<Viewer template={template} data={data} />
+createDesigner(designerEl, { template, data });
+createViewer(viewerEl, { template, data });
 ```
 
 The runtime infers:

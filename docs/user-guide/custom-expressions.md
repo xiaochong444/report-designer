@@ -12,18 +12,21 @@ Pass the same variables and functions to `Designer` and `Viewer` so the property
 Custom variables are host-provided context values such as tenant name, current user, store ID, feature flags, or business date.
 
 ```tsx
+// React (`@report-designer/react`) — same options work in Vue 3 (`@report-designer/vue`) and pure JS (`createDesigner` / `createViewer`)
+import { ReportDesigner, ReportViewer } from '@report-designer/react';
+
 const expressionVariables = {
   TenantName: 'Demo Tenant',
   StoreCode: 'SH-001',
 };
 
-<Designer
+<ReportDesigner
   template={template}
   data={data}
   expressionVariables={expressionVariables}
 />
 
-<Viewer
+<ReportViewer
   template={template}
   data={data}
   expressionVariables={expressionVariables}
@@ -51,14 +54,14 @@ const expressionFunctions: Record<string, BuiltinFunction> = {
   MASKPHONE: ([phone]) => String(phone ?? '').replace(/^(\d{3})\d{4}(\d+)$/, '$1****$2'),
 };
 
-<Designer
+<ReportDesigner
   template={template}
   data={data}
   expressionVariables={expressionVariables}
   expressionFunctions={expressionFunctions}
 />
 
-<Viewer
+<ReportViewer
   template={template}
   data={data}
   expressionVariables={expressionVariables}

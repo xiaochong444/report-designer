@@ -1,282 +1,132 @@
 # API 参考
 
-本页面提供每个包的主要公共导出参考。
-
-## @report-designer/core
-
-### 模板模型
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `ReportTemplate` | `interface` | 根模板对象。 |
-| `Page` | `interface` | 页面配置（尺寸、边距、带）。 |
-| `Band` | `interface` | 带配置（类型、高度、组件、行为）。 |
-| `ReportComponent` | `interface` | 基础组件接口。 |
-| `TextComponent` | `interface` | 带字体、对齐、格式的文本组件。 |
-| `TableComponent` | `interface` | 带列、行、绑定的表格组件。 |
-| `ChartComponent` | `interface` | 带类型、绑定、主题的图表组件。 |
-| `ImageComponent` | `interface` | 图片组件。 |
-| `BarcodeComponent` | `interface` | 条码组件。 |
-| `QRCodeComponent` | `interface` | 二维码组件。 |
-| `CheckboxComponent` | `interface` | 复选框组件。 |
-| `RichtextComponent` | `interface` | 富文本组件。 |
-| `SubreportComponent` | `interface` | 子报表组件。 |
-| `PanelComponent` | `interface` | 面板（容器）组件。 |
-| `LineComponent` | `interface` | 线条组件。 |
-| `ShapeComponent` | `interface` | 形状组件。 |
-| `PageNumberComponent` | `interface` | 页码组件。 |
-| `DateTimeComponent` | `interface` | 日期时间组件。 |
-| `DataSource` | `interface` | 数据源定义。 |
-| `DataField` | `interface` | 数据源内的字段定义。 |
-| `ReportStyle` | `interface` | 可复用的文本样式定义。 |
-| `ConditionalFormat` | `interface` | 条件格式规则集。 |
-| `ReportParameter` | `interface` | 输入参数定义。 |
-| `ReportFont` | `interface` | 自定义字体定义。 |
-| `FontConfig` | `interface` | 字体配置（字体族、字号、加粗等）。 |
-| `BorderConfig` | `interface` | 边框配置（样式、宽度、颜色、边）。 |
-| `Padding` | `interface` | 内边距值（上、右、下、左）。 |
-| `Margins` | `interface` | 页面边距。 |
-| `TextFormatConfig` | `interface` | 文本格式化（数字、日期、货币等）。 |
-| `ChartBinding` | `interface` | 图表数据绑定配置。 |
-| `TableBinding` | `interface` | 表格数据绑定配置。 |
-| `BandBehavior` | `interface` | 带行为设置（printOn、keepTogether 等）。 |
-| `DataBandOptions` | `interface` | 数据带配置（过滤、排序、列）。 |
-| `GroupBandOptions` | `interface` | 分组带配置。 |
-| `createDefaultTemplate` | `function` | 创建带默认值的新模板。 |
-| `normalizeTemplate` | `function` | 用默认值填充缺失字段。 |
-| `validateTemplate` | `function` | 验证模板结构。 |
-| `createDefaultPageWatermark` | `function` | 创建默认水印配置。 |
-| `createDefaultPageBorder` | `function` | 创建默认页面边框配置。 |
-| `isRepeatOnEveryPageBandType` | `function` | 检查带类型是否在每页重复。 |
-| `STANDARD_BAND_TYPES` | `const` | 所有标准带类型名称数组。 |
-
-### 表达式引擎
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `tokenize` | `function` | 将表达式字符串分词。 |
-| `parse` | `function` | 将词元解析为 AST。 |
-| `evaluate` | `function` | 使用上下文求值 AST 节点。 |
-| `evalExpression` | `function` | 直接求值表达式字符串。 |
-| `builtinFunctions` | `object` | 内置表达式函数注册表。 |
-| `EvalContext` | `interface` | 求值上下文接口。 |
-| `BuiltinFunction` | `type` | 内置函数类型。 |
-| AST 节点类型 | `interface` | AST 节点接口（Literal、BinaryOp、UnaryOp、FunctionCall 等）。 |
-
-### 事件引擎
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `EventContext` | `interface` | 事件执行上下文。 |
-| `EventScript` | `interface` | 事件脚本定义。 |
-| `EventMap` | `type` | 事件名到脚本的映射。 |
-| `EventLogEntry` | `interface` | 事件日志条目。 |
-| `EventLogCollector` | `interface` | 事件日志收集器接口。 |
-| `EventExecutionState` | `interface` | 事件执行状态（取消、隐藏、值）。 |
-| `EventTargetState` | `interface` | 事件目标元数据。 |
-| `EventMode` | `type` | `'preview' \| 'print' \| 'pdf'` |
-| `ReportEventName` | `type` | 报表级事件名。 |
-| `BandEventName` | `type` | 带级事件名。 |
-| `ComponentEventName` | `type` | 组件事件名。 |
-| `PageEventName` | `type` | 页面级事件名。 |
-
-### 渲染引擎
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `renderReport` | `function` | 将模板和数据渲染为 RenderDocument。 |
-| `RenderDocument` | `interface` | 渲染后的报表文档。 |
-| `RenderedPage` | `interface` | 渲染后的页面，包含定位的组件。 |
-
-### 分页
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `paginate` | `function` | 将带分配到各个页面。 |
-| `pageNumberPass` | `function` | 第二轮传递解析页码表达式。 |
-
-### 聚合引擎
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| 聚合函数 | `functions` | SUM、AVG、COUNT、MIN、MAX 等。 |
-| 聚合运行时 | `module` | 数据带迭代期间的聚合计算。 |
-
-### 命令引擎
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `CommandDispatcher` | `class` | 撤销/重做命令调度器。 |
-| `registerCommand` | `function` | 注册带执行/撤销处理器的新命令。 |
-
-### 表格结构
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `TableRow` | `interface` | 表格行定义。 |
-| `TableCell` | `interface` | 表格单元格定义。 |
-| `TableColumn` | `interface` | 表格列定义。 |
-| `TableStyle` | `interface` | 表格样式配置。 |
-| 表格操作函数 | `functions` | 插入/删除行/列、合并/拆分单元格等。 |
-
-### 图表类型
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `ChartType` | `type` | 所有支持的图表类型（折线、柱状、饼图、散点等）。 |
-| `ChartDimension` | `interface` | 图表维度（分类字段）。 |
-| `ChartMeasure` | `interface` | 图表度量（带聚合的值字段）。 |
-| `ChartThemeConfig` | `interface` | 图表主题配置。 |
-| `ChartTitleConfig` | `interface` | 图表标题配置。 |
-| `ChartLegendConfig` | `interface` | 图表图例配置。 |
-| `ChartAxesConfig` | `interface` | 图表坐标轴配置。 |
-| `ChartLabelConfig` | `interface` | 图表标签配置。 |
-| `ChartPlotOptions` | `interface` | 图表类型特定的绘图选项。 |
-| `ChartDataPoint` | `interface` | 单个图表数据点。 |
-
-### 数据字典
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `JsonDictionary` | `interface` | JSON 数据结构。 |
-| `jsonPath` | `function` | 针对数据解析 JSON 路径。 |
-
-### 文本格式
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `TextFormatType` | `type` | 格式类型：text、number、currency、date、time、percent、boolean、custom。 |
-| `formatValue` | `function` | 根据 TextFormatConfig 格式化值。 |
-
-### 文本样式
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `resolveTextStyle` | `function` | 将样式 ID 解析为其配置。 |
-| `getDefaultTextStyle` | `function` | 从模板获取默认文本样式。 |
-
-### 条件格式
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `ConditionRule` | `interface` | 单个条件规则。 |
-| `evaluateCondition` | `function` | 针对数据求值条件规则。 |
-
-### 字体
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `DEFAULT_REPORT_FONTS` | `const` | 默认字体定义。 |
-| `ReportFont` | `interface` | 带源（URL/dataUrl）的字体定义。 |
-
-### 富文本
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `RichTextDocument` | `type` | 富文本结构（Tiptap JSON）。 |
-| 富文本渲染 | `functions` | 将富文本渲染为 HTML/DOM。 |
+本页面提供 Report Designer 全部 **8 个可发布包** 的公共导出参考。
 
 ---
 
-## @report-designer/designer
+## `@report-designer/core`
 
-### 组件
+纯 TypeScript 引擎，零 UI 与前端框架依赖（浏览器与 Node.js 通用）。
 
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `Designer` | `component` | 顶层设计器组件。 |
-| `DesignerShell` | `component` | 外层布局容器。 |
-| `DesignerStatusBar` | `component` | 状态栏组件。 |
-| `DesignerRibbon` | `component` | 功能区工具栏组件。 |
-| `DesignerLeftPanel` | `component` | 左侧面板（报表树 + 面板）。 |
-| `DesignerPropertyPanel` | `component` | 属性编辑器面板。 |
-| `DesignerCanvasFrame` | `component` | 带标尺和缩放的画布。 |
-| `JsonDataSourceDialog` | `component` | 根据粘贴的 JSON 推断 `root` 字段树的对话框。 |
-| `PageSetupDialog` | `component` | 页面设置对话框。 |
-| `InlineExpressionEditor` | `component` | 内联表达式编辑器。 |
-| `BandPropertyGrid` | `component` | 带属性网格。 |
-| `ReportTree` | `component` | 报表树组件。 |
-| `Canvas` | `component` | 画布组件（旧版）。 |
-| `LeftPanel` | `component` | 左侧面板（旧版）。 |
-| `PropertyEditor` | `component` | 属性编辑器（旧版）。 |
-
-### 设计器运行时表达式属性
-
-| 属性 | 类型 | 说明 |
-| --- | --- | --- |
-| `expressionVariables` | `Record<string, unknown>` | 设计器预览使用的运行时变量，也会显示在左侧数据字典和控件属性的表达式编辑器弹窗中。 |
-| `expressionFunctions` | `Record<string, BuiltinFunction>` | 设计器预览使用的运行时函数实现。 |
-
-### 状态管理
+### 模板模型与验证
 
 | 导出 | 类型 | 说明 |
 | --- | --- | --- |
-| `useDesignerStore` | `hook` | Zustand store hook。 |
-| `DesignerState` | `interface` | 完整的设计器状态接口。 |
-| `DesignerEventNavigationTarget` | `interface` | 事件导航目标。 |
-| `PendingEventEditorTarget` | `interface` | 待处理的事件编辑器目标。 |
-| `TableCellSelection` | `interface` | 表格单元格选择范围。 |
-| `TableRowSelection` | `interface` | 表格行选择。 |
+| `ReportTemplate`、`Page`、`Band`、`BandType` | `interface / type` | 根模板（`version: '2.0'`，`twoPass`）、页面（`unlimitedHeight`）、带区（含 `child`、`emptyData`）。 |
+| `ReportComponent`、`TextComponent`、`TableComponent`、`CrossTabComponent`、`ChartComponent`、`SparklineComponent`、`GaugeComponent`、`ImageComponent`、`BarcodeComponent`、`QRCodeComponent`、`CheckboxComponent`、`RichtextComponent`、`SubreportComponent`、`PanelComponent`、`LineComponent`、`ShapeComponent`、`PageNumberComponent`、`DateTimeComponent` | `interface` | 全部组件模型接口，包含交互配置 `ComponentInteractionConfig`。 |
+| `DataSource`、`DataField`、`CalculatedColumn`、`DataRelation`、`ReportVariable`、`ReportParameter`、`ReportStyle`、`ConditionalFormat`、`ConditionRule`、`ReportFont`、`TextFormatConfig`、`BorderConfig`、`FontConfig` | `interface` | 数据字典、计算列、主从关系、变量、参数、样式、条件格式与排版配置。 |
+| `createDefaultTemplate`、`normalizeTemplate`、`validateTemplate` | `function` | 模板创建、默认值补全与结构校验。 |
+| `expandJsonDataBySources`、`mergeInferredDataSources`、`inferDataSourcesFromJson` | `function` | 自动 JSON 数据字典与数组行集推断。 |
 
-### 国际化
-
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `DesignerI18nProvider` | `component` | i18n 提供者组件。 |
-| `useDesignerI18n` | `hook` | i18n hook。 |
-| `DesignerLocale` | `type` | 语言环境标识符（`'en' \| 'zh'`）。 |
-| `DesignerMessageKey` | `type` | 消息键类型。 |
-
-## @report-designer/viewer
-
-### 组件
+### 渲染、表达式、事件与命令引擎
 
 | 导出 | 类型 | 说明 |
 | --- | --- | --- |
-| `Viewer` | `component` | 顶层预览器组件。 |
-| `ViewerToolbar` | `component` | 预览器工具栏组件。 |
-| `EventLogPanel` | `component` | 事件日志面板组件。 |
-| `RenderDocumentView` | `component` | RenderDocument DOM 渲染器。 |
-| `RenderComponent` | `component` | 单个组件 DOM 渲染器。 |
+| `renderReport`、`RenderDocument`、`RenderPage`、`RenderBandBox`、`RenderComponentBox`、`RenderInteraction`、`RenderBookmark` | `function / interface` | 渲染管线与不可变渲染文档（支持 `twoPass`、`unlimitedHeight`、交叉表与书签）。 |
+| `tokenize`、`parse`、`evaluate`、`evalExpression`、`builtinFunctions`、`EvalContext`、`BuiltinFunction` | `function / interface` | 表达式词法分析、解析、AST 求值与内置函数库。 |
+| `EventContext`、`EventScript`、`EventMap`、`EventLogEntry`、`EventMode` | `interface / type` | 生命周期事件引擎（`beforeData`、`beforeRender`、`beforePrint`、`afterPrint`、`getValue` 等）。 |
+| `CommandDispatcher` | `class` | 命令式撤销/重做调度器（`execute`、`undo`、`redo`、`getHistoryEntries`、`getFutureEntries`、`jumpToHistoryIndex`）。 |
+| `formatValue`、`resolveTextStyle`、`evaluateCondition` | `function` | 结构化文本格式化、样式解析与条件求值。 |
 
-### 导出
+---
 
-| 导出 | 类型 | 说明 |
-| --- | --- | --- |
-| `exportToPDF` | `function` | 将 RenderDocument 导出为 PDF 字节。 |
-| `exportRenderDocumentToPDF` | `function` | 带选项的底层 PDF 导出。 |
-| `downloadPDF` | `function` | 在浏览器中触发 PDF 下载。 |
-| `printReport` | `function` | 触发浏览器打印或 Chrome 扩展打印。 |
-| `buildPrintHtml` | `function` | 构建打印框架的 HTML。 |
-| `printRenderDocument` | `function` | 通过浏览器打印 RenderDocument。 |
-| `PdfExportOptions` | `interface` | PDF 导出选项（字体、元数据）。 |
+## `@report-designer/viewer`
 
-### 打印
+纯原生 JS/TS 交互式预览器、打印与多格式导出包。
+
+### 挂载与 DOM 渲染
 
 | 导出 | 类型 | 说明 |
 | --- | --- | --- |
-| `buildChromePrintRequest` | `function` | 构建 Chrome 扩展打印请求。 |
-| `printRenderDocumentWithChromeExtension` | `function` | 通过 Chrome 扩展桥接打印。 |
-| `sendChromePrintRequest` | `function` | 向 Chrome 扩展发送打印请求。 |
-| `ChromeExtensionPrintOptions` | `interface` | Chrome 扩展打印选项。 |
-| `ChromePrintBackend` | `type` | 打印后端类型。 |
-| `ChromePrintRequest` | `interface` | Chrome 打印请求负载。 |
-| `ChromePrintResponse` | `interface` | Chrome 打印响应负载。 |
-| `ChromePrintTransport` | `interface` | 打印传输接口。 |
+| `createViewer`（别名 `mountViewer`） | `function` | 挂载完整交互式预览器（`ViewerOptions` -> `ViewerInstance`）。 |
+| `createViewerToolbar`、`createEventLogPanel` | `function` | 可组合纯 JS 工具栏与事件日志抽屉工厂。 |
+| `createRenderDocumentView`、`renderDocumentToDom`、`renderComponentToDom` | `function` | DOM 渲染器，支持 `interactive` 表格列排序、`groupHeader` 折叠与 `onDrillDown` 回调。 |
+| `ensureViewerStyles`、`installBrowserTextMetrics`、`ensureReportFontsLoaded` | `function` | 样式自动注入、浏览器文本测量与自定义字体加载。 |
 
-### 条码/二维码
+### 导出与打印
 
 | 导出 | 类型 | 说明 |
 | --- | --- | --- |
-| `BARCODE_FORMATS` | `const` | 支持的条码格式。 |
-| `QR_CODE_FORMATS` | `const` | 支持的二维码格式。 |
-| `renderCodeSymbolSvg` | `function` | 将条码/二维码渲染为 SVG。 |
+| `exportToPDF`、`exportRenderDocumentToPDF`、`downloadPDF`、`loadPdfFontBytes`、`clearPdfFontCache` | `function` | 懒加载 PDF 导出（`pdf-lib` + `@pdf-lib/fontkit`）与中文字体自动/缓存嵌入。 |
+| `exportToExcel`、`downloadExcel`、`ExcelExportOptions` | `function / interface` | 带样式 OOXML `.xlsx` 导出（分边彩色边框、货币/百分比格式、中文字宽、`freezeRows`）。 |
+| `exportToDocx`、`downloadDocx` | `function` | OOXML Word `.docx` 导出。 |
+| `exportToHtml`、`exportToHtmlAsync`、`downloadHtml` | `function` | 独立打印就绪 HTML 导出（异步版自动嵌入图表快照）。 |
+| `exportToSvg`、`exportToSvgAsync`、`downloadSvg` | `function` | 矢量 SVG 导出，支持 `<image>` 与异步图表快照。 |
+| `exportToCsv`、`downloadCsv` | `function` | UTF-8 BOM CSV 导出。 |
+| `printReport`、`printRenderDocument`、`buildPrintHtml` | `function` | 隔离 iframe 浏览器打印。 |
+| `printRenderDocumentWithChromeExtension`、`buildChromePrintRequest`、`sendChromePrintRequest` | `function` | Chrome 扩展静默打印桥接。 |
 
-### 国际化
+### 插件注册表与内置矢量组件
 
 | 导出 | 类型 | 说明 |
 | --- | --- | --- |
-| `getViewerMessages` | `function` | 按语言环境获取查看器消息包。 |
-| `viewerMessages` | `object` | 默认查看器消息（英文）。 |
-| `ViewerLocale` | `type` | 语言环境标识符。 |
-| `ViewerMessages` | `interface` | 查看器消息包接口。 |
+| `registerChartRenderer`、`unregisterChartRenderer`、`getChartRenderer`、`hasChartRenderer`、`onChartRendererChange`、`resolveChartSnapshots` | `function` | 图表渲染插件注册表（供 `@report-designer/chart` 或自定义图表库接入）。 |
+| `registerCodeSymbolRenderer`、`unregisterCodeSymbolRenderer`、`getCodeSymbolRenderer`、`hasCodeSymbolRenderer`、`onCodeSymbolRendererChange`、`renderCodeSymbolSvg`、`BARCODE_FORMATS`、`QR_CODE_FORMATS` | `function / const` | 条码/二维码插件注册表 + 内置零依赖 `CODE128` / `QR_CODE` SVG 生成器。 |
+| `buildSparklineSvgMarkup`、`buildGaugeSvgMarkup` | `function` | 迷你图与仪表盘零依赖矢量 SVG 生成器。 |
+| `getViewerMessages`、`viewerMessages`、`ViewerLocale` | `function / type` | 预览器国际化（`'zh-CN' \| 'en-US'`）。 |
+
+---
+
+## `@report-designer/designer`
+
+纯原生 JS/TS 可视化报表设计器。
+
+| 导出 | 类型 | 说明 |
+| --- | --- | --- |
+| `createDesigner`（别名 `mountDesigner`） | `function` | 挂载完整可视化设计器（`DesignerOptions` -> `DesignerInstance`）。 |
+| `createDesignerShell`、`createDesignerRibbon`、`createLeftPanel`、`createCanvasView`、`createDesignerPropertyPanel`、`createDesignerStatusBar` | `function` | 可组合纯 JS 外壳区域工厂。 |
+| `openReportWizardDialog`、`buildWizardReportTemplate` | `function` | 一键报表向导弹窗与模板生成函数。 |
+| `openReportCheckerDialog`、`openPageSetupDialog`、`openJsonDataSourceDialog`、`openExpressionEditorDialog`、`openEventEditorDialog`、`openTextStyleLibraryDialog`、`openConditionalFormatManager` | `function` | 各类纯 JS 模态弹窗。 |
+| `createInlineExpressionEditor`、`createRichTextInlineEditor` | `function` | 内联表达式编辑器与按需懒加载 Tiptap 富文本编辑器。 |
+| `saveTemplate`、`saveTemplateAsJson`、`openTemplate` | `function` | 模板 JSON 导入/导出辅助函数。 |
+| `createDesignerStore`、`designerStore`、`useDesignerStore` | `function / store` | 零依赖轻量响应式状态库（默认每个设计器实例独立，支持 `liveDataPreview`、`userGuides`、`getHistoryTimeline`、`jumpToHistory`、`applyWizardTemplate`、`designerTheme`）。 |
+| `registerMonacoLoader`、`unregisterMonacoLoader`、`getMonacoLoader`、`hasMonacoLoader` | `function` | 可选 Monaco 代码编辑器插件注册表（供 `@report-designer/monaco` 使用）。 |
+| `createDesignerI18n`、`designerMessages`、`ensureDesignerStyles`、`resolveExpressionCatalog` | `function` | 国际化（`'zh-CN' \| 'en-US'`）、样式自动注入与表达式目录解析。 |
+
+---
+
+## 可选插件包
+
+### `@report-designer/chart`
+
+| 导出 / 入口 | 说明 |
+| --- | --- |
+| `@report-designer/chart/register` | 一行引入自动注册 VisActor VChart/VSeed 渲染与快照适配器。 |
+| `registerVChartRenderer`、`unregisterVChartRenderer`、`createVChartRenderer`、`vchartRenderer` | 手动注册与卸载 API。 |
+
+### `@report-designer/barcode`
+
+| 导出 / 入口 | 说明 |
+| --- | --- |
+| `@report-designer/barcode/register` | 一行引入自动注册 `bwip-js` 全制式一维/二维条码适配器。 |
+| `registerBwipBarcodeRenderer`、`unregisterBwipBarcodeRenderer`、`createBwipBarcodeRenderer`、`bwipBarcodeRenderer` | 手动注册与卸载 API。 |
+
+### `@report-designer/monaco`
+
+| 导出 / 入口 | 说明 |
+| --- | --- |
+| `@report-designer/monaco/register` | 一行引入自动注册精简版 JS-only Monaco 代码编辑器加载器。 |
+| `registerMonacoEditor`、`unregisterMonacoEditor`、`loadMinimalMonaco` | 手动注册与卸载 API。 |
+
+---
+
+## 框架封装包
+
+### `@report-designer/react`（React 18 / 19）
+
+| 导出 | 类型 | 说明 |
+| --- | --- | --- |
+| `ReportDesigner`（别名 `Designer`） | `component` | React 设计器组件，支持 `ReportDesignerRef` 命令式调用。 |
+| `ReportViewer`（别名 `Viewer`） | `component` | React 预览器组件，支持 `ReportViewerRef` 命令式调用。 |
+| `useReportDesigner`、`useReportViewer` | `hook` | 挂载至容器 ref 的 React Hooks。 |
+| 便捷重导出 | `utilities` | 重导出 `createDesigner`、`createViewer`、`exportToPDF`、`printReport`、`loadPdfFontBytes` 及三个插件注册表。 |
+
+### `@report-designer/vue`（Vue 3）
+
+| 导出 | 类型 | 说明 |
+| --- | --- | --- |
+| `ReportDesigner`（别名 `Designer`） | `component` | Vue 3 设计器组件，支持 `v-model:template` 与 `defineExpose` 方法。 |
+| `ReportViewer`（别名 `Viewer`） | `component` | Vue 3 预览器组件，支持响应式 props、事件与 `defineExpose` 方法。 |
+| `useReportDesigner`、`useReportViewer` | `composable` | 挂载至模板 ref 的 Vue 3 Composables。 |
+| `ReportDesignerPlugin` | `Vue plugin` | `app.use(ReportDesignerPlugin)` 全局插件注册。 |
+| 便捷重导出 | `utilities` | 与 `@report-designer/react` 一致的常用工具重导出。 |

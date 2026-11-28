@@ -147,16 +147,16 @@ The built-in **Open** button does not track unsaved changes, so it imports immed
 
 ```ts
 // You can also call the import function programmatically
-import { openTemplate } from '@report-designer/designer';
-import { useDesignerStore } from '@report-designer/designer';
+import { openTemplate, createDesignerI18n } from '@report-designer/designer';
 
+const { t } = createDesignerI18n('en-US');
 openTemplate(
-  (template) => useDesignerStore.getState().loadTemplate(template),
-  { hasUnsavedChanges: true },
+  (template) => designer.store.getState().loadTemplate(template),
+  { hasUnsavedChanges: true, t },
 );
 ```
 
-When calling it from your own toolbar, pass the `t` returned by `useDesignerI18n()` (`openTemplate(load, { t })`) so the prompts follow the designer locale, or override `confirmMessage`, `invalidFileMessage`, `parseErrorMessage`, `invalidTemplateMessage` and `fileTooLargeMessage` individually.
+When calling it from your own toolbar, pass the `t` returned by `createDesignerI18n(locale)` (`openTemplate(load, { t })`) so the prompts follow the designer locale, or override `confirmMessage`, `invalidFileMessage`, `parseErrorMessage`, `invalidTemplateMessage` and `fileTooLargeMessage` individually.
 
 ### Save As JSON from the Designer
 
@@ -169,9 +169,8 @@ How it differs from **Save**: **Save** delegates to the host's `onSave` when one
 
 ```ts
 import { saveTemplateAsJson } from '@report-designer/designer';
-import { useDesignerStore } from '@report-designer/designer';
 
-saveTemplateAsJson(useDesignerStore.getState().template);
+saveTemplateAsJson(designer.getTemplate());
 ```
 
 ## Template Management Patterns
@@ -205,12 +204,15 @@ template.parameters = [
 
 Parameters are accessible in expressions as `parameters.companyName` and passed to the Viewer at render time:
 
-```tsx
-<Viewer
-  template={template}
-  data={runtimeData}
-  parameters={{ startDate: '2026-01-01', endDate: '2026-06-30', companyName: 'Acme Corp' }}
-/>
+```ts
+// Pure JS (`createViewer`) — or pass `parameters` prop to `<ReportViewer />` in React / Vue 3
+import { createViewer } from '@report-designer/viewer';
+
+createViewer(container, {
+  template,
+  data: runtimeData,
+  parameters: { startDate: '2026-01-01', endDate: '2026-06-30', companyName: 'Acme Corp' },
+});
 ```
 
 ### Subreports

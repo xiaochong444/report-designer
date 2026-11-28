@@ -147,16 +147,16 @@ const normalized = normalizeTemplate(template);
 
 ```ts
 // 也可以通过代码调用导入功能
-import { openTemplate } from '@report-designer/designer';
-import { useDesignerStore } from '@report-designer/designer';
+import { openTemplate, createDesignerI18n } from '@report-designer/designer';
 
+const { t } = createDesignerI18n('zh-CN');
 openTemplate(
-  (template) => useDesignerStore.getState().loadTemplate(template),
-  { hasUnsavedChanges: true },
+  (template) => designer.store.getState().loadTemplate(template),
+  { hasUnsavedChanges: true, t },
 );
 ```
 
-在自己搭的工具栏里调用时，把 `useDesignerI18n()` 返回的 `t` 一起传进去（`openTemplate(load, { t })`），提示语就会跟随设计器语言；也可以逐个覆盖 `confirmMessage`、`invalidFileMessage`、`parseErrorMessage`、`invalidTemplateMessage`、`fileTooLargeMessage`。
+在自己搭的工具栏里调用时，把 `createDesignerI18n(locale)` 返回的 `t` 一起传进去（`openTemplate(load, { t })`），提示语就会跟随设计器语言；也可以逐个覆盖 `confirmMessage`、`invalidFileMessage`、`parseErrorMessage`、`invalidTemplateMessage`、`fileTooLargeMessage`。
 
 ### 通过设计器另存为 JSON
 
@@ -169,9 +169,8 @@ openTemplate(
 
 ```ts
 import { saveTemplateAsJson } from '@report-designer/designer';
-import { useDesignerStore } from '@report-designer/designer';
 
-saveTemplateAsJson(useDesignerStore.getState().template);
+saveTemplateAsJson(designer.getTemplate());
 ```
 
 ## 模板管理模式
@@ -205,12 +204,15 @@ template.parameters = [
 
 参数在表达式中可作为 `parameters.companyName` 访问，并在渲染时传递给 Viewer：
 
-```tsx
-<Viewer
-  template={template}
-  data={runtimeData}
-  parameters={{ startDate: '2026-01-01', endDate: '2026-06-30', companyName: 'Acme Corp' }}
-/>
+```ts
+// 纯 JS（`createViewer`）；React / Vue 3 同样将 `parameters` 传给 `<ReportViewer />`
+import { createViewer } from '@report-designer/viewer';
+
+createViewer(container, {
+  template,
+  data: runtimeData,
+  parameters: { startDate: '2026-01-01', endDate: '2026-06-30', companyName: 'Acme Corp' },
+});
 ```
 
 ### 子报表
