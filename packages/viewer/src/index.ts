@@ -32,6 +32,20 @@ export {
   downloadSvg,
 } from './export';
 export type { ExcelExportOptions } from './export/excel/export-excel';
+export {
+  registerChartRenderer,
+  unregisterChartRenderer,
+  getChartRenderer,
+  hasChartRenderer,
+  onChartRendererChange,
+  resolveChartSnapshots,
+} from './renderers/chart-registry';
+export type {
+  ChartRendererAdapter,
+  ChartRendererListener,
+  ChartSize,
+  MountedChartHandle,
+} from './renderers/chart-registry';
 export { buildSparklineSvgMarkup, buildGaugeSvgMarkup } from './renderers/visual-widgets';
 export { buildChromePrintRequest, printRenderDocumentWithChromeExtension, sendChromePrintRequest } from './print/chrome-extension-print';
 export { exportRenderDocumentToPDF } from './export/pdf/export-render-document';

@@ -16,7 +16,7 @@ import {
   type RenderText,
 } from '@report-designer/core';
 import { tableBorderStyle, tableCellBackgroundColor } from '../table-style';
-import { buildVChartSpec } from '../chart/chart-spec';
+import { getChartRenderer, type MountedChartHandle } from '../chart-registry';
 import { printableBorderWidthMm, printableBorderWidthPx } from '../border-width';
 import { renderCodeSymbolSvg } from '../../code-symbols';
 import { buildGaugeSvgMarkup, buildSparklineSvgMarkup } from '../visual-widgets';
@@ -34,16 +34,7 @@ type StyledRenderTableCell = RenderTable['rows'][number][number] & {
 
 export type CssStyleMap = Record<string, string | number | undefined>;
 
-export interface MountedChartRecord {
-  container: HTMLDivElement;
-  chartHost: HTMLDivElement;
-  instance: VChartInstance | null;
-  latestSpec: ReturnType<typeof buildVChartSpec>;
-  canceled: boolean;
-  failedOverlay?: HTMLDivElement;
-  updateSpec: (spec: ReturnType<typeof buildVChartSpec>) => void;
-  destroy: () => void;
-}
+export type MountedChartRecord = MountedChartHandle;
 
 export interface RenderComponentDomOptions {
   zoom: number;
@@ -51,15 +42,9 @@ export interface RenderComponentDomOptions {
   parentOriginY?: number;
   ownerDocument?: Document;
   chartKeyPrefix?: string;
-  previousCharts?: Map<string, MountedChartRecord>;
-  activeCharts?: Map<string, MountedChartRecord>;
+  previousCharts?: Map<string, MountedChartHandle>;
+  activeCharts?: Map<string, MountedChartHandle>;
 }
-
-type VChartInstance = {
-  renderAsync: () => Promise<unknown>;
-  updateSpec?: (spec: ReturnType<typeof buildVChartSpec>, forceMerge?: boolean) => Promise<unknown>;
-  release: () => void;
-};
 
 const UNITLESS_CSS_PROPS = new Set([
   'opacity',
@@ -215,8 +200,8 @@ function renderChartElement(
   scale: number,
   ownerDocument: Document,
   chartKey: string,
-  previousCharts?: Map<string, MountedChartRecord>,
-  activeCharts?: Map<string, MountedChartRecord>,
+  previousCharts?: Map<string, MountedChartHandle>,
+  activeCharts?: Map<string, MountedChartHandle>,
 ): HTMLElement {
   const width = Math.max(1, Math.round(component.width * MM_TO_PX * scale));
   const height = Math.max(1, Math.round(component.height * MM_TO_PX * scale));
@@ -248,6 +233,11 @@ function renderChartElement(
     return el;
   }
 
+  const renderer = getChartRenderer();
+  if (!renderer) {
+    return renderUnregisteredChartFallback(component, style, scale, ownerDocument);
+  }
+
   const wrapper = ownerDocument.createElement('div');
   wrapper.setAttribute('data-testid', 'render-component-chart');
   wrapper.setAttribute('data-report-component', component.id);
@@ -257,121 +247,66 @@ function renderChartElement(
     backgroundColor: component.style?.backgroundColor ?? '#ffffff',
   });
 
-  const spec = buildVChartSpec(component, { width, height });
   const existing = previousCharts?.get(chartKey);
   if (existing && existing.container.ownerDocument === ownerDocument) {
     previousCharts?.delete(chartKey);
     activeCharts?.set(chartKey, existing);
     wrapper.appendChild(existing.container);
-    existing.updateSpec(spec);
+    existing.update(component, { width, height });
     return wrapper;
   }
 
-  const record = mountAsyncVChart(spec, ownerDocument);
-  activeCharts?.set(chartKey, record);
-  wrapper.appendChild(record.container);
+  const handle = renderer.mountChart(component, { width, height, ownerDocument });
+  activeCharts?.set(chartKey, handle);
+  wrapper.appendChild(handle.container);
   return wrapper;
 }
 
-function mountAsyncVChart(
-  spec: ReturnType<typeof buildVChartSpec>,
+function renderUnregisteredChartFallback(
+  component: RenderChart,
+  style: CssStyleMap,
+  scale: number,
   ownerDocument: Document,
-): MountedChartRecord {
-  const container = ownerDocument.createElement('div');
-  applyInlineStyle(container, { position: 'relative', width: '100%', height: '100%' });
+): HTMLDivElement {
+  const el = ownerDocument.createElement('div');
+  el.setAttribute('data-testid', 'render-component-chart');
+  el.setAttribute('data-report-component', component.id);
+  el.setAttribute('data-chart-unregistered', 'true');
+  applyInlineStyle(el, {
+    ...style,
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4 * scale,
+    padding: 8 * scale,
+    textAlign: 'center',
+    color: '#64748b',
+    backgroundColor: component.style?.backgroundColor ?? '#f8fafc',
+    border: style.border ?? '1px dashed #cbd5e1',
+    overflow: 'hidden',
+  });
 
-  const chartHost = ownerDocument.createElement('div');
-  chartHost.setAttribute('data-testid', 'render-component-chart-vchart');
-  chartHost.style.width = '100%';
-  chartHost.style.height = '100%';
-  container.appendChild(chartHost);
-
-  const setFailed = (failed: boolean) => {
-    if (failed) {
-      if (!record.failedOverlay) {
-        const overlay = ownerDocument.createElement('div');
-        applyInlineStyle(overlay, { position: 'absolute', inset: 0 });
-        container.appendChild(overlay);
-        record.failedOverlay = overlay;
-      }
-    } else if (record.failedOverlay) {
-      record.failedOverlay.remove();
-      record.failedOverlay = undefined;
-    }
-  };
-
-  const record: MountedChartRecord = {
-    container,
-    chartHost,
-    instance: null,
-    latestSpec: spec,
-    canceled: false,
-    updateSpec(nextSpec) {
-      record.latestSpec = nextSpec;
-      const instance = record.instance;
-      if (!instance) return;
-      setFailed(false);
-      Promise.resolve(instance.updateSpec?.(nextSpec)).catch(() => {
-        if (!record.canceled && record.instance === instance) {
-          setFailed(true);
-        }
-      });
-    },
-    destroy() {
-      record.canceled = true;
-      releaseChartInstance(record.instance);
-      record.instance = null;
-      removeChartHost(container, chartHost);
-    },
-  };
-
-  import('@visactor/vchart')
-    .then(async (module) => {
-      if (record.canceled) return undefined;
-      const VChart = module.default;
-      const initialSpec = record.latestSpec;
-      const instance = new VChart(initialSpec as any, { dom: chartHost }) as VChartInstance;
-      record.instance = instance;
-      await instance.renderAsync();
-      if (!record.canceled && record.instance === instance && record.latestSpec !== initialSpec) {
-        await instance.updateSpec?.(record.latestSpec);
-      }
-      return undefined;
-    })
-    .catch(() => {
-      if (!record.canceled) {
-        setFailed(true);
-      }
+  const titleText = component.titleConfig?.text ?? component.title;
+  if (titleText) {
+    const titleEl = ownerDocument.createElement('div');
+    applyInlineStyle(titleEl, {
+      fontSize: Math.max(10, 12 * scale),
+      fontWeight: 600,
+      color: '#334155',
     });
-
-  return record;
-}
-
-function releaseChartInstance(instance: VChartInstance | null): void {
-  if (!instance) return;
-  try {
-    instance.release();
-  } catch (error) {
-    if (!isDomNotFoundError(error)) {
-      throw error;
-    }
+    titleEl.textContent = titleText;
+    el.appendChild(titleEl);
   }
-}
 
-function isDomNotFoundError(error: unknown): boolean {
-  return (error instanceof DOMException && error.name === 'NotFoundError')
-    || (error instanceof Error && (error.name === 'NotFoundError' || error.message.includes('not a child of this node')));
-}
-
-function removeChartHost(container: HTMLDivElement, chartHost: HTMLDivElement): void {
-  if (chartHost.parentNode !== container) return;
-  try {
-    container.removeChild(chartHost);
-  } catch (error) {
-    if (!isDomNotFoundError(error)) {
-      throw error;
-    }
-  }
+  const hintEl = ownerDocument.createElement('div');
+  applyInlineStyle(hintEl, {
+    fontSize: Math.max(9, 11 * scale),
+    lineHeight: 1.4,
+  });
+  hintEl.textContent = 'Chart renderer not registered (@report-designer/chart)';
+  el.appendChild(hintEl);
+  return el;
 }
 
 function imageFitMode(component: RenderImage): string {

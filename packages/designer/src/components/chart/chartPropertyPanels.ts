@@ -13,6 +13,7 @@ import type {
   ReportFontOption,
 } from '@report-designer/core';
 import { getChartCapabilities } from '@report-designer/core';
+import { hasChartRenderer } from '@report-designer/viewer';
 import type { DesignerI18n } from '../../i18n';
 import { getFieldsForPath } from '../../data-source-paths';
 import { h } from '../../ui/dom';
@@ -68,6 +69,18 @@ export function buildChartPropertySections(args: BuildChartPropertySectionsArgs)
 
   // 1. Basic
   const basicForm = h('div', { className: 'rd-ui-form' });
+  if (!hasChartRenderer()) {
+    const isEn = t('chartType') === 'Chart type';
+    basicForm.appendChild(
+      h('div', {
+        className: 'rd-ui-alert rd-ui-alert-warning',
+        attrs: { 'data-testid': 'chart-plugin-missing-notice' },
+        text: isEn
+          ? 'Chart renderer plugin (@report-designer/chart) is not registered. Import "@report-designer/chart/register" to enable live preview and PDF/print export.'
+          : '未注册图表渲染插件（@report-designer/chart），如需实时预览和 PDF/打印导出图表，请安装并引入 @report-designer/chart/register。',
+      }),
+    );
+  }
   basicForm.appendChild(
     createFormItem(
       t('chartType'),

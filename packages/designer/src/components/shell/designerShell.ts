@@ -45,6 +45,7 @@ export interface DesignerShellOptions {
   onSave?: DesignerSaveHandler;
   showClose?: boolean;
   onClose?: () => void;
+  enableCharts?: boolean;
 }
 
 export interface DesignerShellInstance {
@@ -88,13 +89,14 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
   quickAccess.appendChild(quickMeta);
 
   // 2. Ribbon
-  const ribbon = createDesignerRibbon(ctx, { onSave: options.onSave });
+  const ribbon = createDesignerRibbon(ctx, { onSave: options.onSave, enableCharts: options.enableCharts });
 
   // 3. Body (Left Dock + Canvas + Property Dock)
   const body = h('div', { className: 'rd-designer-body', attrs: { 'data-testid': 'designer-body' } });
 
   const leftPanel = createLeftPanel(ctx, {
     activeTab: leftActiveTab,
+    enableCharts: options.enableCharts,
     expressionExtensions: resolveExprExtensions(),
     onActiveTabChange: key => {
       leftActiveTab = key;
@@ -104,6 +106,7 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
 
   const canvasFrame = createDesignerCanvasFrame(ctx, {
     subreports: options.subreports,
+    enableCharts: options.enableCharts,
     expressionExtensions: resolveExprExtensions(),
     expressionVariables: options.expressionVariables,
     expressionFunctions: options.expressionFunctions,
@@ -391,11 +394,12 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
       options = { ...options, ...next };
       root.className = options.className ? `rd-designer-shell ${options.className}` : 'rd-designer-shell';
       const exprExt = resolveExprExtensions();
-      ribbon.update({ onSave: options.onSave });
-      leftPanel.update({ expressionExtensions: exprExt });
+      ribbon.update({ onSave: options.onSave, enableCharts: options.enableCharts });
+      leftPanel.update({ expressionExtensions: exprExt, enableCharts: options.enableCharts });
       propertyPanel.update({ expressionExtensions: exprExt });
       canvasFrame.update({
         subreports: options.subreports,
+        enableCharts: options.enableCharts,
         expressionExtensions: exprExt,
         expressionVariables: options.expressionVariables,
         expressionFunctions: options.expressionFunctions,

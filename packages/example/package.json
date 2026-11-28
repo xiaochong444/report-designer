@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@report-designer/chart": "workspace:*",
     "@report-designer/core": "workspace:*",
     "@report-designer/designer": "workspace:*",
     "@report-designer/react": "workspace:*",

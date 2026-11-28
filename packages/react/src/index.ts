@@ -14,6 +14,10 @@ export {
   printReport,
   downloadPDF,
   ensureViewerStyles,
+  registerChartRenderer,
+  unregisterChartRenderer,
+  getChartRenderer,
+  hasChartRenderer,
 } from '@report-designer/viewer';
 export type {
   ViewerInstance,
@@ -22,6 +26,9 @@ export type {
   ViewerStateSnapshot,
   PdfExportOptions,
   PrintReportOptions,
+  ChartRendererAdapter,
+  MountedChartHandle,
+  ChartSize,
 } from '@report-designer/viewer';
 
 export {

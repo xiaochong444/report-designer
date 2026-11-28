@@ -41,6 +41,7 @@ Report Designer 是一个**平台无关、框架无关**的纯 JS/TS 报表设�
 | --- | --- | --- |
 | `@report-designer/core` | 纯 TS 模板模型、数据字典、表达式引擎、分页、布局、渲染、事件、图表、表格和共享运行时能力。 | 无 |
 | `@report-designer/viewer` | 纯 JS/TS 预览器（`createViewer`）、DOM 渲染、打印辅助函数、PDF 导出和 Chrome 扩展打印集成。 | `@report-designer/core` |
+| `@report-designer/chart` | **可选**图表渲染插件包（基于 VisActor VChart / VSeed），不需要图表时无需安装，可显著减小打包体积。 | `@report-designer/core`、`@report-designer/viewer` |
 | `@report-designer/designer` | 纯 JS/TS 可视化设计器（`createDesigner`）、原生 UI 外壳、画布、面板、弹窗与响应式状态库。 | `@report-designer/core` |
 | `@report-designer/react` | React 18/19 薄封装包（`<ReportDesigner />`、`<ReportViewer />`、`useReportDesigner`、`useReportViewer`）。 | `react >=18`、`react-dom >=18` |
 | `@report-designer/vue` | Vue 3 薄封装包（`<ReportDesigner />`、`<ReportViewer />`、`useReportDesigner`、`useReportViewer`、`ReportDesignerPlugin`）。 | `vue ^3.3.0` |
@@ -143,6 +144,25 @@ const template = ref<ReportTemplate>(props.initialTemplate);
   <ReportViewer :template="template" :data="data" locale="zh-CN" />
 </template>
 ```
+
+### 可选图表插件包（`@report-designer/chart`）
+
+图表能力依赖第三方库 `@visactor/vchart` 与 `@visactor/vseed`，已拆分至独立的 `@report-designer/chart` 包中。如果你的业务只需要单据/表格而不需要图表，**无需安装该包**即可彻底移除图表依赖体积；需要图表时按需安装并在应用入口引入一行代码即可开启（预览、设计器组件面板、PDF 导出与打印自动生效）：
+
+```bash
+pnpm add @report-designer/chart
+```
+
+```ts
+// 应用入口一行代码自动注册（纯 JS / React / Vue 3 通用）
+import '@report-designer/chart/register';
+
+// 或手动注册与卸载：
+// import { registerVChartRenderer } from '@report-designer/chart';
+// const dispose = registerVChartRenderer();
+```
+
+如需接入其他图表库（如 ECharts），也可以直接通过 `@report-designer/viewer` 导出的 `registerChartRenderer(adapter)` 注册自定义渲染适配器。
 
 ## Chrome 扩展与静默打印
 

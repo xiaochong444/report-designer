@@ -32,6 +32,12 @@ export interface DesignerOptions {
   showClose?: boolean;
   /** Called when the built-in quick access close button is clicked. */
   onClose?: () => void;
+  /**
+   * Controls whether the Chart component appears in the designer palette/insert menus.
+   * Defaults to auto-detection via `hasChartRenderer()` from `@report-designer/viewer`
+   * (enabled automatically when `@report-designer/chart` is registered).
+   */
+  enableCharts?: boolean;
   locale?: DesignerLocale;
   expressionExtensions?: ExpressionCatalogExtensions;
   expressionVariables?: RenderReportOptions['expressionVariables'];
@@ -218,6 +224,7 @@ export function createDesigner(container: HTMLElement, initialOptions: DesignerO
     onSave: options.onSave,
     showClose: options.showClose,
     onClose: options.onClose,
+    enableCharts: options.enableCharts,
   });
 
   container.appendChild(shell.element);
@@ -255,6 +262,7 @@ export function createDesigner(container: HTMLElement, initialOptions: DesignerO
         onSave: options.onSave,
         showClose: options.showClose,
         onClose: options.onClose,
+        enableCharts: options.enableCharts,
       });
 
       if (partial.eventNavigationTarget) {

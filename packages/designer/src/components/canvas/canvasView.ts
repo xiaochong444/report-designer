@@ -1,4 +1,5 @@
 import type { Band, BandType, ComponentType, Page, PanelComponent, ReportComponent, TableComponent } from '@report-designer/core';
+import { hasChartRenderer } from '@report-designer/viewer';
 import type { TableCellSelection } from '../../store/designer-store';
 import { normalizeTable } from '../../table/table-structure';
 import { createDefaultComponent, createFieldExpressionComponent, createTextExpressionComponent } from '../../component-factory';
@@ -186,11 +187,16 @@ function updateTableCellText(table: TableComponent, rowIndex: number, columnInde
 
 export interface CanvasViewInstance {
   readonly element: HTMLDivElement;
+  update: (options: { enableCharts?: boolean }) => void;
   destroy: () => void;
 }
 
-export function createCanvasView(ctx: DesignerContext, options: { className?: string } = {}): CanvasViewInstance {
+export function createCanvasView(
+  ctx: DesignerContext,
+  initialOptions: { className?: string; enableCharts?: boolean } = {},
+): CanvasViewInstance {
   const disposables = new DisposableStore();
+  let options = { ...initialOptions };
   let mode: InteractionMode = { type: 'idle' };
   let selBox: { x: number; y: number; w: number; h: number } | null = null;
   let guides: GuideLine[] = [];
@@ -467,11 +473,14 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
         st.selectBand(null);
         st.selectComponents([comp.id]);
       };
+      const chartsEnabled = options.enableCharts ?? hasChartRenderer();
       const quickCompEntries: ContextMenuEntry[] = [
         { key: 'ins-text', label: lbl('文本框', 'Text'), icon: 'fontSize', onClick: () => insertAtPoint('text') },
         { key: 'ins-table', label: lbl('表格', 'Table'), icon: 'table', onClick: () => insertAtPoint('table') },
         { key: 'ins-image', label: lbl('图片', 'Image'), icon: 'picture', onClick: () => insertAtPoint('image') },
-        { key: 'ins-chart', label: lbl('图表', 'Chart'), icon: 'barChart', onClick: () => insertAtPoint('chart') },
+        ...(chartsEnabled
+          ? [{ key: 'ins-chart', label: lbl('图表', 'Chart'), icon: 'barChart' as DesignerIconName, onClick: () => insertAtPoint('chart') }]
+          : []),
         { key: 'ins-crosstab', label: lbl('交叉透视表', 'Cross-Tab'), icon: 'crosstab', onClick: () => insertAtPoint('crosstab') },
         { key: 'ins-sparkline', label: lbl('迷你图', 'Sparkline'), icon: 'sparkline', onClick: () => insertAtPoint('sparkline') },
         { key: 'ins-gauge', label: lbl('仪表盘', 'Gauge'), icon: 'gauge', onClick: () => insertAtPoint('gauge') },
@@ -2094,6 +2103,9 @@ export function createCanvasView(ctx: DesignerContext, options: { className?: st
 
   return {
     element: root,
+    update(next) {
+      options = { ...options, ...next };
+    },
     destroy() {
       activeRichTextEditor?.destroy();
       activeRichTextModalClose?.();

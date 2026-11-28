@@ -22,6 +22,7 @@ import { createBorderEditor, createPaddingEditor } from './properties/boxStyleEd
 import { createFontEditor } from './properties/fontEditor';
 import { createTextFormatEditor } from './textFormatEditor';
 import { buildChartPropertySections } from './chart/chartPropertyPanels';
+import { resolveChartPanelMessage } from './chart/chart-options';
 import { h, type DesignerContext } from '../ui/dom';
 import {
   createButton,
@@ -1048,10 +1049,13 @@ export function renderComponentPropertyEditor(
     gForm.appendChild(createFormItem(label('轨道色', 'Track Color'), createColorPicker({ ariaLabel: label('轨道色', 'Track Color'), value: g.trackColor ?? '#e2e8f0', onChange: trackColor => updateField('trackColor', trackColor || '#e2e8f0') })));
     sections.push({ key: 'gauge', label: label('仪表盘配置', 'Gauge'), content: gForm });
   } else if (comp.type === 'chart') {
+    const locale = ctx.getLocale();
     const chartT = (key: string) => {
+      const resolved = resolveChartPanelMessage(key, locale);
+      if (resolved !== key) return resolved;
       const msgKey = `propertyEditor.${key}` as any;
-      const resolved = t(msgKey);
-      return resolved === msgKey ? key : resolved;
+      const fallback = t(msgKey);
+      return fallback === msgKey ? key : fallback;
     };
     sections.push(
       ...buildChartPropertySections({

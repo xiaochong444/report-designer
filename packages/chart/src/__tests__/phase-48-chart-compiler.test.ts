@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { RenderChart } from '@report-designer/core';
-import { buildChartDataset } from '../renderers/chart/chart-data';
-import { buildVSeedInput } from '../renderers/chart/chart-vseed';
-import { resolveChartTheme } from '../renderers/chart/chart-theme';
-import { buildVChartSpec } from '../renderers/chart/chart-spec';
-import { getChartTypeCapability } from '../renderers/chart/chart-type-capabilities';
+import { buildChartDataset } from '../chart-data';
+import { buildVSeedInput } from '../chart-vseed';
+import { resolveChartTheme } from '../chart-theme';
+import { buildVChartSpec } from '../chart-spec';
+import { getChartTypeCapability } from '../chart-type-capabilities';
 
 function chart(overrides: Partial<RenderChart> = {}): RenderChart {
   return {

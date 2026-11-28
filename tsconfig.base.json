@@ -18,6 +18,8 @@
     "baseUrl": ".",
     "paths": {
       "@report-designer/core": ["packages/core/src"],
+      "@report-designer/chart": ["packages/chart/src"],
+      "@report-designer/chart/register": ["packages/chart/src/register.ts"],
       "@report-designer/designer": ["packages/designer/src"],
       "@report-designer/viewer": ["packages/viewer/src"],
       "@report-designer/react": ["packages/react/src"],

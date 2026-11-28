@@ -10,8 +10,8 @@ import {
   applyInlineStyle,
   MM_TO_PX,
   renderComponentToDom,
-  type MountedChartRecord,
 } from './renderComponent';
+import { onChartRendererChange, type MountedChartHandle } from '../chart-registry';
 import { printableBorderWidthPx } from '../border-width';
 
 export interface RenderDocumentViewOptions {
@@ -41,7 +41,7 @@ export function renderDocumentToDom(
   options: { zoom?: number; ownerDocument?: Document } = {},
 ): RenderedDocumentDom {
   const ownerDocument = options.ownerDocument ?? document;
-  const charts = new Map<string, MountedChartRecord>();
+  const charts = new Map<string, MountedChartHandle>();
   const pageElements = new Map<number, HTMLDivElement>();
   const root = ownerDocument.createElement('div');
   root.setAttribute('data-testid', 'render-document');
@@ -76,7 +76,7 @@ export function createRenderDocumentView(
   let state: RenderDocumentViewOptions = { ...initialOptions, ownerDocument };
   let previousPage: number | undefined = initialOptions.currentPage;
   const pageElements = new Map<number, HTMLDivElement>();
-  let charts = new Map<string, MountedChartRecord>();
+  let charts = new Map<string, MountedChartHandle>();
 
   const root = ownerDocument.createElement('div');
   root.setAttribute('data-testid', 'render-document');
@@ -88,16 +88,28 @@ export function createRenderDocumentView(
   });
   container.appendChild(root);
 
-  const render = () => {
-    const nextCharts = new Map<string, MountedChartRecord>();
+  const render = (reuseMountedCharts = true) => {
+    const nextCharts = new Map<string, MountedChartHandle>();
     pageElements.clear();
-    populateDocumentRoot(root, state.document, state.zoom, ownerDocument, pageElements, charts, nextCharts);
-    // Destroy any chart instances that were removed in the new document
+    populateDocumentRoot(
+      root,
+      state.document,
+      state.zoom,
+      ownerDocument,
+      pageElements,
+      reuseMountedCharts ? charts : undefined,
+      nextCharts,
+    );
+    // Destroy any chart instances that were removed or replaced in the new document
     for (const staleChart of charts.values()) {
       staleChart.destroy();
     }
     charts = nextCharts;
   };
+
+  const unsubscribeChartRenderer = onChartRendererChange(() => {
+    render(false);
+  });
 
   const scrollToPage = (pageNumber: number) => {
     const pageNode = pageElements.get(pageNumber);
@@ -133,6 +145,7 @@ export function createRenderDocumentView(
     scrollToPage,
     getPageElement: (pageNumber: number) => pageElements.get(pageNumber),
     destroy() {
+      unsubscribeChartRenderer();
       for (const chart of charts.values()) {
         chart.destroy();
       }
@@ -149,8 +162,8 @@ function populateDocumentRoot(
   zoom: number,
   ownerDocument: Document,
   pageElements: Map<number, HTMLDivElement>,
-  previousCharts: Map<string, MountedChartRecord> | undefined,
-  activeCharts: Map<string, MountedChartRecord>,
+  previousCharts: Map<string, MountedChartHandle> | undefined,
+  activeCharts: Map<string, MountedChartHandle>,
 ): void {
   root.textContent = '';
 
@@ -173,8 +186,8 @@ function renderPageElement(
   page: RenderPage,
   zoom: number,
   ownerDocument: Document,
-  previousCharts: Map<string, MountedChartRecord> | undefined,
-  activeCharts: Map<string, MountedChartRecord>,
+  previousCharts: Map<string, MountedChartHandle> | undefined,
+  activeCharts: Map<string, MountedChartHandle>,
 ): HTMLDivElement {
   const scale = zoom / 100;
   const pageEl = ownerDocument.createElement('div');

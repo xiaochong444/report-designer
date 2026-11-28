@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDefaultTemplate, type TableComponent, type TextComponent } from '@report-designer/core';
+import { registerChartRenderer, unregisterChartRenderer } from '@report-designer/viewer';
 import { createDesigner } from '../designer';
 
 describe('Stimulsoft-inspired systematic designer upgrades', () => {
@@ -316,6 +317,38 @@ describe('Stimulsoft-inspired systematic designer upgrades', () => {
     expect(pageMenu!.textContent).toContain('在此处插入组件');
     expect(pageMenu!.textContent).toContain('页面设置...');
     pageMenu!.remove();
+
+    designer.destroy();
+  });
+
+  it('auto-hides chart entry in palette when chart plugin is unregistered and shows it reactively on registration', () => {
+    unregisterChartRenderer();
+    const designer = mountTestDesigner();
+    const paletteTab = Array.from(designer.element.querySelectorAll('[role="tab"]'))
+      .find(el => el.textContent?.includes('组件')) as HTMLButtonElement | undefined;
+    expect(paletteTab).toBeDefined();
+    paletteTab!.click();
+
+    // Without @report-designer/chart registered, chart tool is hidden by default
+    expect(designer.element.querySelector('[data-testid="palette-item-chart"]')).toBeNull();
+
+    // Registering a chart renderer reactively enables the chart palette item
+    const dispose = registerChartRenderer({
+      name: 'test-chart-plugin',
+      mountChart: (_chart, opts) => ({
+        container: opts.ownerDocument.createElement('div'),
+        update: () => undefined,
+        destroy: () => undefined,
+      }),
+    });
+    expect(designer.element.querySelector('[data-testid="palette-item-chart"]')).not.toBeNull();
+
+    // Unregistering hides it again unless explicitly overridden via enableCharts: true
+    dispose();
+    expect(designer.element.querySelector('[data-testid="palette-item-chart"]')).toBeNull();
+
+    designer.update({ enableCharts: true });
+    expect(designer.element.querySelector('[data-testid="palette-item-chart"]')).not.toBeNull();
 
     designer.destroy();
   });

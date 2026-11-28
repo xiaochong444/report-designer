@@ -7,9 +7,6 @@ export default defineConfig({
       '@report-designer/core': path.resolve(__dirname, '../core/src'),
       '@report-designer/viewer': path.resolve(__dirname, '../viewer/src'),
       '@report-designer/designer': path.resolve(__dirname, '../designer/src'),
-      '@visactor/vchart': path.resolve(__dirname, '../designer/src/__tests__/stubs/vchart.ts'),
-      '@visactor/vdataset': path.resolve(__dirname, '../designer/src/__tests__/stubs/vdataset.ts'),
-      '@visactor/vseed': path.resolve(__dirname, '../designer/src/__tests__/stubs/vseed.ts'),
     },
   },
   test: {

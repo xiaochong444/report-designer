@@ -1,4 +1,5 @@
 import type { CalculatedColumn, ComponentType, DataRelation, ReportParameter, ReportVariable } from '@report-designer/core';
+import { hasChartRenderer, onChartRendererChange } from '@report-designer/viewer';
 import type { DesignerMessageKey } from '../i18n';
 import { getBandDisplayName, getComponentNamePrefix } from '../report-structure';
 import { createDefaultComponent, createFieldExpressionComponent, createTextExpressionComponent } from '../component-factory';
@@ -29,6 +30,7 @@ export type LeftPanelTabKey = 'palette' | 'data' | 'tree';
 
 export interface LeftPanelOptions {
   activeTab?: LeftPanelTabKey;
+  enableCharts?: boolean;
   expressionExtensions?: ExpressionCatalogExtensions;
   onActiveTabChange?: (key: LeftPanelTabKey) => void;
 }
@@ -210,10 +212,14 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
 
     const renderPaletteGroups = () => {
       groupsHost.textContent = '';
+      const chartsEnabled = options.enableCharts ?? hasChartRenderer();
+      const availableTypes = chartsEnabled
+        ? COMPONENT_TYPES
+        : COMPONENT_TYPES.filter(item => item.type !== 'chart');
       const q = paletteQuery.trim().toLowerCase();
       const filtered = q
-        ? COMPONENT_TYPES.filter(item => t(item.labelKey as DesignerMessageKey).toLowerCase().includes(q) || item.type.includes(q))
-        : COMPONENT_TYPES;
+        ? availableTypes.filter(item => t(item.labelKey as DesignerMessageKey).toLowerCase().includes(q) || item.type.includes(q))
+        : availableTypes;
 
       for (const group of COMPONENT_GROUPS) {
         const items = filtered.filter(item => group.types.includes(item.type));
@@ -1142,6 +1148,7 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
 
   disposables.add(ctx.store.subscribe(() => renderTabsAndBody(false)));
   disposables.add(ctx.onLocaleChange(() => renderTabsAndBody(true)));
+  disposables.add(onChartRendererChange(() => renderTabsAndBody(true)));
   renderTabsAndBody(true);
 
   return {

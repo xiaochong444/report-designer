@@ -1,6 +1,6 @@
 import { buildReportFontCss, DEFAULT_REPORT_FONT_FAMILY, sanitizeRichHtml, type PageBorder, type PageWatermark, type RenderBarcode, type RenderChart, type RenderCheckbox, type RenderComponentBox, type RenderCrossTab, type RenderDocument, type RenderGauge, type RenderLine, type RenderQRCode, type RenderSparkline, type RenderTableCell } from '@report-designer/core';
 import { buildGaugeSvgMarkup, buildSparklineSvgMarkup } from '../renderers/visual-widgets';
-import { resolveChartSnapshots } from '../renderers/chart/chart-snapshot';
+import { resolveChartSnapshots } from '../renderers/chart-registry';
 import { printableBorderWidthMm } from '../renderers/border-width';
 import { renderDocumentToDom, type RenderedDocumentDom } from '../renderers/dom/renderDocumentView';
 import { tableCellBackgroundColor, tablePrintBorderDeclarations } from '../renderers/table-style';

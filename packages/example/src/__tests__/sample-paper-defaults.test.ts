@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderReport } from '@report-designer/core';
-import { buildVChartSpec } from '../../../viewer/src/renderers/chart/chart-spec';
+import { buildVChartSpec } from '@report-designer/chart';
 import { expressionFunctions } from '../expression-extensions';
 import { sampleGroups, sampleReports } from '../templates';
 import { commonTextStyles, template } from '../templates/common';

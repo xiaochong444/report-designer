@@ -7,6 +7,7 @@ import { createCanvasView, type CanvasViewInstance } from './canvasView';
 
 export interface DesignerCanvasFrameOptions {
   subreports?: Record<string, ReportTemplate>;
+  enableCharts?: boolean;
   expressionExtensions?: ExpressionCatalogExtensions;
   expressionVariables?: RenderReportOptions['expressionVariables'];
   expressionFunctions?: RenderReportOptions['expressionFunctions'];
@@ -168,7 +169,7 @@ export function createDesignerCanvasFrame(
         pageTabsEl = h('div', { className: 'rd-page-tabs', attrs: { 'data-testid': 'designer-page-tabs' } });
         main.appendChild(workspace);
         main.appendChild(pageTabsEl);
-        canvasInstance = createCanvasView(ctx);
+        canvasInstance = createCanvasView(ctx, { enableCharts: options.enableCharts });
         workspace.appendChild(canvasInstance.element);
         renderPageTabs();
       }
@@ -197,6 +198,7 @@ export function createDesignerCanvasFrame(
     element: main,
     update(next) {
       options = { ...options, ...next };
+      canvasInstance?.update({ enableCharts: options.enableCharts });
       sync();
     },
     destroy() {

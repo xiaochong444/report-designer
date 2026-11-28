@@ -11,6 +11,7 @@ import {
   type ReportComponent,
   type TextComponent,
 } from '@report-designer/core';
+import { hasChartRenderer, onChartRendererChange } from '@report-designer/viewer';
 import type { DesignerMessageKey } from '../../i18n';
 import { isTextStylePropertyLocked } from '../../text-style-application';
 import { BAND_COLORS, BAND_DESCRIPTION_KEYS, BAND_GLYPH_KEYS, BAND_LABEL_KEYS, SUPPORTED_INSERT_BAND_TYPES } from '../../band-metadata';
@@ -63,6 +64,7 @@ function componentIconName(type: ComponentType): DesignerIconName {
 
 export interface DesignerRibbonOptions {
   onSave?: DesignerSaveHandler;
+  enableCharts?: boolean;
 }
 
 export interface DesignerRibbonInstance {
@@ -493,10 +495,14 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
           ),
         ),
       );
+      const chartsEnabled = options.enableCharts ?? hasChartRenderer();
+      const insertTypes = chartsEnabled
+        ? COMPONENT_TYPES
+        : COMPONENT_TYPES.filter(item => item.type !== 'chart');
       contentBar.appendChild(
         ribbonGroup(
           t('ribbon.components'),
-          ...COMPONENT_TYPES.map(item => ribbonBtn(t(item.labelKey), componentIconName(item.type), () => addComponentType(item.type), {
+          ...insertTypes.map(item => ribbonBtn(t(item.labelKey), componentIconName(item.type), () => addComponentType(item.type), {
             variant: state.pendingComponentType === item.type ? 'primary' : 'default',
           })),
         ),
@@ -747,6 +753,7 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
 
   disposables.add(ctx.store.subscribe(render));
   disposables.add(ctx.onLocaleChange(render));
+  disposables.add(onChartRendererChange(render));
   render();
 
   return {

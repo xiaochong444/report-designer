@@ -1,13 +1,16 @@
 /* @vitest-environment jsdom */
 import { screen, waitFor } from '@testing-library/dom';
 import '@testing-library/jest-dom/vitest';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RenderChart, RenderDocument } from '@report-designer/core';
-import { buildVChartSpec } from '../renderers/chart/chart-spec';
-import { buildPrintHtml } from '../print/print-frame';
-import { exportRenderDocumentToPDF } from '../export/pdf/export-render-document';
-import { makeRenderDocument } from './phase-4-helpers';
-import { mountDocumentViewForTest } from './dom-test-helpers';
+import {
+  buildPrintHtml,
+  createRenderDocumentView,
+  exportRenderDocumentToPDF,
+  hasChartRenderer,
+} from '@report-designer/viewer';
+import { buildVChartSpec } from '../chart-spec';
+import { registerVChartRenderer, unregisterVChartRenderer } from '../vchart-adapter';
 
 const vchartMockState = vi.hoisted(() => ({
   construct: vi.fn(),
@@ -56,6 +59,34 @@ vi.mock('@visactor/vchart', () => ({
   },
 }));
 
+function makeBaseDoc(): RenderDocument {
+  return {
+    id: 'doc-1',
+    name: 'Test Report',
+    pages: [
+      {
+        id: 'page-1',
+        pageNumber: 1,
+        width: 210,
+        height: 297,
+        orientation: 'portrait',
+        items: [
+          {
+            id: 'band-1',
+            bandType: 'data',
+            x: 10,
+            y: 10,
+            width: 190,
+            height: 120,
+            components: [],
+          },
+        ],
+      },
+    ],
+    totalPages: 1,
+  };
+}
+
 function chart(overrides: Partial<RenderChart> = {}): RenderChart {
   return {
     id: 'chart-1',
@@ -94,21 +125,40 @@ function chart(overrides: Partial<RenderChart> = {}): RenderChart {
 }
 
 function documentWithChart(component = chart()): RenderDocument {
-  const doc = makeRenderDocument();
+  const doc = makeBaseDoc();
   doc.pages[0].items[0].components.push(component);
   return doc;
 }
 
-describe('phase 41 chart rendering viewer', () => {
+describe('@report-designer/chart VChart renderer plugin', () => {
+  const containers: HTMLElement[] = [];
+
   beforeEach(() => {
     vchartMockState.construct.mockClear();
     vchartMockState.renderAsync.mockClear();
     vchartMockState.updateSpec.mockClear();
     vchartMockState.release.mockClear();
     vchartMockState.detachDomOnUpdate = false;
+    registerVChartRenderer();
   });
 
+  afterEach(() => {
+    while (containers.length > 0) {
+      containers.pop()?.remove();
+    }
+    unregisterVChartRenderer();
+  });
+
+  function mountView(doc: RenderDocument) {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    containers.push(host);
+    const instance = createRenderDocumentView(host, { document: doc, zoom: 100 });
+    return { host, instance };
+  }
+
   it('builds VChart specs using VSeed pipeline for various chart types', () => {
+    expect(hasChartRenderer()).toBe(true);
     const columnSpec = buildVChartSpec(chart());
     expect(columnSpec).toBeDefined();
     expect(columnSpec.type).toBeDefined();
@@ -141,13 +191,14 @@ describe('phase 41 chart rendering viewer', () => {
     expect((spec as any).color?.range).toEqual(['#ff0000', '#00ff00']);
   });
 
-  it('renders charts through the DOM preview renderer', async () => {
-    mountDocumentViewForTest({ document: documentWithChart(), zoom: 100 });
+  it('renders charts through the viewer DOM renderer when registered', async () => {
+    const { instance } = mountView(documentWithChart());
 
     expect(screen.getByTestId('render-component-chart')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId('render-component-chart-vchart')).toHaveAttribute('data-chart-type', 'bar');
     });
+    instance.destroy();
   });
 
   it('updates the mounted chart spec without clearing VChart-owned DOM nodes', async () => {
@@ -155,7 +206,7 @@ describe('phase 41 chart rendering viewer', () => {
     const updatedDocument = documentWithChart(chart({
       theme: { baseTheme: 'light', palettePresetId: 'soft' },
     }));
-    const { instance } = mountDocumentViewForTest({ document: initialDocument, zoom: 100 });
+    const { instance } = mountView(initialDocument);
     await waitFor(() => expect(vchartMockState.construct).toHaveBeenCalledTimes(1));
 
     instance.update({ document: updatedDocument, zoom: 100 });
@@ -163,6 +214,7 @@ describe('phase 41 chart rendering viewer', () => {
     await waitFor(() => expect(vchartMockState.updateSpec).toHaveBeenCalledTimes(1));
     expect(vchartMockState.construct).toHaveBeenCalledTimes(1);
     expect(vchartMockState.release).not.toHaveBeenCalled();
+    instance.destroy();
   });
 
   it('safely unmounts even if VChart detached its own DOM nodes during update', async () => {
@@ -170,8 +222,8 @@ describe('phase 41 chart rendering viewer', () => {
     const updatedDocument = documentWithChart(chart({
       theme: { baseTheme: 'dark', palettePresetId: 'soft' },
     }));
-    const emptyDocument = makeRenderDocument();
-    const { instance } = mountDocumentViewForTest({ document: initialDocument, zoom: 100 });
+    const emptyDocument = makeBaseDoc();
+    const { instance } = mountView(initialDocument);
     await waitFor(() => expect(vchartMockState.construct).toHaveBeenCalledTimes(1));
 
     vchartMockState.detachDomOnUpdate = true;
@@ -179,9 +231,10 @@ describe('phase 41 chart rendering viewer', () => {
 
     await waitFor(() => expect(vchartMockState.updateSpec).toHaveBeenCalledTimes(1));
     expect(() => instance.update({ document: emptyDocument, zoom: 100 })).not.toThrow();
+    instance.destroy();
   });
 
-  it('prints chart snapshots as static images and falls back to a visible placeholder', () => {
+  it('prints chart snapshots as static images and exports PDF cleanly', async () => {
     const dataUrl = 'data:image/png;base64,iVBORw0KGgo=';
     const imageHtml = buildPrintHtml(documentWithChart(chart({ imageDataUrl: dataUrl })));
     expect(imageHtml).toContain('rd-print-chart');
@@ -189,9 +242,7 @@ describe('phase 41 chart rendering viewer', () => {
 
     const placeholderHtml = buildPrintHtml(documentWithChart(chart({ data: [], rawData: [] })));
     expect(placeholderHtml).toContain('No chart data');
-  });
 
-  it('does not drop chart components during PDF export', async () => {
     await expect(exportRenderDocumentToPDF(documentWithChart(chart({ data: [], rawData: [] })))).resolves.toBeInstanceOf(Uint8Array);
   });
 });

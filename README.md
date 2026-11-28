@@ -41,6 +41,7 @@ Report Designer is a good fit when your application needs editable, printable bu
 | --- | --- | --- |
 | `@report-designer/core` | Pure TypeScript template model, data dictionary, expression engine, pagination, layout, rendering, events, charts, tables, and shared runtime logic. | None |
 | `@report-designer/viewer` | Pure JS/TS report previewer (`createViewer`), DOM renderer, print helpers, PDF export, and Chrome extension print integration. | `@report-designer/core` |
+| `@report-designer/chart` | **Optional** VisActor VChart/VSeed chart rendering & snapshot plugin. Omit this package when charts are not needed to keep bundles lean. | `@report-designer/core`, `@report-designer/viewer` |
 | `@report-designer/designer` | Pure JS/TS visual designer (`createDesigner`), native UI shell, canvas, panels, dialogs, and reactive store. | `@report-designer/core` |
 | `@report-designer/react` | Thin React 18/19 wrapper (`<ReportDesigner />`, `<ReportViewer />`, `useReportDesigner`, `useReportViewer`). | `react >=18`, `react-dom >=18` |
 | `@report-designer/vue` | Thin Vue 3 wrapper (`<ReportDesigner />`, `<ReportViewer />`, `useReportDesigner`, `useReportViewer`, `ReportDesignerPlugin`). | `vue ^3.3.0` |
@@ -143,6 +144,25 @@ const template = ref<ReportTemplate>(props.initialTemplate);
   <ReportViewer :template="template" :data="data" locale="en-US" />
 </template>
 ```
+
+### Optional Charts (`@report-designer/chart`)
+
+Charts rely on third-party VisActor VChart/VSeed libraries and are packaged separately so apps without charts ship zero chart library bytes. Install and register `@report-designer/chart` only when you need charts:
+
+```bash
+pnpm add @report-designer/chart
+```
+
+```ts
+// One-line auto-registration at app startup (Vanilla JS, React, or Vue 3)
+import '@report-designer/chart/register';
+
+// Or explicit registration / disposal:
+// import { registerVChartRenderer } from '@report-designer/chart';
+// const dispose = registerVChartRenderer();
+```
+
+You can also plug in your own chart engine via `registerChartRenderer(adapter)` exported from `@report-designer/viewer`.
 
 ## Chrome Extension and Silent Printing
 

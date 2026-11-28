@@ -16,6 +16,72 @@ export { isBarLike, isLineLike, isPieLike };
 
 export type ChartPanelT = (key: any, values?: Record<string, string | number>) => string;
 
+const CHART_PANEL_MESSAGES: Record<string, [zh: string, en: string]> = {
+  bold: ['加粗', 'Bold'],
+  italic: ['斜体', 'Italic'],
+  underline: ['下划线', 'Underline'],
+  strike: ['删除线', 'Strikethrough'],
+  top: ['顶部', 'Top'],
+  right: ['右侧', 'Right'],
+  bottom: ['底部', 'Bottom'],
+  left: ['左侧', 'Left'],
+  chartType: ['图表类型', 'Chart type'],
+  chartTitle: ['图表标题', 'Chart title'],
+  chartSubtitle: ['副标题', 'Subtitle'],
+  chartEmptyMessage: ['空数据提示', 'Empty message'],
+  chartDataSource: ['数据源', 'Data source'],
+  chooseDataSource: ['选择数据源', 'Choose data source'],
+  chartCategoryField: ['分类字段', 'Category field'],
+  chartXField: ['X 轴字段', 'X field'],
+  chartYField: ['Y 轴字段', 'Y field'],
+  chartSeriesField: ['系列字段', 'Series field'],
+  chartValueField: ['数值字段', 'Value field'],
+  chartAggregate: ['聚合方式', 'Aggregation'],
+  chartThemeLight: ['浅色主题', 'Light'],
+  chartThemeDark: ['深色主题', 'Dark'],
+  chartAxisLabelRotation: ['标签旋转角度', 'Label rotation'],
+  chartLabelType: ['标签位置', 'Label position'],
+  chartCornerRadius: ['柱体圆角', 'Corner radius'],
+  chartFillOpacity: ['填充透明度', 'Fill opacity'],
+  chartShowPoint: ['显示数据点', 'Show points'],
+  chartInnerRadius: ['内环半径', 'Inner radius'],
+  chartPointSize: ['散点大小', 'Point size'],
+  chartTypeColumn: ['柱状图', 'Column'],
+  chartTypeColumnParallel: ['分组柱状图', 'Grouped Column'],
+  chartTypeColumnPercent: ['百分比柱状图', '100% Stacked Column'],
+  chartTypeBar: ['条形图', 'Bar'],
+  chartTypeBarParallel: ['分组条形图', 'Grouped Bar'],
+  chartTypeBarPercent: ['百分比条形图', '100% Stacked Bar'],
+  chartTypeLine: ['折线图', 'Line'],
+  chartTypeArea: ['面积图', 'Area'],
+  chartTypeAreaPercent: ['百分比面积图', '100% Stacked Area'],
+  chartTypePie: ['饼图', 'Pie'],
+  chartTypeDonut: ['环形图', 'Donut'],
+  chartTypeRose: ['玫瑰图', 'Rose'],
+  chartTypeScatter: ['散点图', 'Scatter'],
+  chartTypeRadar: ['雷达图', 'Radar'],
+  chartTypeFunnel: ['漏斗图', 'Funnel'],
+  chartTypeDualAxis: ['双轴图', 'Dual Axis'],
+  chartTypeHeatmap: ['热力图', 'Heatmap'],
+  chartTypeHistogram: ['直方图', 'Histogram'],
+  chartTypeBoxPlot: ['箱线图', 'Box Plot'],
+  chartTypeTreeMap: ['矩形树图', 'Treemap'],
+  chartTypeSunburst: ['旭日图', 'Sunburst'],
+  chartTypeCirclePacking: ['圆形堆积图', 'Circle Packing'],
+  chartAggregateNone: ['不聚合', 'None'],
+  chartAggregateSum: ['求和', 'Sum'],
+  chartAggregateAvg: ['平均值', 'Average'],
+  chartAggregateCount: ['计数', 'Count'],
+  chartAggregateMin: ['最小值', 'Min'],
+  chartAggregateMax: ['最大值', 'Max'],
+};
+
+export function resolveChartPanelMessage(key: string, locale: 'zh-CN' | 'en-US'): string {
+  const pair = CHART_PANEL_MESSAGES[key];
+  if (pair) return locale === 'en-US' ? pair[1] : pair[0];
+  return key;
+}
+
 export const CHART_PALETTE_PRESETS = [
   { id: 'business', label: 'Business', colors: ['#1E40AF', '#0F766E', '#B45309', '#991B1B', '#5B21B6', '#155E75'] },
   { id: 'vivid', label: 'Vivid', colors: ['#5B8FF9', '#5AD8A6', '#F6BD16', '#E8684A', '#6DC8EC', '#9270CA'] },

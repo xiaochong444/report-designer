@@ -3,7 +3,7 @@ import fontkit from '@pdf-lib/fontkit';
 import { DEFAULT_REPORT_FONT_FAMILY, type PageBorder, type PageWatermark, type RenderDocument } from '@report-designer/core';
 import { drawRenderComponent, normalizeFontFamilyKey, type PdfFontSet, type PdfFontVariants } from './pdf-draw-component';
 import { dataUrlToUint8Array, safePdfText } from './pdf-component-rendering';
-import { resolveChartSnapshots } from '../../renderers/chart/chart-snapshot';
+import { resolveChartSnapshots } from '../../renderers/chart-registry';
 import { printableBorderWidthPt } from '../../renderers/border-width';
 
 const MM_TO_PT = 72 / 25.4;
