@@ -235,4 +235,4 @@ pnpm --filter @report-designer/example-vanilla dev
 
 ## 发布状态
 
-项目已完成纯 JS 化与 React/Vue 双框架架构拆分，正准备发布至 npm，首个 `1.0.0` 正式版发布前 API 仍可能继续微调。
+`1.0.0` 正式版已覆盖全部 8 个模块化可发布包（`core`、`viewer`、`designer`、`chart`、`barcode`、`monaco`、`react`、`vue`）。

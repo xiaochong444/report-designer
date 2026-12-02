@@ -1,6 +1,7 @@
 {
   "name": "@report-designer/vue",
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "description": "Vue 3 wrapper components, composables, and plugin for Report Designer",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

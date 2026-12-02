@@ -235,4 +235,4 @@ pnpm --filter @report-designer/example-vanilla dev
 
 ## Release Status
 
-The packages are under active preparation for public npm release (`core`, `viewer`, `designer`, `react`, `vue`), so APIs may still evolve before `1.0.0`.
+Version `1.0.0` publishes all 8 modular packages (`core`, `viewer`, `designer`, `chart`, `barcode`, `monaco`, `react`, `vue`) to npm.
