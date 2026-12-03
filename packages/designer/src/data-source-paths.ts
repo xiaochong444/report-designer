@@ -1,4 +1,5 @@
 import type { DataField, DataSource } from '@report-designer/core';
+import { formatGroupDisplayLabel } from './data-source-fields';
 
 export interface ArrayPathOption {
   value: string;
@@ -11,7 +12,19 @@ export function getRootDataSource(dataSources: DataSource[]): DataSource | undef
 
 export function getRootFields(dataSources: DataSource[]): DataField[] {
   const source = getRootDataSource(dataSources);
-  return source?.schema?.length ? source.schema : source?.fields ?? [];
+  const baseFields = source?.schema?.length ? source.schema : source?.fields ?? [];
+  const calcFields: DataField[] = (dataSources ?? []).flatMap(ds =>
+    (ds.calculatedColumns ?? []).map(col => ({
+      id: col.id,
+      name: col.name,
+      path: col.name,
+      type: col.type ?? 'number',
+      label: col.label ?? col.name,
+    })),
+  );
+  if (calcFields.length === 0) return baseFields;
+  const seen = new Set(baseFields.map(f => f.name));
+  return [...baseFields, ...calcFields.filter(f => !seen.has(f.name))];
 }
 
 export function getFieldsForPath(dataSources: DataSource[], arrayPath?: string): DataField[] {
@@ -23,18 +36,42 @@ export function getFieldsForPath(dataSources: DataSource[], arrayPath?: string):
   const directSource = dataSources.find(source => source.id === normalizedPath);
   if (directSource?.fields?.length || directSource?.schema?.length) {
     const directFields = directSource.schema?.length ? directSource.schema : directSource.fields ?? [];
-    if (directFields.some(field => !field.name.startsWith(`${normalizedPath}.`))) {
-      return directFields;
+    const directCalcs: DataField[] = (directSource.calculatedColumns ?? []).map(col => ({
+      id: col.id,
+      name: col.name,
+      path: col.name,
+      type: col.type ?? 'number',
+      label: col.label ?? col.name,
+    }));
+    const combined = [...directFields, ...directCalcs.filter(c => !directFields.some(f => f.name === c.name))];
+    if (combined.some(field => !field.name.startsWith(`${normalizedPath}.`))) {
+      return combined;
     }
   }
   const prefix = `${normalizedPath}.`;
-  return fields
+  const scopedFields = fields
     .filter(field => field.name.startsWith(prefix))
     .map(field => ({
       ...field,
       name: field.name.slice(prefix.length),
       path: field.path?.startsWith(prefix) ? field.path.slice(prefix.length) : field.path,
     }));
+  const explicitScopedCalcs: DataField[] = (dataSources ?? []).flatMap(ds =>
+    (ds.calculatedColumns ?? [])
+      .filter(col => col.dataSourceId === normalizedPath)
+      .map(col => {
+        const cleanName = col.name.startsWith(prefix) ? col.name.slice(prefix.length) : col.name;
+        return {
+          id: col.id,
+          name: cleanName,
+          path: cleanName,
+          type: col.type ?? 'number',
+          label: col.label ?? cleanName,
+        };
+      }),
+  );
+  const seen = new Set(scopedFields.map(f => f.name));
+  return [...scopedFields, ...explicitScopedCalcs.filter(f => !seen.has(f.name))];
 }
 
 export function createArrayPathOptions(
@@ -66,7 +103,10 @@ export function createArrayPathOptions(
 
   return Array.from(paths)
     .sort((left, right) => left.localeCompare(right))
-    .map(path => ({ value: path, label: path }));
+    .map(path => ({
+      value: path,
+      label: formatGroupDisplayLabel(dataSources, path),
+    }));
 }
 
 function normalizeArrayPath(path?: string): string | undefined {

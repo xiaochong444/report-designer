@@ -245,6 +245,7 @@ function App({ designerStore }: { designerStore?: DesignerStore } = {}) {
             key={selected.key}
             template={designerTemplate}
             data={selected.data}
+            dataDescriptions={selected.dataDescriptions}
             store={designerStore}
             expressionExtensions={expressionExtensions}
             locale={locale}

@@ -32,6 +32,7 @@ export interface ExpressionCompletionItem {
   insertText: string;
   detail?: string;
   documentation?: string;
+  filterText?: string;
   insertTextRules?: number;
 }
 
@@ -47,6 +48,9 @@ export function registerReportExpressionLanguage(monaco: MonacoCompletionConstan
         [/{[^}]*}/, 'variable'],
         [/"([^"\\]|\\.)*$/, 'string.invalid'],
         [/"([^"\\]|\\.)*"/, 'string'],
+        [/'([^'\\]|\\.)*$/, 'string.invalid'],
+        [/'([^'\\]|\\.)*'/, 'string'],
+        [/\b(?:AND|OR|NOT|TRUE|FALSE|NULL)\b/i, 'keyword'],
         [/\b[A-Za-z][A-Za-z0-9_]*(?=\s*\()/, 'keyword'],
         [/[0-9]+(?:\.[0-9]+)?/, 'number'],
         [/[()+\-*/%=<>!]+/, 'operator'],
@@ -63,6 +67,7 @@ export function registerReportExpressionLanguage(monaco: MonacoCompletionConstan
       { open: '{', close: '}' },
       { open: '(', close: ')' },
       { open: '"', close: '"' },
+      { open: "'", close: "'" },
     ],
   });
 }
@@ -83,17 +88,48 @@ export function buildExpressionCompletions(
     insertText: item.insertText,
     insertTextRules: constants.CompletionItemInsertTextRule.InsertAsSnippet,
   }));
-  const fieldCompletions = template.dataSources.flatMap(source =>
-    (source.schema ?? source.fields ?? []).map(field => {
+  const fieldCompletions = (template.dataSources ?? []).flatMap(source => [
+    ...(source.schema ?? source.fields ?? []).map(field => {
       const insertText = formatDataFieldExpression(source.id, field.name);
+      const displayPath = formatDataFieldLabel(source.id, field.name);
+      const docLines = [
+        ...(field.label && field.label !== field.name ? [field.label] : []),
+        ...(field.description ? [field.description] : []),
+      ];
       return {
-        label: formatDataFieldLabel(source.id, field.name),
+        label: displayPath,
         kind: constants.CompletionItemKind.Field,
         detail: field.label || field.name,
+        ...(docLines.length > 0 ? { documentation: `${docLines.join('\n')}\n${insertText} (${field.type})` } : {}),
+        filterText: `${displayPath} ${field.label ?? ''} ${field.description ?? ''}`.trim(),
         insertText,
       };
     }),
-  );
+    ...(source.calculatedColumns ?? []).map(calc => {
+      const targetName = calc.dataSourceId && !calc.name.startsWith(`${calc.dataSourceId}.`)
+        ? `${calc.dataSourceId}.${calc.name}`
+        : calc.name;
+      const insertText = formatDataFieldExpression(source.id, targetName);
+      return {
+        label: calc.label || targetName,
+        kind: constants.CompletionItemKind.Field,
+        detail: `= ${calc.expression}`,
+        insertText,
+      };
+    }),
+  ]);
+  const parameterCompletions = (template.parameters ?? []).map(param => ({
+    label: `{Parameters.${param.name}}`,
+    kind: constants.CompletionItemKind.Variable,
+    detail: param.label || param.name,
+    insertText: `{Parameters.${param.name}}`,
+  }));
+  const variableCompletions = (template.variables ?? []).map(v => ({
+    label: `{${v.name}}`,
+    kind: constants.CompletionItemKind.Variable,
+    detail: v.description || v.expression || v.name,
+    insertText: `{${v.name}}`,
+  }));
   const systemVariables = catalog.variables.map(variable => ({
     label: variable.name,
     kind: constants.CompletionItemKind.Variable,
@@ -109,7 +145,14 @@ export function buildExpressionCompletions(
     insertTextRules: constants.CompletionItemInsertTextRule.InsertAsSnippet,
   }));
 
-  return [...functionCompletions, ...fieldCompletions, ...systemVariables, ...formatSnippets];
+  return [
+    ...functionCompletions,
+    ...fieldCompletions,
+    ...parameterCompletions,
+    ...variableCompletions,
+    ...systemVariables,
+    ...formatSnippets,
+  ];
 }
 
 function getCompletionConstants(monaco: MonacoCompletionConstants): Required<Pick<MonacoCompletionConstants, 'CompletionItemKind' | 'CompletionItemInsertTextRule'>> {

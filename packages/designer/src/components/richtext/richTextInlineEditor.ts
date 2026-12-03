@@ -1,16 +1,18 @@
 import type { ReportFont, RichTextDocument } from '@report-designer/core';
 import { getReportFontOptions, sanitizeRichHtml } from '@report-designer/core';
 import type { DesignerI18n } from '../../i18n';
-import { h } from '../../ui/dom';
+import { h, type DesignerContext } from '../../ui/dom';
 import { createButton, createColorPicker, createNumberInput, createSelect } from '../../ui/controls';
 import type { DesignerIconName } from '../../ui/icons';
+import { openExpressionFieldPicker } from '../expression/expressionFieldControl';
 
 export interface RichTextInlineEditorOptions {
+  ctx?: DesignerContext;
   html: string;
   document?: RichTextDocument;
   fonts?: ReportFont[];
   i18n: DesignerI18n;
-  onSave: (value: { html: string; document: RichTextDocument }) => void;
+  onSave: (value: { html: string; document?: RichTextDocument }) => void;
   onCancel: () => void;
 }
 
@@ -64,11 +66,13 @@ export function createRichTextInlineEditor(options: RichTextInlineEditorOptions)
   const content = richDoc ?? (html || '<p></p>');
   let editor: any = null;
   let destroyed = false;
+  let fallbackTouched = false;
 
   const fallbackEditable = h('div', {
     attrs: { contenteditable: 'true', 'aria-label': t('richText.editor') },
     html: sanitizeRichHtml(html || '<p></p>'),
     style: { outline: 'none', minHeight: 40 },
+    on: { input: () => { fallbackTouched = true; } },
   });
   editorContainer.appendChild(fallbackEditable);
 
@@ -121,7 +125,7 @@ export function createRichTextInlineEditor(options: RichTextInlineEditorOptions)
           Link.configure({ openOnClick: false, autolink: false, linkOnPaste: false }),
           Placeholder.configure({ placeholder: '' }),
         ],
-        content: richDoc ?? (liveFallbackHtml || content),
+        content: fallbackTouched ? (liveFallbackHtml || '<p></p>') : (richDoc ?? (liveFallbackHtml || content)),
         editorProps: {
           attributes: {
             'aria-label': t('richText.editor'),
@@ -172,7 +176,7 @@ export function createRichTextInlineEditor(options: RichTextInlineEditorOptions)
     onChange: size => {
       if (!size) return;
       fontSize = size;
-      run(chain => chain.setFontSize(`${size}px`).run());
+      run(chain => chain.setFontSize(`${size}pt`).run());
     },
   });
 
@@ -196,12 +200,39 @@ export function createRichTextInlineEditor(options: RichTextInlineEditorOptions)
       });
       return;
     }
-    const fallbackHtml = sanitizeRichHtml(editorContainer.innerHTML);
+    const fallbackHtml = sanitizeRichHtml(fallbackEditable.innerHTML);
     onSave({
       html: fallbackHtml,
-      document: { type: 'doc', content: [] },
+      document: fallbackTouched ? undefined : richDoc,
     });
   };
+
+  const insertFieldBtn = options.ctx
+    ? createButton({
+        label: '{x}',
+        title: i18n.locale === 'en-US' ? 'Insert Field / Expression' : '插入动态字段 / 表达式',
+        ariaLabel: i18n.locale === 'en-US' ? 'Insert Field' : '插入字段',
+        onMouseDown: (e) => e.preventDefault(),
+        onClick: () => {
+          openExpressionFieldPicker(insertFieldBtn!, {
+            ctx: options.ctx!,
+            onPick: (snippet) => {
+              if (editor) {
+                editor.chain().focus().insertContent(snippet).run();
+              } else {
+                fallbackTouched = true;
+                fallbackEditable.focus();
+                if (typeof document.execCommand === 'function') {
+                  document.execCommand('insertText', false, snippet);
+                } else {
+                  fallbackEditable.textContent = `${fallbackEditable.textContent ?? ''}${snippet}`;
+                }
+              }
+            },
+          });
+        },
+      })
+    : null;
 
   toolbar.appendChild(fontSelect);
   toolbar.appendChild(fontSizeInput);
@@ -215,6 +246,7 @@ export function createRichTextInlineEditor(options: RichTextInlineEditorOptions)
   toolbar.appendChild(iconBtn(t('richText.alignRight'), 'alignRight', () => run(c => c.setTextAlign('right').run())));
   toolbar.appendChild(iconBtn(t('richText.bulletList'), 'listBullet', () => run(c => c.toggleBulletList().run())));
   toolbar.appendChild(iconBtn(t('richText.orderedList'), 'listOrdered', () => run(c => c.toggleOrderedList().run())));
+  if (insertFieldBtn) toolbar.appendChild(insertFieldBtn);
   toolbar.appendChild(iconBtn(t('richText.clearFormat'), 'clear', () => run(c => c.unsetAllMarks().clearNodes().run())));
   toolbar.appendChild(createButton({ ariaLabel: t('richText.save'), label: t('richText.save'), icon: 'save', variant: 'primary', onClick: save }));
   toolbar.appendChild(createButton({ ariaLabel: t('richText.cancel'), label: t('richText.cancel'), onClick: onCancel }));

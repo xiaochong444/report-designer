@@ -84,6 +84,7 @@ export interface RenderInteraction {
   sortField?: string;
   drillDownPageId?: string;
   drillDownParameters?: Record<string, unknown>;
+  hyperlink?: string;
 }
 
 export interface RenderComponentBase {

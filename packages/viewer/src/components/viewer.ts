@@ -120,6 +120,10 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
     (options.template.parameters ?? []).filter(p => p.requestFromUser);
 
   let parametersOpen = getUserParameters().length > 0;
+  let paramBarSignature = '';
+  let paramBarDirty = false;
+  let scrollSyncRaf: number | null = null;
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
   const computeDocument = (): RenderDocument => renderReport(options.template, options.data, {
     subreports: options.subreports,
@@ -193,9 +197,30 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
   previewScroll.className = 'rd-viewer-preview-scroll';
   previewScroll.setAttribute('data-testid', 'viewer-preview-scroll');
 
+  const noticeBanner = ownerDoc.createElement('div');
+  noticeBanner.className = 'rd-viewer-toast';
+  noticeBanner.setAttribute('data-testid', 'viewer-notice');
+  noticeBanner.hidden = true;
+
   body.append(sidebar, previewScroll);
-  root.append(toolbarHost, paramBar, searchBar, body);
+  root.append(toolbarHost, paramBar, searchBar, body, noticeBanner);
   container.appendChild(root);
+
+  const showViewerNotice = (message: string, variant: 'info' | 'error' = 'info', durationMs = 2600) => {
+    if (noticeTimer) {
+      clearTimeout(noticeTimer);
+      noticeTimer = null;
+    }
+    noticeBanner.textContent = message;
+    noticeBanner.className = `rd-viewer-toast${variant === 'error' ? ' is-error' : ''}`;
+    noticeBanner.hidden = false;
+    if (durationMs > 0) {
+      noticeTimer = setTimeout(() => {
+        noticeBanner.hidden = true;
+        noticeTimer = null;
+      }, durationMs);
+    }
+  };
 
   const clearSearchHighlights = () => {
     for (const el of searchMatches) {
@@ -260,12 +285,26 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
     syncChrome();
   });
 
-  const renderParamBar = () => {
+  const renderParamBar = (forceRebuild = false) => {
     const userParams = getUserParameters();
     const messages = getViewerMessages(options.locale ?? 'en-US');
-    paramBar.hidden = userParams.length === 0 || !parametersOpen;
+    const shouldHide = userParams.length === 0 || !parametersOpen;
+    paramBar.hidden = shouldHide;
+    if (shouldHide) {
+      paramBar.textContent = '';
+      paramBarSignature = '';
+      paramBarDirty = false;
+      return;
+    }
+
+    const nextSig = `${options.template.id}:${options.locale ?? 'en-US'}:${userParams.map(p => p.name).join(',')}`;
+    const hasFocusInside = Boolean(ownerDoc.activeElement && paramBar.contains(ownerDoc.activeElement));
+    if (!forceRebuild && paramBarSignature === nextSig && (hasFocusInside || paramBarDirty) && paramBar.childElementCount > 0) {
+      return;
+    }
+    paramBarSignature = nextSig;
+    paramBarDirty = false;
     paramBar.textContent = '';
-    if (paramBar.hidden) return;
 
     const draft: Record<string, unknown> = { ...runtimeParams };
 
@@ -291,6 +330,7 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
         sel.addEventListener('change', () => {
           const found = p.options!.find(o => String(o.value ?? '') === sel.value);
           draft[p.name] = found ? found.value : sel.value;
+          paramBarDirty = true;
         });
         field.appendChild(sel);
       } else if (p.type === 'boolean') {
@@ -298,7 +338,7 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
         cb.type = 'checkbox';
         cb.checked = Boolean(draft[p.name]);
         cb.setAttribute('aria-label', p.label || p.name);
-        cb.addEventListener('change', () => { draft[p.name] = cb.checked; });
+        cb.addEventListener('change', () => { draft[p.name] = cb.checked; paramBarDirty = true; });
         field.appendChild(cb);
       } else {
         const inp = ownerDoc.createElement('input');
@@ -309,6 +349,7 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
         inp.setAttribute('aria-label', p.label || p.name);
         inp.addEventListener('input', () => {
           draft[p.name] = p.type === 'number' && inp.value !== '' ? Number(inp.value) : inp.value;
+          paramBarDirty = true;
         });
         inp.addEventListener('keydown', (ev) => {
           if (ev.key === 'Enter') applyDraft();
@@ -319,6 +360,7 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
     }
 
     const applyDraft = () => {
+      paramBarDirty = false;
       runtimeParams = { ...draft };
       options.onParametersChange?.({ ...runtimeParams });
       recomputeAndRender();
@@ -339,9 +381,11 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
     resetBtn.className = 'rd-viewer-btn';
     resetBtn.textContent = messages.resetParameters;
     resetBtn.addEventListener('click', () => {
+      paramBarDirty = false;
       runtimeParams = resolveInitialParams(options.template, undefined);
       options.onParametersChange?.({ ...runtimeParams });
       recomputeAndRender();
+      renderParamBar(true);
     });
 
     actions.append(applyBtn, resetBtn);
@@ -420,20 +464,28 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
   const handlePrint = (): Promise<void> => printReport(renderDoc, options.printOptions);
 
   const handleExportPDF = async (filename = 'report.pdf'): Promise<Uint8Array> => {
-    await ensureReportFontsLoaded(options.template.fonts);
-    const pdfDocument = renderReport(options.template, options.data, {
-      subreports: options.subreports,
-      parameters: runtimeParams,
-      expressionVariables: options.expressionVariables,
-      expressionFunctions: options.expressionFunctions,
-      mode: 'pdf',
-    });
-    eventLogsCleared = false;
-    outputEventLogs = pdfDocument.eventLogs ?? [];
-    syncChrome();
-    const pdfBytes = await exportToPDF(pdfDocument, options.pdfOptions);
-    await downloadPDF(pdfBytes, filename);
-    return pdfBytes;
+    const isZh = options.locale === 'zh-CN';
+    showViewerNotice(isZh ? '正在生成 PDF...' : 'Exporting PDF...', 'info', 0);
+    try {
+      await ensureReportFontsLoaded(options.template.fonts);
+      const pdfDocument = renderReport(options.template, options.data, {
+        subreports: options.subreports,
+        parameters: runtimeParams,
+        expressionVariables: options.expressionVariables,
+        expressionFunctions: options.expressionFunctions,
+        mode: 'pdf',
+      });
+      eventLogsCleared = false;
+      outputEventLogs = pdfDocument.eventLogs ?? [];
+      syncChrome();
+      const pdfBytes = await exportToPDF(pdfDocument, options.pdfOptions);
+      await downloadPDF(pdfBytes, filename);
+      showViewerNotice(isZh ? 'PDF 导出完成' : 'PDF exported', 'info', 1800);
+      return pdfBytes;
+    } catch (error) {
+      showViewerNotice(isZh ? `PDF 导出失败：${String(error)}` : `PDF export failed: ${String(error)}`, 'error', 4000);
+      throw error;
+    }
   };
 
   const handleExportExcel = (filename?: string): Uint8Array => {
@@ -450,13 +502,36 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
 
   const handleExportFormat = (format: ViewerExportFormat) => {
     const baseName = options.template.name || 'report';
-    if (format === 'excel') handleExportExcel(`${baseName}.xlsx`);
-    else if (format === 'word') handleExportDocx(`${baseName}.docx`);
-    else if (format === 'html') {
-      void exportToHtmlAsync(renderDoc).then(html => downloadHtml(html, `${baseName}.html`));
-    } else if (format === 'csv') downloadCsv(exportToCsv(renderDoc), `${baseName}.csv`);
-    else if (format === 'svg') {
-      void exportToSvgAsync(renderDoc, currentPage - 1).then(svg => downloadSvg(svg, `${baseName}-p${currentPage}.svg`));
+    const isZh = options.locale === 'zh-CN';
+    try {
+      if (format === 'excel') {
+        handleExportExcel(`${baseName}.xlsx`);
+        showViewerNotice(isZh ? 'Excel 导出完成' : 'Excel exported', 'info', 1800);
+      } else if (format === 'word') {
+        handleExportDocx(`${baseName}.docx`);
+        showViewerNotice(isZh ? 'Word 导出完成' : 'Word exported', 'info', 1800);
+      } else if (format === 'html') {
+        showViewerNotice(isZh ? '正在导出 HTML...' : 'Exporting HTML...', 'info', 0);
+        void exportToHtmlAsync(renderDoc)
+          .then(html => {
+            downloadHtml(html, `${baseName}.html`);
+            showViewerNotice(isZh ? 'HTML 导出完成' : 'HTML exported', 'info', 1800);
+          })
+          .catch(err => showViewerNotice(isZh ? `HTML 导出失败：${String(err)}` : `HTML export failed: ${String(err)}`, 'error', 4000));
+      } else if (format === 'csv') {
+        downloadCsv(exportToCsv(renderDoc), `${baseName}.csv`);
+        showViewerNotice(isZh ? 'CSV 导出完成' : 'CSV exported', 'info', 1800);
+      } else if (format === 'svg') {
+        showViewerNotice(isZh ? '正在导出 SVG...' : 'Exporting SVG...', 'info', 0);
+        void exportToSvgAsync(renderDoc, currentPage - 1)
+          .then(svg => {
+            downloadSvg(svg, `${baseName}-p${currentPage}.svg`);
+            showViewerNotice(isZh ? 'SVG 导出完成' : 'SVG exported', 'info', 1800);
+          })
+          .catch(err => showViewerNotice(isZh ? `SVG 导出失败：${String(err)}` : `SVG export failed: ${String(err)}`, 'error', 4000));
+      }
+    } catch (error) {
+      showViewerNotice(isZh ? `导出失败：${String(error)}` : `Export failed: ${String(error)}`, 'error', 4000);
     }
   };
 
@@ -484,8 +559,85 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
     scrollContainer: previewScroll,
     ownerDocument: ownerDoc,
     interactive: options.interactive !== false,
+    locale: options.locale,
     onDrillDown: (payload) => options.onDrillDown?.(payload),
   });
+
+  // Sync currentPage indicator as user scrolls across pages
+  const syncPageFromScroll = () => {
+    if (renderDoc.pages.length <= 1) return;
+    const containerRect = previewScroll.getBoundingClientRect();
+    const probeY = containerRect.top + containerRect.height * 0.3;
+    const pageEls = previewScroll.querySelectorAll<HTMLElement>('[data-testid="render-document-page"]');
+    let bestPage = currentPage;
+    let bestDist = Number.POSITIVE_INFINITY;
+    pageEls.forEach((el) => {
+      const num = Number(el.getAttribute('data-page-number'));
+      if (!Number.isFinite(num)) return;
+      const r = el.getBoundingClientRect();
+      if (r.top <= probeY && r.bottom >= probeY) {
+        bestPage = num;
+        bestDist = -1;
+        return;
+      }
+      const dist = Math.min(Math.abs(r.top - probeY), Math.abs(r.bottom - probeY));
+      if (bestDist >= 0 && dist < bestDist) {
+        bestDist = dist;
+        bestPage = num;
+      }
+    });
+    if (bestPage !== currentPage) {
+      currentPage = bestPage;
+      syncChrome();
+    }
+  };
+
+  const onPreviewScroll = () => {
+    if (scrollSyncRaf !== null) return;
+    const win = ownerDoc.defaultView ?? (typeof window !== 'undefined' ? window : undefined);
+    if (win && typeof win.requestAnimationFrame === 'function') {
+      scrollSyncRaf = win.requestAnimationFrame(() => {
+        scrollSyncRaf = null;
+        syncPageFromScroll();
+      });
+    } else {
+      syncPageFromScroll();
+    }
+  };
+  previewScroll.addEventListener('scroll', onPreviewScroll, { passive: true });
+
+  // Viewer keyboard shortcuts (Ctrl+F, Ctrl+P, PageUp, PageDown)
+  const onViewerKeyDown = (ev: KeyboardEvent) => {
+    if (!root.isConnected) return;
+    const target = ev.target as HTMLElement | null;
+    const isEditable = Boolean(
+      target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable),
+    );
+    const isCtrl = ev.ctrlKey || ev.metaKey;
+    if (isCtrl && ev.key.toLowerCase() === 'f') {
+      ev.preventDefault();
+      searchOpen = true;
+      syncChrome();
+      searchInput.focus();
+      searchInput.select();
+      return;
+    }
+    if (isCtrl && ev.key.toLowerCase() === 'p') {
+      ev.preventDefault();
+      void handlePrint();
+      return;
+    }
+    if (!isEditable && !isCtrl && !ev.altKey) {
+      if (ev.key === 'PageDown' && currentPage < renderDoc.pages.length) {
+        ev.preventDefault();
+        setPage(currentPage + 1);
+      } else if (ev.key === 'PageUp' && currentPage > 1) {
+        ev.preventDefault();
+        setPage(currentPage - 1);
+      }
+    }
+  };
+  ownerDoc.addEventListener('keydown', onViewerKeyDown);
 
   const toolbar = createViewerToolbar({
     currentPage,
@@ -670,8 +822,10 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
       if (partial.template !== undefined && partial.template.id !== prevTemplateId) {
         runtimeParams = resolveInitialParams(options.template, options.parameters);
         parametersOpen = getUserParameters().length > 0;
+        paramBarDirty = false;
       } else if (partial.parameters !== undefined) {
         runtimeParams = resolveInitialParams(options.template, partial.parameters);
+        paramBarDirty = false;
       }
 
       if (partial.zoom !== undefined) {
@@ -686,8 +840,8 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
         if (options.template.fonts !== prevFonts) {
           watchReportFonts();
         }
-      } else if (partial.zoom !== undefined || partial.currentPage !== undefined || partial.interactive !== undefined) {
-        docView.update({ zoom, currentPage, interactive: options.interactive !== false });
+      } else if (partial.zoom !== undefined || partial.currentPage !== undefined || partial.interactive !== undefined || partial.locale !== undefined) {
+        docView.update({ zoom, currentPage, interactive: options.interactive !== false, locale: options.locale });
         syncChrome();
       } else {
         syncChrome();
@@ -699,7 +853,11 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
     setData(data) {
       this.update({ data });
     },
-    setParameters,
+    setParameters(params) {
+      paramBarDirty = false;
+      setParameters(params);
+      renderParamBar(true);
+    },
     setPage,
     setZoom,
     setLocale(locale) {
@@ -730,6 +888,16 @@ export function createViewer(container: HTMLElement, initialOptions: ViewerOptio
     destroy() {
       destroyed = true;
       fontLoadVersion += 1;
+      if (scrollSyncRaf !== null) {
+        ownerDoc.defaultView?.cancelAnimationFrame(scrollSyncRaf);
+        scrollSyncRaf = null;
+      }
+      if (noticeTimer) {
+        clearTimeout(noticeTimer);
+        noticeTimer = null;
+      }
+      previewScroll.removeEventListener('scroll', onPreviewScroll);
+      ownerDoc.removeEventListener('keydown', onViewerKeyDown);
       docView.destroy();
       toolbar.destroy();
       eventLogPanel.destroy();

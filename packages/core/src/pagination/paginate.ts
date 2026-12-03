@@ -214,29 +214,74 @@ function enrichCalculatedColumns(
   if (!hasCalc) return expandedData;
 
   const nextData: Record<string, Record<string, unknown>[]> = { ...expandedData };
-  for (const ds of template.dataSources ?? []) {
-    if (!ds.calculatedColumns?.length) continue;
-    const rows = nextData[ds.id];
-    if (!rows) continue;
-    nextData[ds.id] = rows.map((row, rowIndex) => {
+  const evaluatedKeys = new Set<string>();
+  const applyCalcToTarget = (
+    targetKey: string,
+    colName: string,
+    expression: string,
+    leafName?: string,
+  ) => {
+    const rows = nextData[targetKey];
+    if (!rows) return;
+    const dedupeKey = `${targetKey}::${colName}`;
+    if (evaluatedKeys.has(dedupeKey)) return;
+    evaluatedKeys.add(dedupeKey);
+    nextData[targetKey] = rows.map((row, rowIndex) => {
       const nextRow: Record<string, unknown> = { ...row };
-      for (const col of ds.calculatedColumns!) {
-        if (!col.name || !col.expression?.trim()) continue;
-        try {
-          nextRow[col.name] = evalExpression(
-            col.expression,
-            (_src, field) => (field in nextRow ? nextRow[field] : variables[field]),
-            rowIndex,
-            { ...variables, row: nextRow },
-            undefined,
-            functions,
-          );
-        } catch {
-          nextRow[col.name] = undefined;
+      try {
+        const val = evalExpression(
+          expression,
+          (src, field) => {
+            if (src && `${src}.${field}` in nextRow) return nextRow[`${src}.${field}`];
+            if (field in nextRow) return nextRow[field];
+            return variables[field];
+          },
+          rowIndex,
+          { ...variables, row: nextRow },
+          undefined,
+          functions,
+        );
+        nextRow[colName] = val;
+        if (leafName && leafName !== colName) {
+          nextRow[leafName] = val;
+        }
+      } catch {
+        nextRow[colName] = undefined;
+        if (leafName && leafName !== colName) {
+          nextRow[leafName] = undefined;
         }
       }
       return nextRow;
     });
+  };
+
+  for (const ds of template.dataSources ?? []) {
+    if (!ds.calculatedColumns?.length) continue;
+    for (const col of ds.calculatedColumns) {
+      if (!col.name || !col.expression?.trim()) continue;
+      const explicitTarget = (col as { dataSourceId?: string }).dataSourceId;
+      if (explicitTarget && nextData[explicitTarget]) {
+        const leaf = col.name.startsWith(`${explicitTarget}.`) ? col.name.slice(explicitTarget.length + 1) : col.name;
+        applyCalcToTarget(explicitTarget, col.name, col.expression, leaf);
+        if (leaf !== col.name) {
+          applyCalcToTarget(explicitTarget, `${explicitTarget}.${leaf}`, col.expression, leaf);
+        }
+        continue;
+      }
+      // Check if col.name has a prefix matching an expanded array source (e.g. "items.lineTotal")
+      const dotIdx = col.name.lastIndexOf('.');
+      if (dotIdx > 0) {
+        const prefix = col.name.slice(0, dotIdx);
+        const leaf = col.name.slice(dotIdx + 1);
+        if (nextData[prefix]) {
+          applyCalcToTarget(prefix, col.name, col.expression, leaf);
+          continue;
+        }
+      }
+      if (nextData[ds.id]) {
+        applyCalcToTarget(ds.id, col.name, col.expression);
+      }
+    }
   }
   return nextData;
 }
@@ -280,10 +325,23 @@ function renderReportInternal(
     resolvedVariables,
     options.expressionFunctions,
   );
+  const now = new Date();
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const todayStr = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+  const nowStr = `${todayStr} ${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+  const defaultSystemVars: Record<string, unknown> = {
+    Today: todayStr,
+    Now: nowStr,
+    ReportName: normalizedTemplate.name ?? '',
+    UserName: '',
+    RowIndex: 0,
+    RowNumber: 1,
+  };
   const effectiveOptions: InternalRenderReportOptions = {
     ...options,
     parameters: resolvedParameters,
     expressionVariables: {
+      ...defaultSystemVars,
       ...resolvedVariables,
       IsFirstPass: true,
       IsSecondPass: false,
@@ -391,6 +449,22 @@ export function paginate(
   let columnFlow: DataBandColumnFlow | undefined;
   let pendingColumnHeaders: BandLogicalItem[] = [];
 
+  const resolveWatermark = (watermark: PageWatermark | undefined): PageWatermark | undefined => {
+    const cloned = clonePageWatermark(watermark);
+    if (!cloned?.text) return cloned;
+    if (!cloned.text.includes('{') && !cloned.text.includes('(')) return cloned;
+    const masked = cloned.text
+      .replaceAll('{PageNumber}', '__RD_WM_PAGE_NUMBER__')
+      .replaceAll('{TotalPages}', '__RD_WM_TOTAL_PAGES__')
+      .replaceAll('{TotalPageCount}', '__RD_WM_TOTAL_PAGE_COUNT__');
+    const resolved = resolveTemplateValue(masked, createEmptyContext(options, rowsByBand), rowsByBand);
+    cloned.text = String(resolved ?? '')
+      .replaceAll('__RD_WM_PAGE_NUMBER__', '{PageNumber}')
+      .replaceAll('__RD_WM_TOTAL_PAGES__', '{TotalPages}')
+      .replaceAll('__RD_WM_TOTAL_PAGE_COUNT__', '{TotalPageCount}');
+    return cloned;
+  };
+
   const newPage = () => {
     currentPage = {
       id: `${templatePage.id}-${pages.length + 1}`,
@@ -399,7 +473,7 @@ export function paginate(
       width: templatePage.width,
       height: templatePage.height,
       backgroundColor: templatePage.backgroundColor,
-      watermark: clonePageWatermark(templatePage.watermark),
+      watermark: resolveWatermark(templatePage.watermark),
       pageBorder: clonePageBorder(templatePage.pageBorder),
       items: [],
     };

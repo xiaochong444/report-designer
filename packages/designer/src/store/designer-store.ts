@@ -8,10 +8,13 @@ import type {
   ComponentEventName,
   ComponentType,
   ConditionalFormat,
+  DataFieldDescriptions,
+  DataGroupMeta,
   DataRelation,
   EventMap,
   EventScript,
   FontConfig,
+  JsonFieldType,
   PageEventName,
   Page,
   ReportComponent,
@@ -24,7 +27,13 @@ import type {
   TableComponent,
   TextComponent,
 } from '@report-designer/core';
-import { createDefaultTemplate, getDefaultTextStyle, isRepeatOnEveryPageBandType, normalizeTemplate } from '@report-designer/core';
+import {
+  applyDataFieldDescriptions,
+  createDefaultTemplate,
+  getDefaultTextStyle,
+  isRepeatOnEveryPageBandType,
+  normalizeTemplate,
+} from '@report-designer/core';
 import { CommandDispatcher, registerCommand } from '@report-designer/core';
 import type { ReportUnit } from '../page-settings';
 import {
@@ -63,6 +72,7 @@ import {
   mergeTableCellRight,
   pasteTableCellStyle,
   setTableCellWidth,
+  setTableColumnWidth,
   setTableStructure,
   splitTableCell,
   normalizeTable,
@@ -153,9 +163,11 @@ export interface DesignerState {
   clipboard: ReportComponent[];
   reportUnit: ReportUnit;
   zoom: number;
+  isDirty: boolean;
 
   // Actions
   loadTemplate: (template: ReportTemplate) => void;
+  markSaved: () => void;
   updateTemplate: (updater: (template: ReportTemplate) => ReportTemplate) => void;
   replaceReportEvents: (events: EventMap<ReportEventName>) => void;
   replacePageEvents: (pageId: string, events: EventMap<PageEventName>) => void;
@@ -195,6 +207,15 @@ export interface DesignerState {
   moveComponent: (pageId: string, bandId: string, componentId: string, x: number, y: number, prevX?: number, prevY?: number) => void;
   moveComponentToBand: (pageId: string, fromBandId: string, toBandId: string, componentId: string, x: number, y: number, prevX?: number, prevY?: number) => void;
   moveComponentSilent: (pageId: string, bandId: string, componentId: string, x: number, y: number) => void;
+  moveComponentsSilent: (pageId: string, moves: Array<{ bandId: string; componentId: string; x: number; y: number }>) => void;
+  moveComponentsBatch: (
+    pageId: string,
+    moves: Array<{ fromBandId: string; toBandId: string; componentId: string; x: number; y: number; prevX: number; prevY: number }>,
+  ) => void;
+  duplicateComponentsAt: (
+    pageId: string,
+    items: Array<{ fromBandId: string; toBandId: string; componentId: string; x: number; y: number }>,
+  ) => string[];
   resizeBand: (pageId: string, bandId: string, newHeight: number, oldHeight?: number) => void;
   resizeBandSilent: (pageId: string, bandId: string, newHeight: number) => void;
 
@@ -228,6 +249,7 @@ export interface DesignerState {
   updateSelectedTableRow: (updates: TableRowUpdate) => void;
   updateSelectedTableCell: (updates: Partial<TableCell>) => void;
   setSelectedTableCellWidth: (row: number, column: number, width: number | undefined) => void;
+  setSelectedTableColumnWidth: (column: number, width: number | undefined) => void;
   applySelectedStyle: (styleId: string | undefined) => void;
   unbindSelectedStyle: () => void;
   createTextStyle: (style?: Partial<ReportStyle> & { name?: string }) => string;
@@ -251,6 +273,7 @@ export interface DesignerState {
   mergeSelectedTableCellRange: () => void;
   splitSelectedTableCell: (row: number, column: number) => void;
   clearSelectedTableCell: (row: number, column: number) => void;
+  clearSelectedTableCellRange: () => void;
   clearSelectedTableCellStyle: (row: number, column: number) => void;
   copySelectedTableCellStyle: (row: number, column: number) => void;
   pasteSelectedTableCellStyle: (row: number, column: number) => void;
@@ -275,6 +298,7 @@ export interface DesignerState {
   setSnapToGrid: (snap: boolean) => void;
   setLiveDataPreview: (enabled: boolean) => void;
   addUserGuide: (orientation: 'horizontal' | 'vertical', positionMm: number) => string;
+  updateUserGuide: (id: string, positionMm: number) => void;
   removeUserGuide: (id: string) => void;
   clearUserGuides: () => void;
   setTableRowHeight: (tableId: string, bandId: string, rowIndex: number, heightMm: number) => void;
@@ -296,6 +320,30 @@ export interface DesignerState {
   deleteRelation: (relationId: string) => void;
   upsertCalculatedColumn: (dataSourceId: string, column: CalculatedColumn) => void;
   deleteCalculatedColumn: (dataSourceId: string, columnId: string) => void;
+  updateDataSourceMeta: (
+    dataSourceId: string,
+    updates: { name?: string; label?: string; description?: string },
+  ) => void;
+  updateDataGroupMeta: (
+    dataSourceId: string,
+    groupPath: string,
+    updates: { label?: string; description?: string },
+  ) => void;
+  updateDataFieldMeta: (
+    dataSourceId: string,
+    fieldName: string,
+    updates: { label?: string; description?: string; type?: JsonFieldType },
+  ) => void;
+  batchUpdateDataSourceDescriptions: (
+    dataSourceId: string,
+    payload: {
+      label?: string;
+      description?: string;
+      groupDescriptions?: Record<string, DataGroupMeta>;
+      fields?: Record<string, { label?: string; description?: string; type?: JsonFieldType }>;
+    },
+  ) => void;
+  applyDataDescriptions: (descriptions: DataFieldDescriptions, overwrite?: boolean) => void;
 
   // Font / text helpers (for toolbar)
   setFontFamily: (family: string) => void;
@@ -431,7 +479,17 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
   const seedTemplate = ensureTemplateComponentNames(
     ensureTemplateBandNames(initialTemplate ? normalizeTemplate(initialTemplate) : createDefaultTemplate()),
   );
-  return createVanillaStore<DesignerState>((set, get) => {
+  return createVanillaStore<DesignerState>((rawSet, get) => {
+  let savedTemplateRef: ReportTemplate = seedTemplate;
+  const set: typeof rawSet = (partial) => {
+    rawSet((state) => {
+      const next = typeof partial === 'function' ? partial(state) : partial;
+      if (next && 'template' in next && next.template !== undefined && !('isDirty' in next)) {
+        return { ...next, isDirty: next.template !== savedTemplateRef };
+      }
+      return next;
+    });
+  };
   const dispatcher = new CommandDispatcher();
   const updateSelectedTableComponents = (updater: (table: TableComponent) => TableComponent) => {
     const { template, currentPageId, selectedComponentIds, dispatcher } = get();
@@ -633,9 +691,12 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
     clipboard: [],
     reportUnit: 'mm',
     zoom: 1,
+    isDirty: false,
 
   loadTemplate: (template) => {
     const normalizedTemplate = ensureTemplateComponentNames(ensureTemplateBandNames(normalizeTemplate(template)));
+    dispatcher.clear();
+    savedTemplateRef = normalizedTemplate;
     set({
       template: normalizedTemplate,
       currentPageId: normalizedTemplate.pages[0]?.id || '',
@@ -652,10 +713,17 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       selectedTableCell: null,
       tableCellStyleClipboard: null,
       pendingEventEditorTarget: null,
+      userGuides: [],
       clipboard: [],
       reportUnit: 'mm',
       zoom: 1,
+      isDirty: false,
     });
+  },
+
+  markSaved: () => {
+    savedTemplateRef = get().template;
+    set({ isDirty: false });
   },
 
   updateTemplate: (updater) => set(state => ({ template: updater(state.template) })),
@@ -920,7 +988,8 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       ? normalizeLocalTextComponentUpdates(comp, updates)
       : updates;
     const sanitizedUpdates = sanitizeComponentUpdates(template, componentId, normalizedUpdates);
-    const changedUpdates = getChangedComponentUpdates(comp, sanitizedUpdates);
+    const compareBase = previous ? ({ ...comp, ...previous } as ReportComponent) : comp;
+    const changedUpdates = getChangedComponentUpdates(compareBase, sanitizedUpdates);
     if (Object.keys(changedUpdates).length === 0) return;
     const prevData = previous || (comp ? { ...comp } : undefined);
     const newTemplate = dispatcher.execute(template, {
@@ -1000,6 +1069,161 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
     set({ template: newTemplate });
   },
 
+  moveComponentsSilent: (pageId, moves) => {
+    if (moves.length === 0) return;
+    const { template } = get();
+    const byBand = new Map<string, Map<string, { x: number; y: number }>>();
+    for (const move of moves) {
+      let map = byBand.get(move.bandId);
+      if (!map) {
+        map = new Map();
+        byBand.set(move.bandId, map);
+      }
+      map.set(move.componentId, { x: move.x, y: move.y });
+    }
+    const newTemplate = {
+      ...template,
+      pages: template.pages.map(p => {
+        if (p.id !== pageId) return p;
+        return {
+          ...p,
+          bands: p.bands.map(b => {
+            const bandMoves = byBand.get(b.id);
+            if (!bandMoves) return b;
+            return {
+              ...b,
+              components: b.components.map(c => {
+                const pos = bandMoves.get(c.id);
+                return pos ? { ...c, x: pos.x, y: pos.y } : c;
+              }),
+            };
+          }),
+        };
+      }),
+    };
+    set({ template: newTemplate });
+  },
+
+  moveComponentsBatch: (pageId, moves) => {
+    if (moves.length === 0) return;
+    if (moves.length === 1) {
+      const m = moves[0];
+      if (m.fromBandId !== m.toBandId) {
+        get().moveComponentToBand(pageId, m.fromBandId, m.toBandId, m.componentId, m.x, m.y, m.prevX, m.prevY);
+      } else {
+        get().moveComponent(pageId, m.fromBandId, m.componentId, m.x, m.y, m.prevX, m.prevY);
+      }
+      return;
+    }
+    const { template, dispatcher } = get();
+    const hasCrossBand = moves.some(m => m.fromBandId !== m.toBandId);
+    if (!hasCrossBand) {
+      const updates: ComponentUpdatePayload[] = moves.map(m => ({
+        pageId,
+        bandId: m.fromBandId,
+        componentId: m.componentId,
+        updates: { x: m.x, y: m.y },
+      }));
+      const previous: ComponentUpdatePayload[] = moves.map(m => ({
+        pageId,
+        bandId: m.fromBandId,
+        componentId: m.componentId,
+        updates: { x: m.prevX, y: m.prevY },
+      }));
+      const nextTemplate = dispatcher.execute(template, {
+        type: UPDATE_COMPONENTS_COMMAND,
+        payload: { pageId, updates, previous },
+        execute: () => template,
+        undo: () => template,
+      });
+      set({ template: nextTemplate });
+      return;
+    }
+    // Cross-band multi-component move: restore prev positions for snapshot base, then apply moves atomically
+    let baseTemplate = template;
+    for (const m of moves) {
+      baseTemplate = applyComponentUpdates(baseTemplate, [{
+        pageId,
+        bandId: m.fromBandId,
+        componentId: m.componentId,
+        updates: { x: m.prevX, y: m.prevY },
+      }]);
+    }
+    let nextTemplate = baseTemplate;
+    for (const m of moves) {
+      if (m.fromBandId !== m.toBandId) {
+        nextTemplate = moveComponentBetweenBandsInTemplate(nextTemplate, {
+          pageId,
+          fromBandId: m.fromBandId,
+          toBandId: m.toBandId,
+          componentId: m.componentId,
+          x: m.x,
+          y: m.y,
+        });
+      } else {
+        nextTemplate = applyComponentUpdates(nextTemplate, [{
+          pageId,
+          bandId: m.fromBandId,
+          componentId: m.componentId,
+          updates: { x: m.x, y: m.y },
+        }]);
+      }
+    }
+    const executed = dispatcher.execute(baseTemplate, {
+      type: TEMPLATE_SNAPSHOT_COMMAND,
+      payload: { previous: baseTemplate, next: nextTemplate },
+      execute: () => nextTemplate,
+      undo: () => baseTemplate,
+    });
+    set({
+      template: executed,
+      selectedComponentIds: moves.map(m => m.componentId),
+      selectedBandId: null,
+      selectedTableRow: null,
+      selectedTableCell: null,
+    });
+  },
+
+  duplicateComponentsAt: (pageId, items) => {
+    if (items.length === 0) return [];
+    const { template } = get();
+    const page = template.pages.find(p => p.id === pageId);
+    if (!page) return [];
+    let nextTemplate = template;
+    const newIds: string[] = [];
+    for (const item of items) {
+      const sourceBand = nextTemplate.pages.find(p => p.id === pageId)?.bands.find(b => b.id === item.fromBandId);
+      const sourceComp = sourceBand?.components.find(c => c.id === item.componentId);
+      if (!sourceComp) continue;
+      const prepared = prepareComponentForInsert(nextTemplate, { ...sourceComp, name: sourceComp.name });
+      const cloned = cloneComponentTreeWithNewIds(prepared);
+      const placed: ReportComponent = { ...cloned, x: item.x, y: item.y };
+      nextTemplate = {
+        ...nextTemplate,
+        pages: nextTemplate.pages.map(p => (
+          p.id !== pageId
+            ? p
+            : {
+                ...p,
+                bands: p.bands.map(b => (
+                  b.id !== item.toBandId ? b : { ...b, components: [...b.components, placed] }
+                )),
+              }
+        )),
+      };
+      newIds.push(placed.id);
+    }
+    if (newIds.length > 0) {
+      commitTemplate(nextTemplate, {
+        selectedComponentIds: newIds,
+        selectedBandId: null,
+        selectedTableRow: null,
+        selectedTableCell: null,
+      });
+    }
+    return newIds;
+  },
+
   resizeBand: (pageId, bandId, newHeight, oldHeight) => {
     const { template, dispatcher } = get();
     const band = findBand(template, pageId, bandId);
@@ -1032,15 +1256,49 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
   },
 
   undo: () => {
-    const { template, dispatcher } = get();
+    const { template, dispatcher, currentPageId, selectedComponentIds, selectedBandId, selectedTableCell } = get();
     const newTemplate = dispatcher.undo(template);
-    if (newTemplate) set({ template: newTemplate });
+    if (!newTemplate) return;
+    const nextPage = newTemplate.pages.find(p => p.id === currentPageId) ?? newTemplate.pages[0];
+    const nextPageId = nextPage?.id ?? '';
+    const existingBandIds = new Set(nextPage?.bands.map(b => b.id) ?? []);
+    const existingCompIds = new Set(
+      (nextPage?.bands ?? []).flatMap(b => b.components.map(c => c.id)),
+    );
+    const nextSelectedCompIds = selectedComponentIds.filter(id => existingCompIds.has(id));
+    const nextBandId = selectedBandId && existingBandIds.has(selectedBandId) ? selectedBandId : null;
+    const nextCell = selectedTableCell && existingCompIds.has(selectedTableCell.tableId) ? selectedTableCell : null;
+    set({
+      template: newTemplate,
+      currentPageId: nextPageId,
+      selectedComponentIds: nextSelectedCompIds,
+      selectedBandId: nextBandId,
+      selectedTableCell: nextCell,
+      selectedTableRow: null,
+    });
   },
 
   redo: () => {
-    const { template, dispatcher } = get();
+    const { template, dispatcher, currentPageId, selectedComponentIds, selectedBandId, selectedTableCell } = get();
     const newTemplate = dispatcher.redo(template);
-    if (newTemplate) set({ template: newTemplate });
+    if (!newTemplate) return;
+    const nextPage = newTemplate.pages.find(p => p.id === currentPageId) ?? newTemplate.pages[0];
+    const nextPageId = nextPage?.id ?? '';
+    const existingBandIds = new Set(nextPage?.bands.map(b => b.id) ?? []);
+    const existingCompIds = new Set(
+      (nextPage?.bands ?? []).flatMap(b => b.components.map(c => c.id)),
+    );
+    const nextSelectedCompIds = selectedComponentIds.filter(id => existingCompIds.has(id));
+    const nextBandId = selectedBandId && existingBandIds.has(selectedBandId) ? selectedBandId : null;
+    const nextCell = selectedTableCell && existingCompIds.has(selectedTableCell.tableId) ? selectedTableCell : null;
+    set({
+      template: newTemplate,
+      currentPageId: nextPageId,
+      selectedComponentIds: nextSelectedCompIds,
+      selectedBandId: nextBandId,
+      selectedTableCell: nextCell,
+      selectedTableRow: null,
+    });
   },
 
   canUndo: () => get().dispatcher.canUndo(),
@@ -1071,8 +1329,9 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
     for (const [bandId, compIds] of byBand) {
       const band = page.bands.find(b => b.id === bandId);
       if (!band) continue;
-      const comps = compIds.map(id => band.components.find(c => c.id === id)!).filter(Boolean);
+      const comps = compIds.map(id => band.components.find(c => c.id === id)!).filter(c => Boolean(c) && !c.locked);
       if (comps.length < 2) continue;
+      const unlockedIds = comps.map(c => c.id);
 
       const updates: Record<string, any>[] = [];
       const previous: Record<string, any>[] = [];
@@ -1138,13 +1397,22 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
           const totalWidth = sorted.reduce((sum, c) => sum + c.width, 0);
           const gap = (maxRight - minLeft - totalWidth) / (sorted.length - 1);
           let cursor = minLeft;
+          const sortedIds = sorted.map(c => c.id);
           for (let i = 0; i < sorted.length; i += 1) {
             const c = sorted[i];
             previous.push({ x: c.x });
             updates.push({ x: Math.round(cursor * 10) / 10 });
             cursor += c.width + gap;
           }
-          break;
+          if (updates.length > 0) {
+            newTemplate = dispatcher.execute(newTemplate, {
+              type: 'align-components',
+              payload: { pageId: currentPageId, bandId, componentIds: sortedIds, alignment, updates, previous },
+              execute: () => newTemplate,
+              undo: () => newTemplate,
+            });
+          }
+          continue;
         }
         case 'distribute-v': {
           if (comps.length < 3) continue;
@@ -1154,20 +1422,29 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
           const totalHeight = sorted.reduce((sum, c) => sum + c.height, 0);
           const gap = (maxBottom - minTop - totalHeight) / (sorted.length - 1);
           let cursor = minTop;
+          const sortedIds = sorted.map(c => c.id);
           for (let i = 0; i < sorted.length; i += 1) {
             const c = sorted[i];
             previous.push({ y: c.y });
             updates.push({ y: Math.round(cursor * 10) / 10 });
             cursor += c.height + gap;
           }
-          break;
+          if (updates.length > 0) {
+            newTemplate = dispatcher.execute(newTemplate, {
+              type: 'align-components',
+              payload: { pageId: currentPageId, bandId, componentIds: sortedIds, alignment, updates, previous },
+              execute: () => newTemplate,
+              undo: () => newTemplate,
+            });
+          }
+          continue;
         }
       }
 
       if (updates.length > 0) {
         newTemplate = dispatcher.execute(newTemplate, {
           type: 'align-components',
-          payload: { pageId: currentPageId, bandId, componentIds: compIds, alignment, updates, previous },
+          payload: { pageId: currentPageId, bandId, componentIds: unlockedIds, alignment, updates, previous },
           execute: () => newTemplate,
           undo: () => newTemplate,
         });
@@ -1200,8 +1477,9 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
     for (const [bandId, compIds] of byBand) {
       const band = page.bands.find(b => b.id === bandId);
       if (!band) continue;
-      const comps = compIds.map(id => band.components.find(c => c.id === id)!).filter(Boolean);
+      const comps = compIds.map(id => band.components.find(c => c.id === id)!).filter(c => Boolean(c) && !c.locked);
       if (comps.length < 2) continue;
+      const unlockedIds = comps.map(c => c.id);
 
       const first = comps[0];
       const updates: Record<string, any>[] = [];
@@ -1231,7 +1509,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       if (updates.length > 0) {
         newTemplate = dispatcher.execute(newTemplate, {
           type: 'size-components',
-          payload: { pageId: currentPageId, bandId, componentIds: compIds, sizeMode, updates, previous },
+          payload: { pageId: currentPageId, bandId, componentIds: unlockedIds, sizeMode, updates, previous },
           execute: () => newTemplate,
           undo: () => newTemplate,
         });
@@ -1332,20 +1610,48 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       return;
     }
 
-    let newTemplate = template;
+    const removable: Array<{ bandId: string; component: ReportComponent }> = [];
+    const remainingLockedIds: string[] = [];
     for (const band of page.bands) {
-      const components = band.components.filter(c => selectedComponentIds.includes(c.id));
-      if (components.length === 0) continue;
-      for (const component of components) {
-        newTemplate = dispatcher.execute(newTemplate, {
-          type: 'remove-component',
-          payload: { pageId: currentPageId, bandId: band.id, componentId: component.id, component },
-          execute: () => newTemplate,
-          undo: () => newTemplate,
-        });
+      for (const component of band.components) {
+        if (!selectedComponentIds.includes(component.id)) continue;
+        if (component.locked) {
+          remainingLockedIds.push(component.id);
+        } else {
+          removable.push({ bandId: band.id, component });
+        }
       }
     }
-    set({ template: newTemplate, selectedComponentIds: [] });
+    if (removable.length === 0) return;
+
+    if (removable.length === 1) {
+      const target = removable[0];
+      const newTemplate = dispatcher.execute(template, {
+        type: 'remove-component',
+        payload: { pageId: currentPageId, bandId: target.bandId, componentId: target.component.id, component: target.component },
+        execute: () => template,
+        undo: () => template,
+      });
+      set({ template: newTemplate, selectedComponentIds: remainingLockedIds });
+      return;
+    }
+
+    const removeSet = new Set(removable.map(item => item.component.id));
+    const nextTemplate: ReportTemplate = {
+      ...template,
+      pages: template.pages.map(p => (
+        p.id !== currentPageId
+          ? p
+          : {
+              ...p,
+              bands: p.bands.map(b => ({
+                ...b,
+                components: b.components.filter(c => !removeSet.has(c.id)),
+              })),
+            }
+      )),
+    };
+    commitTemplate(nextTemplate, { selectedComponentIds: remainingLockedIds });
   },
 
   copySelected: () => {
@@ -1382,25 +1688,41 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       ? page.bands.find(b => b.components.some(c => c.id === selectedComponentIds[0]))?.id
       : page.bands.find(b => b.type === 'data')?.id ?? page.bands[0]?.id;
     if (!pasteBandId) return;
-    const newIds: string[] = [];
-    let newTemplate = template;
-    for (const comp of clipboard) {
-      const preparedComp = prepareComponentForInsert(newTemplate, { ...comp, name: comp.name });
+    if (clipboard.length === 1) {
+      const comp = clipboard[0];
+      const preparedComp = prepareComponentForInsert(template, { ...comp, name: comp.name });
       const clonedComp = cloneComponentTreeWithNewIds(preparedComp);
-      const component = {
-        ...clonedComp,
-        x: comp.x + 5,
-        y: comp.y + 5,
-      };
-      newTemplate = dispatcher.execute(newTemplate, {
+      const component = { ...clonedComp, x: comp.x + 5, y: comp.y + 5 };
+      const newTemplate = dispatcher.execute(template, {
         type: 'add-component',
         payload: { pageId: currentPageId, bandId: pasteBandId, component },
-        execute: () => newTemplate,
-        undo: () => newTemplate,
+        execute: () => template,
+        undo: () => template,
       });
+      set({ template: newTemplate, selectedComponentIds: [component.id] });
+      return;
+    }
+
+    const newIds: string[] = [];
+    let workingTemplate = template;
+    for (const comp of clipboard) {
+      const preparedComp = prepareComponentForInsert(workingTemplate, { ...comp, name: comp.name });
+      const clonedComp = cloneComponentTreeWithNewIds(preparedComp);
+      const component = { ...clonedComp, x: comp.x + 5, y: comp.y + 5 };
+      workingTemplate = {
+        ...workingTemplate,
+        pages: workingTemplate.pages.map(p => (
+          p.id !== currentPageId
+            ? p
+            : {
+                ...p,
+                bands: p.bands.map(b => (b.id !== pasteBandId ? b : { ...b, components: [...b.components, component] })),
+              }
+        )),
+      };
       newIds.push(component.id);
     }
-    set({ template: newTemplate, selectedComponentIds: newIds });
+    commitTemplate(workingTemplate, { selectedComponentIds: newIds });
   },
 
   getClipboard: () => get().clipboard,
@@ -1412,7 +1734,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
 
     let newTemplate = template;
     for (const band of page.bands) {
-      const comps = band.components.filter(comp => selectedComponentIds.includes(comp.id));
+      const comps = band.components.filter(comp => selectedComponentIds.includes(comp.id) && !comp.locked);
       if (comps.length === 0) continue;
       const updates = comps.map(comp => ({
         x: Math.round((comp.x + dx) * 10) / 10,
@@ -1436,7 +1758,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
 
     let newTemplate = template;
     for (const band of page.bands) {
-      const comps = band.components.filter(comp => selectedComponentIds.includes(comp.id));
+      const comps = band.components.filter(comp => selectedComponentIds.includes(comp.id) && !comp.locked);
       if (comps.length === 0) continue;
       const updates = comps.map(comp => ({
         width: Math.max(1, Math.round((comp.width + dw) * 10) / 10),
@@ -1494,6 +1816,10 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
 
   setSelectedTableCellWidth: (row, column, width) => {
     updateSelectedTableComponents(table => setTableCellWidth(table, row, column, width));
+  },
+
+  setSelectedTableColumnWidth: (column, width) => {
+    updateSelectedTableComponents(table => setTableColumnWidth(table, column, width));
   },
 
   applySelectedStyle: (styleId) => {
@@ -1655,15 +1981,37 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
   },
 
   deleteSelectedTableColumn: (columnIndex) => {
-    updateSelectedTableComponents(table => deleteTableColumn(table, columnIndex));
+    const sel = get().selectedTableCell;
+    const targetCol = columnIndex ?? sel?.startColumn;
+    updateSelectedTableComponents(table => deleteTableColumn(table, targetCol));
+    if (sel) {
+      const page = get().template.pages.find(p => p.id === get().currentPageId);
+      const band = page?.bands.find(b => b.id === sel.bandId);
+      const tbl = band?.components.find(c => c.id === sel.tableId) as TableComponent | undefined;
+      const maxCol = Math.max(0, (tbl?.rows?.[0]?.cells.length ?? 1) - 1);
+      const nextCol = Math.min(sel.startColumn, maxCol);
+      set({ selectedTableCell: { ...sel, startColumn: nextCol, endColumn: nextCol } });
+    }
   },
 
   insertSelectedTableRow: (afterRow) => {
-    updateSelectedTableComponents(table => insertTableRow(table, afterRow));
+    const sel = get().selectedTableCell;
+    const targetRow = afterRow ?? sel?.endRow ?? sel?.startRow;
+    updateSelectedTableComponents(table => insertTableRow(table, targetRow));
   },
 
   deleteSelectedTableRow: (rowIndex) => {
-    updateSelectedTableComponents(table => deleteTableRow(table, rowIndex));
+    const sel = get().selectedTableCell;
+    const targetRow = rowIndex ?? sel?.startRow;
+    updateSelectedTableComponents(table => deleteTableRow(table, targetRow));
+    if (sel) {
+      const page = get().template.pages.find(p => p.id === get().currentPageId);
+      const band = page?.bands.find(b => b.id === sel.bandId);
+      const tbl = band?.components.find(c => c.id === sel.tableId) as TableComponent | undefined;
+      const maxRow = Math.max(0, (tbl?.rows?.length ?? 1) - 1);
+      const nextRow = Math.min(sel.startRow, maxRow);
+      set({ selectedTableCell: { ...sel, startRow: nextRow, endRow: nextRow } });
+    }
   },
 
   mergeSelectedTableCellRight: (row, column) => {
@@ -1689,6 +2037,10 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
 
   clearSelectedTableCell: (row, column) => {
     updateSelectedTableComponents(table => clearTableCell(table, row, column));
+  },
+
+  clearSelectedTableCellRange: () => {
+    updateSelectedTableCellComponent({ text: '' });
   },
 
   clearSelectedTableCellStyle: (row, column) => {
@@ -1998,6 +2350,127 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
     commitTemplate({ ...template, dataSources });
   },
 
+  updateDataSourceMeta: (dataSourceId, updates) => {
+    const { template } = get();
+    const dataSources = template.dataSources.map(ds => {
+      if (ds.id !== dataSourceId) return ds;
+      const nextName = updates.name !== undefined ? (updates.name.trim() || ds.name) : ds.name;
+      const nextLabel = updates.label !== undefined ? (updates.label.trim() || undefined) : ds.label;
+      const nextDesc = updates.description !== undefined ? (updates.description.trim() || undefined) : ds.description;
+      return {
+        ...ds,
+        name: nextName,
+        label: nextLabel,
+        description: nextDesc,
+      };
+    });
+    commitTemplate({ ...template, dataSources });
+  },
+
+  updateDataGroupMeta: (dataSourceId, groupPath, updates) => {
+    const cleanPath = groupPath.trim();
+    if (!cleanPath) return;
+    const { template } = get();
+    const dataSources = template.dataSources.map(ds => {
+      if (ds.id !== dataSourceId) return ds;
+      const nextGroups: Record<string, DataGroupMeta> = { ...(ds.groupDescriptions ?? {}) };
+      const existing = nextGroups[cleanPath];
+      const nextLabel = updates.label !== undefined ? (updates.label.trim() || undefined) : existing?.label;
+      const nextDesc = updates.description !== undefined ? (updates.description.trim() || undefined) : existing?.description;
+      if (nextLabel || nextDesc) {
+        nextGroups[cleanPath] = {
+          ...(nextLabel ? { label: nextLabel } : {}),
+          ...(nextDesc ? { description: nextDesc } : {}),
+        };
+      } else {
+        delete nextGroups[cleanPath];
+      }
+      return {
+        ...ds,
+        groupDescriptions: Object.keys(nextGroups).length > 0 ? nextGroups : undefined,
+      };
+    });
+    commitTemplate({ ...template, dataSources });
+  },
+
+  updateDataFieldMeta: (dataSourceId, fieldName, updates) => {
+    const { template } = get();
+    const dataSources = template.dataSources.map(ds => {
+      if (ds.id !== dataSourceId) return ds;
+      const baseFields = ds.fields?.length ? ds.fields : (ds.schema ?? []);
+      const updatedFields = baseFields.map(f => {
+        if (f.name !== fieldName) return f;
+        const nextLabel = updates.label !== undefined ? (updates.label.trim() || undefined) : f.label;
+        const nextDesc = updates.description !== undefined ? (updates.description.trim() || undefined) : f.description;
+        const nextType = updates.type ?? f.type;
+        return {
+          ...f,
+          label: nextLabel,
+          description: nextDesc,
+          type: nextType,
+        };
+      });
+      return {
+        ...ds,
+        fields: updatedFields,
+        schema: updatedFields.map(f => ({ ...f })),
+      };
+    });
+    commitTemplate({ ...template, dataSources });
+  },
+
+  batchUpdateDataSourceDescriptions: (dataSourceId, payload) => {
+    const { template } = get();
+    const dataSources = template.dataSources.map(ds => {
+      if (ds.id !== dataSourceId) return ds;
+      const nextLabel = payload.label !== undefined ? (payload.label.trim() || undefined) : ds.label;
+      const nextDesc = payload.description !== undefined ? (payload.description.trim() || undefined) : ds.description;
+
+      let nextGroups = ds.groupDescriptions ? { ...ds.groupDescriptions } : {};
+      if (payload.groupDescriptions) {
+        nextGroups = {};
+        for (const [k, meta] of Object.entries(payload.groupDescriptions)) {
+          const cleanKey = k.trim();
+          const l = meta?.label?.trim() || undefined;
+          const d = meta?.description?.trim() || undefined;
+          if (cleanKey && (l || d)) {
+            nextGroups[cleanKey] = { ...(l ? { label: l } : {}), ...(d ? { description: d } : {}) };
+          }
+        }
+      }
+
+      const baseFields = ds.fields?.length ? ds.fields : (ds.schema ?? []);
+      const updatedFields = baseFields.map(f => {
+        const patch = payload.fields?.[f.name];
+        if (!patch) return f;
+        const l = patch.label !== undefined ? (patch.label.trim() || undefined) : f.label;
+        const d = patch.description !== undefined ? (patch.description.trim() || undefined) : f.description;
+        return {
+          ...f,
+          label: l,
+          description: d,
+          type: patch.type ?? f.type,
+        };
+      });
+
+      return {
+        ...ds,
+        label: nextLabel,
+        description: nextDesc,
+        groupDescriptions: Object.keys(nextGroups).length > 0 ? nextGroups : undefined,
+        fields: updatedFields,
+        schema: updatedFields.map(f => ({ ...f })),
+      };
+    });
+    commitTemplate({ ...template, dataSources });
+  },
+
+  applyDataDescriptions: (descriptions, overwrite = true) => {
+    const { template } = get();
+    const dataSources = applyDataFieldDescriptions(template.dataSources, descriptions, { overwrite });
+    commitTemplate({ ...template, dataSources });
+  },
+
   setLiveDataPreview: (enabled) => set({ liveDataPreview: enabled }),
 
   addUserGuide: (orientation, positionMm) => {
@@ -2005,6 +2478,13 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
     const rounded = Math.max(0, Math.round(positionMm * 10) / 10);
     set(state => ({ userGuides: [...state.userGuides, { id, orientation, positionMm: rounded }] }));
     return id;
+  },
+
+  updateUserGuide: (id, positionMm) => {
+    const rounded = Math.max(0, Math.round(positionMm * 10) / 10);
+    set(state => ({
+      userGuides: state.userGuides.map(g => (g.id === id ? { ...g, positionMm: rounded } : g)),
+    }));
   },
 
   removeUserGuide: (id) => set(state => ({ userGuides: state.userGuides.filter(g => g.id !== id) })),
@@ -2259,7 +2739,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       };
     }
     const { template, currentPageId, selectedComponentIds } = get();
-    if (selectedComponentIds.length !== 1) return null;
+    if (selectedComponentIds.length === 0) return null;
     const page = template.pages.find(p => p.id === currentPageId);
     if (!page) return null;
     for (const band of page.bands) {
@@ -2283,7 +2763,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       return (cellCtx.style.textAlign ?? 'left') as 'left' | 'center' | 'right';
     }
     const { template, currentPageId, selectedComponentIds } = get();
-    if (selectedComponentIds.length !== 1) return null;
+    if (selectedComponentIds.length === 0) return null;
     const page = template.pages.find(p => p.id === currentPageId);
     if (!page) return null;
     for (const band of page.bands) {
@@ -2306,7 +2786,7 @@ export function createDesignerStore(initialTemplate?: ReportTemplate): DesignerS
       return cellCtx.style.backgroundColor ?? null;
     }
     const { template, currentPageId, selectedComponentIds } = get();
-    if (selectedComponentIds.length !== 1) return null;
+    if (selectedComponentIds.length === 0) return null;
     const page = template.pages.find(p => p.id === currentPageId);
     if (!page) return null;
     for (const band of page.bands) {

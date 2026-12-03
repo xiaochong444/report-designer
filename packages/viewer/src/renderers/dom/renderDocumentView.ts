@@ -25,6 +25,7 @@ export interface RenderDocumentViewOptions {
   scrollContainer?: HTMLElement | null;
   ownerDocument?: Document;
   interactive?: boolean;
+  locale?: 'zh-CN' | 'en-US';
   onDrillDown?: (payload: RenderDrillDownPayload) => void;
 }
 
@@ -123,6 +124,7 @@ export function createRenderDocumentView(
       nextCharts,
       state.interactive ?? false,
       state.onDrillDown,
+      state.locale,
     );
     // Destroy any chart instances that were removed or replaced in the new document
     for (const staleChart of charts.values()) {
@@ -194,6 +196,7 @@ function populateDocumentRoot(
   activeCharts: Map<string, MountedChartHandle>,
   interactive = false,
   onDrillDown?: (payload: RenderDrillDownPayload) => void,
+  locale?: 'zh-CN' | 'en-US',
 ): void {
   root.textContent = '';
 
@@ -206,7 +209,7 @@ function populateDocumentRoot(
   }
 
   for (const page of renderDoc.pages) {
-    const pageEl = renderPageElement(page, zoom, ownerDocument, previousCharts, activeCharts, interactive, onDrillDown);
+    const pageEl = renderPageElement(page, zoom, ownerDocument, previousCharts, activeCharts, interactive, onDrillDown, locale);
     pageElements.set(page.pageNumber, pageEl);
     root.appendChild(pageEl);
   }
@@ -220,6 +223,7 @@ function renderPageElement(
   activeCharts: Map<string, MountedChartHandle>,
   interactive = false,
   onDrillDown?: (payload: RenderDrillDownPayload) => void,
+  locale?: 'zh-CN' | 'en-US',
 ): HTMLDivElement {
   const scale = zoom / 100;
   const pageEl = ownerDocument.createElement('div');
@@ -330,7 +334,7 @@ function renderPageElement(
       toggleBtn.className = 'rd-viewer-group-toggle';
       toggleBtn.setAttribute('data-testid', 'viewer-group-toggle');
       toggleBtn.setAttribute('aria-expanded', 'true');
-      toggleBtn.setAttribute('title', '折叠/展开分组');
+      toggleBtn.setAttribute('title', locale === 'en-US' ? 'Collapse / Expand Group' : '折叠/展开分组');
       toggleBtn.textContent = '▾';
 
       const toggleGroup = (ev: MouseEvent) => {

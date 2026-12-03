@@ -19,6 +19,7 @@ export interface ReportDesignerRef {
   setTemplate: DesignerInstance['setTemplate'];
   getTemplate: () => ReturnType<DesignerInstance['getTemplate']> | null;
   setData: DesignerInstance['setData'];
+  setDataDescriptions: DesignerInstance['setDataDescriptions'];
   setLocale: DesignerInstance['setLocale'];
   setMode: DesignerInstance['setMode'];
   navigateToEvent: DesignerInstance['navigateToEvent'];
@@ -35,6 +36,7 @@ export const ReportDesigner = forwardRef<ReportDesignerRef, ReportDesignerProps>
   const {
     template,
     data,
+    dataDescriptions,
     subreports,
     onTemplateChange,
     onSave,
@@ -79,6 +81,7 @@ export const ReportDesigner = forwardRef<ReportDesignerRef, ReportDesignerProps>
     setTemplate: (next) => instanceRef.current?.setTemplate(next),
     getTemplate: () => instanceRef.current?.getTemplate() ?? null,
     setData: (next) => instanceRef.current?.setData(next),
+    setDataDescriptions: (next) => instanceRef.current?.setDataDescriptions(next),
     setLocale: (next) => instanceRef.current?.setLocale(next),
     setMode: (next) => instanceRef.current?.setMode(next),
     navigateToEvent: (target) => instanceRef.current?.navigateToEvent(target),
@@ -96,6 +99,7 @@ export const ReportDesigner = forwardRef<ReportDesignerRef, ReportDesignerProps>
     const designer = createDesigner(container, {
       template,
       data,
+      dataDescriptions,
       subreports,
       showClose,
       enableCharts,
@@ -129,6 +133,7 @@ export const ReportDesigner = forwardRef<ReportDesignerRef, ReportDesignerProps>
     instanceRef.current.update({
       template: template === current ? undefined : template,
       data,
+      dataDescriptions,
       subreports,
       showClose,
       enableCharts,
@@ -143,6 +148,7 @@ export const ReportDesigner = forwardRef<ReportDesignerRef, ReportDesignerProps>
   }, [
     template,
     data,
+    dataDescriptions,
     subreports,
     showClose,
     enableCharts,

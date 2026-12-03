@@ -1,12 +1,24 @@
-import type { CalculatedColumn, ComponentType, DataRelation, ReportParameter, ReportVariable } from '@report-designer/core';
+import type { CalculatedColumn, ComponentType, DataRelation, ReportComponent, ReportParameter, ReportVariable, TableComponent } from '@report-designer/core';
 import { hasChartRenderer, onChartRendererChange } from '@report-designer/viewer';
 import type { DesignerMessageKey } from '../i18n';
 import { getBandDisplayName, getComponentNamePrefix } from '../report-structure';
 import { createDefaultComponent, createFieldExpressionComponent, createTextExpressionComponent } from '../component-factory';
 import { COMPONENT_GROUPS, COMPONENT_TYPES } from '../component-palette-model';
-import { buildFieldPathTree, formatDataFieldExpression, type FieldPathTreeNode } from '../data-source-fields';
+import {
+  buildFieldPathTree,
+  formatDataFieldExpression,
+  getDataSourceDisplayLabel,
+  type FieldPathTreeNode,
+} from '../data-source-fields';
+import { createArrayPathOptions, getFieldsForPath } from '../data-source-paths';
 import { resolveExpressionCatalog, type ExpressionCatalogExtensions } from '../expression/expression-catalog';
-import { EXPRESSION_FUNCTION_CATEGORIES, FUNCTION_FOLDER_LABELS } from '../expression/function-catalog';
+import { expandExpressionSnippet, EXPRESSION_FUNCTION_CATEGORIES, FUNCTION_FOLDER_LABELS } from '../expression/function-catalog';
+import { createExpressionFieldControl } from './expression/expressionFieldControl';
+import {
+  openDataFieldMetaDialog,
+  openDataGroupMetaDialog,
+  openDataSourceDescriptionsDialog,
+} from './dialogs/dataSourceDescriptionsDialog';
 import { openJsonDataSourceDialog } from './dialogs/jsonDataSourceDialog';
 import { openPageSetupDialog } from './dialogs/pageSetupDialog';
 import { buildEventEditorDataContext } from './events/event-editor-utils';
@@ -19,6 +31,7 @@ import {
   createSelect,
   createSwitch,
   createTree,
+  openConfirmModal,
   openFloatingMenu,
   openModal,
   showToast,
@@ -123,7 +136,10 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
   let dictQuery = '';
   let treeQuery = '';
   const dictExpanded = new Set<string>(['dict:dataSources', 'dict:parameters', 'dict:variables', 'dict:relations', 'dict:calculatedColumns', 'dict:systemVariables']);
+  const dictInitializedKeys = new Set<string>();
   const reportTreeExpanded = new Set<string>(['report-root']);
+  const treeInitializedKeys = new Set<string>();
+  let insertCounter = 0;
 
   const root = h('aside', {
     className: 'rd-left-panel',
@@ -142,6 +158,14 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
   root.appendChild(titleEl);
   root.appendChild(bodyEl);
 
+  const nextInsertPosition = (band: { components: ReportComponent[]; height: number }, baseX = 10, baseY = 6) => {
+    const step = (insertCounter % 6) * 4;
+    insertCounter += 1;
+    const x = baseX + step;
+    const y = Math.min(Math.max(2, band.height - 8), baseY + (step % 12));
+    return { x, y };
+  };
+
   const addComponentToCurrentBand = (type: ComponentType) => {
     const state = ctx.store.getState();
     const page = state.template.pages.find(p => p.id === state.currentPageId);
@@ -150,7 +174,8 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
       ?? page.bands.find(b => b.type === 'data')
       ?? page.bands[0];
     if (!targetBand) return;
-    const comp = createDefaultComponent(type, 10, 8);
+    const { x, y } = nextInsertPosition(targetBand, 10, 6);
+    const comp = createDefaultComponent(type, x, y);
     state.addComponent(page.id, targetBand.id, comp);
     state.selectBand(null);
     state.selectComponents([comp.id]);
@@ -164,16 +189,38 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
     const page = state.template.pages.find(p => p.id === state.currentPageId);
     if (!page) return;
     if (state.selectedTableCell) {
-      state.updateSelectedTableCell({ text: expr });
+      const updates: Record<string, unknown> = { text: expr };
+      if (fieldMeta?.fieldType === 'number') {
+        updates.textAlign = 'right';
+      }
+      state.updateSelectedTableCell(updates as any);
       return;
     }
     if (state.selectedComponentIds.length === 1) {
       const targetId = state.selectedComponentIds[0];
       for (const band of page.bands) {
         const found = band.components.find(c => c.id === targetId);
-        if (found && found.type === 'text') {
-          state.updateComponent(page.id, band.id, found.id, { text: expr });
-          return;
+        if (found) {
+          if (found.type === 'text') {
+            state.updateComponent(page.id, band.id, found.id, { text: expr });
+            return;
+          }
+          if (found.type === 'image') {
+            state.updateComponent(page.id, band.id, found.id, { src: expr });
+            return;
+          }
+          if (found.type === 'barcode' || found.type === 'qrcode' || found.type === 'gauge') {
+            state.updateComponent(page.id, band.id, found.id, { value: expr });
+            return;
+          }
+          if (found.type === 'checkbox') {
+            state.updateComponent(page.id, band.id, found.id, { checked: expr });
+            return;
+          }
+          if (found.type === 'richtext') {
+            state.updateComponent(page.id, band.id, found.id, { html: `${(found as any).html ?? ''}${expr}` });
+            return;
+          }
         }
       }
     }
@@ -181,14 +228,15 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
       ?? page.bands.find(b => b.type === 'data')
       ?? page.bands[0];
     if (!targetBand) return;
+    const { x, y } = nextInsertPosition(targetBand, 10, 6);
     const comp = fieldMeta
       ? createFieldExpressionComponent({
           dataSourceId: fieldMeta.dataSourceId,
           fieldName: fieldMeta.fieldName,
           fieldType: (fieldMeta.fieldType as any) ?? 'string',
           label: fieldMeta.label,
-        }, 10, 6)
-      : createTextExpressionComponent(expr, 10, 6);
+        }, x, y)
+      : createTextExpressionComponent(expr, x, y);
     state.addComponent(page.id, targetBand.id, comp);
     state.selectBand(null);
     state.selectComponents([comp.id]);
@@ -238,7 +286,6 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
                   const dragEv = ev as DragEvent;
                   dragEv.dataTransfer?.setData('componentType', item.type);
                 },
-                dblclick: () => addComponentToCurrentBand(item.type),
                 click: () => addComponentToCurrentBand(item.type),
               },
             },
@@ -292,15 +339,17 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
     topRow.appendChild(search);
     topRow.appendChild(addDsBtn);
 
-    const openAddParameterModal = () => {
-      let name = '';
-      let paramLabel = '';
-      let type: ReportParameter['type'] = 'string';
-      let defaultValue = '';
-      let requestFromUser = true;
+    const openParameterModal = (existing?: ReportParameter) => {
+      let name = existing?.name ?? '';
+      let paramLabel = existing?.label ?? '';
+      let type: ReportParameter['type'] = existing?.type ?? 'string';
+      let defaultValue = existing?.defaultValue == null ? '' : String(existing.defaultValue);
+      let placeholder = existing?.placeholder ?? '';
+      let required = Boolean(existing?.required);
+      let requestFromUser = existing ? existing.requestFromUser !== false : true;
       const form = h('div', { className: 'rd-ui-form' });
-      form.appendChild(createFormItem(lbl('参数名', 'Name'), createInput({ ariaLabel: lbl('参数名', 'Name'), placeholder: 'e.g. minAmount', onChange: v => { name = v.trim(); } })));
-      form.appendChild(createFormItem(lbl('显示标签', 'Label'), createInput({ ariaLabel: lbl('显示标签', 'Label'), placeholder: 'e.g. 最低金额', onChange: v => { paramLabel = v.trim(); } })));
+      form.appendChild(createFormItem(lbl('参数名', 'Name'), createInput({ ariaLabel: lbl('参数名', 'Name'), value: name, placeholder: 'e.g. minAmount', onChange: v => { name = v.trim(); } })));
+      form.appendChild(createFormItem(lbl('显示标签', 'Label'), createInput({ ariaLabel: lbl('显示标签', 'Label'), value: paramLabel, placeholder: 'e.g. 最低金额', onChange: v => { paramLabel = v.trim(); } })));
       form.appendChild(
         createFormItem(
           lbl('类型', 'Type'),
@@ -318,11 +367,13 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
           }),
         ),
       );
-      form.appendChild(createFormItem(lbl('默认值', 'Default'), createInput({ ariaLabel: lbl('默认值', 'Default'), onChange: v => { defaultValue = v; } })));
+      form.appendChild(createFormItem(lbl('默认值', 'Default'), createInput({ ariaLabel: lbl('默认值', 'Default'), value: defaultValue, onChange: v => { defaultValue = v; } })));
+      form.appendChild(createFormItem(lbl('占位提示', 'Placeholder'), createInput({ ariaLabel: lbl('占位提示', 'Placeholder'), value: placeholder, onChange: v => { placeholder = v.trim(); } })));
+      form.appendChild(createFormItem(lbl('必填参数', 'Required'), createSwitch({ ariaLabel: lbl('必填参数', 'Required'), checked: required, onChange: v => { required = v; } })));
       form.appendChild(createFormItem(lbl('预览时询问用户', 'Request from User'), createSwitch({ ariaLabel: lbl('预览时询问用户', 'Request from User'), checked: requestFromUser, onChange: v => { requestFromUser = v; } })));
       const modal = openModal({
-        title: lbl('新增报表参数', 'New Report Parameter'),
-        width: 400,
+        title: existing ? lbl('编辑报表参数', 'Edit Report Parameter') : lbl('新增报表参数', 'New Report Parameter'),
+        width: 420,
         body: form,
         onClose: () => modal.close(),
         footer: [
@@ -334,11 +385,13 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
               if (!name) return;
               const parsedDefault = type === 'number' ? Number(defaultValue || 0) : type === 'boolean' ? defaultValue === 'true' : defaultValue;
               ctx.store.getState().upsertParameter({
-                id: `param_${Date.now()}`,
+                id: existing?.id ?? `param_${Date.now()}`,
                 name,
                 label: paramLabel || name,
                 type,
                 defaultValue: parsedDefault,
+                placeholder: placeholder || undefined,
+                required,
                 requestFromUser,
               });
               modal.close();
@@ -348,15 +401,44 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
       });
     };
 
-    const openAddVariableModal = () => {
-      let name = '';
-      let expression = '';
+    const openVariableModal = (existing?: ReportVariable) => {
+      let name = existing?.name ?? '';
+      let type: NonNullable<ReportVariable['type']> = existing?.type ?? 'string';
+      let expression = existing?.expression ?? (existing?.value != null ? String(existing.value) : '');
+      let description = existing?.description ?? '';
       const form = h('div', { className: 'rd-ui-form' });
-      form.appendChild(createFormItem(lbl('变量名', 'Name'), createInput({ ariaLabel: lbl('变量名', 'Name'), placeholder: 'e.g. taxRate', onChange: v => { name = v.trim(); } })));
-      form.appendChild(createFormItem(lbl('表达式/值', 'Expression'), createInput({ ariaLabel: lbl('表达式/值', 'Expression'), placeholder: 'e.g. 0.13 or {companyName}', onChange: v => { expression = v.trim(); } })));
+      form.appendChild(createFormItem(lbl('变量名', 'Name'), createInput({ ariaLabel: lbl('变量名', 'Name'), value: name, placeholder: 'e.g. taxRate', onChange: v => { name = v.trim(); } })));
+      form.appendChild(createFormItem(
+        lbl('类型', 'Type'),
+        createSelect<NonNullable<ReportVariable['type']>>({
+          ariaLabel: lbl('类型', 'Type'),
+          value: type,
+          searchable: false,
+          options: [
+            { value: 'string', label: 'string' },
+            { value: 'number', label: 'number' },
+            { value: 'boolean', label: 'boolean' },
+            { value: 'date', label: 'date' },
+          ],
+          onChange: v => { if (v) type = v; },
+        }),
+      ));
+      form.appendChild(createFormItem(
+        lbl('表达式/值', 'Expression'),
+        createExpressionFieldControl({
+          ctx,
+          ariaLabel: lbl('表达式/值', 'Expression'),
+          value: expression,
+          mode: 'auto',
+          expressionExtensions: options.expressionExtensions,
+          placeholder: 'e.g. 0.13 or {companyName}',
+          onChange: v => { expression = v.trim(); },
+        }),
+      ));
+      form.appendChild(createFormItem(lbl('说明', 'Description'), createInput({ ariaLabel: lbl('说明', 'Description'), value: description, onChange: v => { description = v.trim(); } })));
       const modal = openModal({
-        title: lbl('新增自定义变量', 'New Variable'),
-        width: 400,
+        title: existing ? lbl('编辑自定义变量', 'Edit Variable') : lbl('新增自定义变量', 'New Variable'),
+        width: 440,
         body: form,
         onClose: () => modal.close(),
         footer: [
@@ -366,7 +448,20 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
             variant: 'primary',
             onClick: () => {
               if (!name) return;
-              const v: ReportVariable = { id: `var_${Date.now()}`, name, type: 'string', expression: expression || undefined, value: expression };
+              const isExpr = expression.includes('{') || /^[A-Z_][A-Z0-9_]*\s*\(/i.test(expression);
+              const parsedStatic = type === 'number' && !Number.isNaN(Number(expression))
+                ? Number(expression)
+                : type === 'boolean'
+                  ? expression === 'true'
+                  : expression;
+              const v: ReportVariable = {
+                id: existing?.id ?? `var_${Date.now()}`,
+                name,
+                type,
+                expression: isExpr ? expression : undefined,
+                value: isExpr ? undefined : parsedStatic,
+                description: description || undefined,
+              };
               ctx.store.getState().upsertVariable(v);
               modal.close();
             },
@@ -375,22 +470,71 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
       });
     };
 
-    const openAddRelationModal = () => {
-      const dsIds = state.template.dataSources.map(ds => ({ value: ds.id, label: ds.name || ds.id }));
-      let name = '';
-      let parentDs = dsIds[0]?.value ?? '';
-      let parentField = 'id';
-      let childDs = dsIds[1]?.value ?? dsIds[0]?.value ?? '';
-      let childField = 'parentId';
+    const openRelationModal = (existing?: DataRelation) => {
+      const liveSt = ctx.store.getState();
+      const sourceOptions = [
+        ...createArrayPathOptions(liveSt.template.dataSources, liveSt.dataSources),
+        ...liveSt.template.dataSources.map(ds => ({ value: ds.id, label: getDataSourceDisplayLabel(ds) })),
+      ].filter((opt, idx, arr) => arr.findIndex(o => o.value === opt.value) === idx);
+      let name = existing?.name ?? '';
+      let parentDs = existing?.parentDataSourceId ?? sourceOptions[0]?.value ?? '';
+      let parentField = existing?.parentField ?? 'id';
+      let childDs = existing?.childDataSourceId ?? sourceOptions[1]?.value ?? sourceOptions[0]?.value ?? '';
+      let childField = existing?.childField ?? 'parentId';
+
+      const parentFieldHost = h('div');
+      const childFieldHost = h('div');
+      const renderFieldSelect = (host: HTMLElement, dsId: string, curVal: string, aria: string, onPick: (v: string) => void) => {
+        host.textContent = '';
+        const fields = getFieldsForPath(liveSt.template.dataSources, dsId || undefined);
+        if (fields.length > 0) {
+          const opts = fields.map(f => ({ value: f.name, label: f.label ? `${f.label} (${f.name})` : f.name }));
+          if (curVal && !opts.some(o => o.value === curVal)) opts.unshift({ value: curVal, label: curVal });
+          host.appendChild(createSelect({ ariaLabel: aria, value: curVal || undefined, options: opts, onChange: v => { if (v) onPick(v); } }));
+        } else {
+          host.appendChild(createInput({ ariaLabel: aria, value: curVal, onChange: v => onPick(v.trim()) }));
+        }
+      };
+
       const form = h('div', { className: 'rd-ui-form' });
-      form.appendChild(createFormItem(lbl('关系名称', 'Relation Name'), createInput({ ariaLabel: lbl('关系名称', 'Relation Name'), placeholder: 'e.g. OrderItems', onChange: v => { name = v.trim(); } })));
-      form.appendChild(createFormItem(lbl('主数据源', 'Parent DS'), createInput({ ariaLabel: lbl('主数据源', 'Parent DS'), value: parentDs, onChange: v => { parentDs = v.trim(); } })));
-      form.appendChild(createFormItem(lbl('主键字段', 'Parent Field'), createInput({ ariaLabel: lbl('主键字段', 'Parent Field'), value: parentField, onChange: v => { parentField = v.trim(); } })));
-      form.appendChild(createFormItem(lbl('从数据源', 'Child DS'), createInput({ ariaLabel: lbl('从数据源', 'Child DS'), value: childDs, onChange: v => { childDs = v.trim(); } })));
-      form.appendChild(createFormItem(lbl('外键字段', 'Child Field'), createInput({ ariaLabel: lbl('外键字段', 'Child Field'), value: childField, onChange: v => { childField = v.trim(); } })));
+      form.appendChild(createFormItem(lbl('关系名称', 'Relation Name'), createInput({ ariaLabel: lbl('关系名称', 'Relation Name'), value: name, placeholder: 'e.g. OrderItems', onChange: v => { name = v.trim(); } })));
+      form.appendChild(createFormItem(
+        lbl('主数据源', 'Parent DS'),
+        sourceOptions.length > 0
+          ? createSelect({
+              ariaLabel: lbl('主数据源', 'Parent DS'),
+              value: parentDs || undefined,
+              options: sourceOptions,
+              onChange: v => {
+                parentDs = v ?? '';
+                renderFieldSelect(parentFieldHost, parentDs, parentField, lbl('主键字段', 'Parent Field'), f => { parentField = f; });
+              },
+            })
+          : createInput({ ariaLabel: lbl('主数据源', 'Parent DS'), value: parentDs, onChange: v => { parentDs = v.trim(); } }),
+      ));
+      form.appendChild(createFormItem(lbl('主键字段', 'Parent Field'), parentFieldHost));
+      form.appendChild(createFormItem(
+        lbl('从数据源', 'Child DS'),
+        sourceOptions.length > 0
+          ? createSelect({
+              ariaLabel: lbl('从数据源', 'Child DS'),
+              value: childDs || undefined,
+              options: sourceOptions,
+              onChange: v => {
+                childDs = v ?? '';
+                renderFieldSelect(childFieldHost, childDs, childField, lbl('外键字段', 'Child Field'), f => { childField = f; });
+              },
+            })
+          : createInput({ ariaLabel: lbl('从数据源', 'Child DS'), value: childDs, onChange: v => { childDs = v.trim(); } }),
+      ));
+      form.appendChild(createFormItem(lbl('外键字段', 'Child Field'), childFieldHost));
+
+      renderFieldSelect(parentFieldHost, parentDs, parentField, lbl('主键字段', 'Parent Field'), f => { parentField = f; });
+      renderFieldSelect(childFieldHost, childDs, childField, lbl('外键字段', 'Child Field'), f => { childField = f; });
+
       const modal = openModal({
-        title: lbl('新增主从关系', 'New Master-Detail Relation'),
-        width: 420,
+        title: existing ? lbl('编辑主从关系', 'Edit Relation') : lbl('新增主从关系', 'New Master-Detail Relation'),
+        width: 440,
         body: form,
         onClose: () => modal.close(),
         footer: [
@@ -401,7 +545,7 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
             onClick: () => {
               if (!parentDs || !childDs || !parentField || !childField) return;
               const rel: DataRelation = {
-                id: `rel_${Date.now()}`,
+                id: existing?.id ?? `rel_${Date.now()}`,
                 name: name || `${parentDs}_${childDs}`,
                 parentDataSourceId: parentDs,
                 parentField,
@@ -416,18 +560,66 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
       });
     };
 
-    const openAddCalcColModal = () => {
-      const dsList = state.template.dataSources;
-      let dsId = dsList[0]?.id ?? 'items';
-      let name = '';
-      let expression = '';
+    const openCalcColModal = (existingDsId?: string, existing?: CalculatedColumn) => {
+      const liveSt = ctx.store.getState();
+      const arrayOpts = createArrayPathOptions(liveSt.template.dataSources, liveSt.dataSources);
+      const targetOptions = [
+        ...arrayOpts,
+        ...liveSt.template.dataSources
+          .filter(ds => !arrayOpts.some(a => a.value === ds.id))
+          .map(ds => ({ value: ds.id, label: getDataSourceDisplayLabel(ds) })),
+      ];
+      const ownerDsId = existingDsId ?? liveSt.template.dataSources[0]?.id ?? 'root';
+      let targetPath = existing?.dataSourceId ?? arrayOpts[0]?.value ?? ownerDsId;
+      let name = existing?.name ?? '';
+      let colLabel = existing?.label ?? '';
+      let type: NonNullable<CalculatedColumn['type']> = existing?.type ?? 'number';
+      let expression = existing?.expression ?? '';
       const form = h('div', { className: 'rd-ui-form' });
-      form.appendChild(createFormItem(lbl('数据源 ID', 'Data Source'), createInput({ ariaLabel: lbl('数据源 ID', 'Data Source'), value: dsId, onChange: v => { dsId = v.trim(); } })));
-      form.appendChild(createFormItem(lbl('计算列名', 'Column Name'), createInput({ ariaLabel: lbl('计算列名', 'Column Name'), placeholder: 'e.g. lineTotal', onChange: v => { name = v.trim(); } })));
-      form.appendChild(createFormItem(lbl('计算表达式', 'Expression'), createInput({ ariaLabel: lbl('计算表达式', 'Expression'), placeholder: 'e.g. {qty} * {price}', onChange: v => { expression = v.trim(); } })));
+      form.appendChild(createFormItem(
+        lbl('作用数据源 / 列表', 'Target Source / List'),
+        targetOptions.length > 0
+          ? createSelect({
+              ariaLabel: lbl('作用数据源 / 列表', 'Target Source / List'),
+              value: targetPath || undefined,
+              options: targetOptions,
+              onChange: v => { if (v) targetPath = v; },
+            })
+          : createInput({ ariaLabel: lbl('数据源 ID', 'Data Source'), value: targetPath, onChange: v => { targetPath = v.trim(); } }),
+      ));
+      form.appendChild(createFormItem(lbl('计算列名', 'Column Name'), createInput({ ariaLabel: lbl('计算列名', 'Column Name'), value: name, placeholder: 'e.g. lineTotal', onChange: v => { name = v.trim(); } })));
+      form.appendChild(createFormItem(lbl('显示标签', 'Label'), createInput({ ariaLabel: lbl('显示标签', 'Label'), value: colLabel, placeholder: 'e.g. 行小计', onChange: v => { colLabel = v.trim(); } })));
+      form.appendChild(createFormItem(
+        lbl('值类型', 'Type'),
+        createSelect<NonNullable<CalculatedColumn['type']>>({
+          ariaLabel: lbl('值类型', 'Type'),
+          value: type,
+          searchable: false,
+          options: [
+            { value: 'number', label: 'number' },
+            { value: 'string', label: 'string' },
+            { value: 'boolean', label: 'boolean' },
+            { value: 'date', label: 'date' },
+          ],
+          onChange: v => { if (v) type = v; },
+        }),
+      ));
+      form.appendChild(createFormItem(
+        lbl('计算表达式', 'Expression'),
+        createExpressionFieldControl({
+          ctx,
+          ariaLabel: lbl('计算表达式', 'Expression'),
+          value: expression,
+          mode: 'expression',
+          preferredDataSourceId: targetPath,
+          expressionExtensions: options.expressionExtensions,
+          placeholder: 'e.g. {qty} * {price}',
+          onChange: v => { expression = v.trim(); },
+        }),
+      ));
       const modal = openModal({
-        title: lbl('新增计算列', 'New Calculated Column'),
-        width: 420,
+        title: existing ? lbl('编辑计算列', 'Edit Calculated Column') : lbl('新增计算列', 'New Calculated Column'),
+        width: 460,
         body: form,
         onClose: () => modal.close(),
         footer: [
@@ -436,9 +628,17 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
             label: lbl('保存', 'Save'),
             variant: 'primary',
             onClick: () => {
-              if (!dsId || !name || !expression) return;
-              const col: CalculatedColumn = { id: `calc_${Date.now()}`, name, expression, type: 'number' };
-              ctx.store.getState().upsertCalculatedColumn(dsId, col);
+              if (!name || !expression) return;
+              const col: CalculatedColumn = {
+                id: existing?.id ?? `calc_${Date.now()}`,
+                name,
+                label: colLabel || undefined,
+                expression,
+                type,
+                dataSourceId: targetPath || undefined,
+              };
+              const storeDsId = liveSt.template.dataSources.some(d => d.id === targetPath) ? targetPath : ownerDsId;
+              ctx.store.getState().upsertCalculatedColumn(storeDsId, col);
               modal.close();
             },
           }),
@@ -449,10 +649,11 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
     const actionRow = h(
       'div',
       { className: 'rd-dict-actions', attrs: { 'data-testid': 'dictionary-crud-actions' } },
-      createButton({ label: lbl('+参数', '+Param'), style: { height: 21, padding: '0 6px', fontSize: 11 }, testId: 'dict-add-param', onClick: openAddParameterModal }),
-      createButton({ label: lbl('+变量', '+Var'), style: { height: 21, padding: '0 6px', fontSize: 11 }, testId: 'dict-add-var', onClick: openAddVariableModal }),
-      createButton({ label: lbl('+关系', '+Rel'), style: { height: 21, padding: '0 6px', fontSize: 11 }, testId: 'dict-add-rel', onClick: openAddRelationModal }),
-      createButton({ label: lbl('+计算列', '+Calc'), style: { height: 21, padding: '0 6px', fontSize: 11 }, testId: 'dict-add-calc', onClick: openAddCalcColModal }),
+      createButton({ label: lbl('字段说明', 'Labels'), title: lbl('管理数据源、分组和字段的中文名称与说明', 'Manage data source & field labels/descriptions'), style: { height: 21, padding: '0 6px', fontSize: 11 }, testId: 'dict-manage-descriptions', onClick: () => openDataSourceDescriptionsDialog(ctx) }),
+      createButton({ label: lbl('+参数', '+Param'), style: { height: 21, padding: '0 6px', fontSize: 11 }, testId: 'dict-add-param', onClick: () => openParameterModal() }),
+      createButton({ label: lbl('+变量', '+Var'), style: { height: 21, padding: '0 6px', fontSize: 11 }, testId: 'dict-add-var', onClick: () => openVariableModal() }),
+      createButton({ label: lbl('+关系', '+Rel'), style: { height: 21, padding: '0 6px', fontSize: 11 }, testId: 'dict-add-rel', onClick: () => openRelationModal() }),
+      createButton({ label: lbl('+计算列', '+Calc'), style: { height: 21, padding: '0 6px', fontSize: 11 }, testId: 'dict-add-calc', onClick: () => openCalcColModal() }),
     );
 
     const hintBar = h('div', {
@@ -467,41 +668,142 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
         const isArraySource = Array.isArray(state.dataSources[node.path]) && state.dataSources[node.path].length > 0;
         const childCount = node.children?.length ?? 0;
         const rowCount = isArraySource ? state.dataSources[node.path].length : 0;
+        const bindArrayToCurrentDataBand = () => {
+          const st = ctx.store.getState();
+          const page = st.template.pages.find(p => p.id === st.currentPageId);
+          if (!page) return;
+          const targetBand = page.bands.find(b => b.id === st.selectedBandId && (b.type === 'data' || b.type === 'hierarchicalData'))
+            ?? page.bands.find(b => b.type === 'data' || b.type === 'hierarchicalData');
+          if (!targetBand) return;
+          st.updateBand(page.id, targetBand.id, {
+            dataSource: node.path,
+            dataBand: { ...(targetBand.dataBand ?? {}), dataSourceId: node.path },
+          });
+          showToast(lbl(`已将「${node.path}」绑定至数据带`, `Bound "${node.path}" to DataBand`), 'success');
+        };
+        const generateDetailTableForArray = () => {
+          const st = ctx.store.getState();
+          const page = st.template.pages.find(p => p.id === st.currentPageId);
+          if (!page) return;
+          const targetBand = page.bands.find(b => b.id === st.selectedBandId && (b.type === 'data' || b.type === 'hierarchicalData'))
+            ?? page.bands.find(b => b.type === 'data' || b.type === 'hierarchicalData')
+            ?? page.bands[0];
+          if (!targetBand) return;
+          const fields = getFieldsForPath(st.template.dataSources, node.path).slice(0, 6);
+          if (fields.length === 0) return;
+          const printableW = Math.max(60, page.width - (page.margins?.left ?? 0) - (page.margins?.right ?? 0));
+          const colW = Math.round((printableW / fields.length) * 10) / 10;
+          if (targetBand.type === 'data' || targetBand.type === 'hierarchicalData') {
+            st.updateBand(page.id, targetBand.id, {
+              dataSource: node.path,
+              dataBand: { ...(targetBand.dataBand ?? {}), dataSourceId: node.path },
+            });
+          }
+          const tableComp: TableComponent = {
+            ...(createDefaultComponent('table', 0, 0) as TableComponent),
+            width: printableW,
+            height: 8,
+            rowCount: 1,
+            columnCount: fields.length,
+            showBorder: true,
+            rows: [{
+              id: `row_${Date.now()}`,
+              height: 8,
+              cells: fields.map((f, ci) => ({
+                id: `cell_${Date.now()}_${ci}`,
+                text: formatDataFieldExpression(node.path, f.name),
+                width: colW,
+                textAlign: f.type === 'number' ? 'right' : 'left',
+              })),
+            }],
+          };
+          st.addComponent(page.id, targetBand.id, tableComp);
+          st.selectComponents([tableComp.id]);
+          showToast(lbl(`已为「${node.path}」生成 ${fields.length} 列明细表`, `Generated ${fields.length}-col detail table for "${node.path}"`), 'success');
+        };
+        const groupDisplayTitle = node.hasCustomLabel ? `${node.label} (${node.path})` : node.path;
+        const groupTooltipParts = [
+          `${isArraySource ? lbl('明细列表', 'Array') : lbl('对象分组', 'Group')}: ${groupDisplayTitle}`,
+          ...(node.description ? [`${lbl('说明', 'Description')}: ${node.description}`] : []),
+          isArraySource
+            ? lbl(`包含 ${rowCount} 条记录、${childCount} 个字段 — 可拖拽到数据带或右键生成明细表`, `${rowCount} rows, ${childCount} fields — drag onto DataBand or right-click`)
+            : lbl(`包含 ${childCount} 个字段`, `${childCount} fields`),
+        ];
         return {
           key: `ds:${dataSourceId}:${node.path}`,
-          label: `${node.label} ${node.path}`,
+          label: `${node.label} ${node.path} ${node.description ?? ''}`,
+          draggable: isArraySource,
+          onDragStart: isArraySource
+            ? (ev: DragEvent) => ev.dataTransfer?.setData('arrayPath', node.path)
+            : undefined,
+          onContextMenu: (ev: MouseEvent) => {
+            ev.preventDefault();
+            openFloatingMenu({
+              x: ev.clientX,
+              y: ev.clientY,
+              items: [
+                ...(isArraySource
+                  ? [
+                      { key: 'bindBand', label: lbl(`绑定到数据带 (${groupDisplayTitle})`, `Bind to DataBand (${groupDisplayTitle})`), icon: 'database' as const, onClick: bindArrayToCurrentDataBand },
+                      { key: 'genTable', label: lbl('一键生成明细表格', 'Insert Detail Table'), icon: 'table' as const, onClick: generateDetailTableForArray },
+                      { type: 'divider' as const, key: 'd-grp' },
+                    ]
+                  : []),
+                {
+                  key: 'editGroupMeta',
+                  label: lbl('编辑中文名与说明...', 'Edit Label & Description...'),
+                  icon: 'edit' as const,
+                  onClick: () => openDataGroupMetaDialog(ctx, { dataSourceId, groupPath: node.path, isArray: isArraySource }),
+                },
+              ],
+            });
+          },
           content: h(
             'span',
             {
-              className: 'rd-dictionary-node',
-              title: isArraySource
-                ? lbl(`可循环数组数据源 (${rowCount} 条记录，${childCount} 个字段)`, `Repeatable array (${rowCount} rows, ${childCount} fields)`)
-                : `${node.path} (${childCount})`,
+              className: 'rd-dictionary-node rd-dictionary-node-group',
+              title: groupTooltipParts.join('\n'),
             },
             h('span', { className: `rd-dictionary-glyph ${isArraySource ? 'rd-dictionary-glyph-datasource' : 'rd-dictionary-glyph-folder'}`, attrs: { 'aria-hidden': 'true' } }),
             h('span', { className: 'rd-dict-folder-name', text: node.label }),
+            node.hasCustomLabel ? h('span', { className: 'rd-dict-field-code', text: node.rawName }) : null,
             isArraySource
               ? h('span', { className: 'rd-dict-badge is-arr', text: lbl(`列表·${rowCount}行`, `List·${rowCount}`) })
               : h('span', { className: 'rd-dict-badge', text: String(childCount) }),
+            h('button', {
+              className: 'rd-dict-edit-btn',
+              text: '✎',
+              title: lbl('编辑分组中文名与说明', 'Edit label & description'),
+              attrs: { type: 'button', 'aria-label': lbl(`编辑 ${node.path} 说明`, `Edit ${node.path} description`) },
+              on: {
+                click: ev => {
+                  ev.stopPropagation();
+                  openDataGroupMetaDialog(ctx, { dataSourceId, groupPath: node.path, isArray: isArraySource });
+                },
+                dblclick: ev => ev.stopPropagation(),
+              },
+            }),
           ),
           children: buildFieldTreeNodes(dataSourceId, node.children ?? []),
         };
       }
       const expr = formatDataFieldExpression(dataSourceId, node.path);
-      const leafName = node.path.split('.').at(-1) ?? node.path;
-      const hasCustomLabel = Boolean(node.field.label && node.field.label !== leafName);
-      const primaryText = hasCustomLabel ? node.field.label! : leafName;
+      const leafName = node.rawName;
+      const hasCustomLabel = node.hasCustomLabel;
+      const primaryText = node.label;
       const sample = lookupSampleValue(state.dataSources, dataSourceId, node.path);
       const typeInfo = fieldTypeTag(node.field.type, isEn);
       const tooltipParts = [
+        ...(hasCustomLabel ? [`${lbl('中文名', 'Label')}: ${primaryText}`] : []),
         `${lbl('字段', 'Field')}: ${node.path}`,
         `${lbl('类型', 'Type')}: ${node.field.type ?? 'string'}`,
+        ...(node.description ? [`${lbl('说明', 'Description')}: ${node.description}`] : []),
         ...(sample ? [`${lbl('示例值', 'Sample')}: ${sample}`] : []),
         `${lbl('插入表达式', 'Expr')}: ${expr}`,
       ];
       return {
         key: `ds:${dataSourceId}:${node.path}`,
-        label: `${primaryText} ${node.path} ${sample ?? ''}`,
+        label: `${primaryText} ${node.path} ${node.description ?? ''} ${sample ?? ''}`,
         draggable: true,
         onDragStart: ev => {
           ev.dataTransfer?.setData('fieldBinding', JSON.stringify({
@@ -545,6 +847,13 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
                   showToast(lbl(`已复制 ${expr}`, `Copied ${expr}`), 'success');
                 },
               },
+              { type: 'divider', key: 'd-fld' },
+              {
+                key: 'editFieldMeta',
+                label: lbl('编辑中文名与说明...', 'Edit Label & Description...'),
+                icon: 'edit',
+                onClick: () => openDataFieldMetaDialog(ctx, { dataSourceId, fieldName: node.path }),
+              },
             ],
           });
         },
@@ -556,6 +865,19 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
           hasCustomLabel ? h('span', { className: 'rd-dict-field-code', text: leafName }) : null,
           sample ? h('span', { className: 'rd-dict-field-sample', text: sample }) : null,
           h('span', { className: `rd-dict-badge ${typeInfo.cls}`, text: typeInfo.text }),
+          h('button', {
+            className: 'rd-dict-edit-btn',
+            text: '✎',
+            title: lbl('编辑字段中文名与说明', 'Edit field label & description'),
+            attrs: { type: 'button', 'aria-label': lbl(`编辑 ${node.path} 说明`, `Edit ${node.path} description`) },
+            on: {
+              click: ev => {
+                ev.stopPropagation();
+                openDataFieldMetaDialog(ctx, { dataSourceId, fieldName: node.path });
+              },
+              dblclick: ev => ev.stopPropagation(),
+            },
+          }),
         ),
       };
     });
@@ -588,20 +910,62 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
       const dataSources = state.template.dataSources;
 
       const dsNodes: TreeNodeData[] = dataSources.map(ds => {
-        dictExpanded.add(`ds:${ds.id}`);
-        const dsDisplayName = ds.id === 'root' && (!ds.name || ds.name === 'root')
-          ? lbl('主数据 (JSON)', 'Report Data (JSON)')
-          : (ds.name || ds.id);
+        const dsKey = `ds:${ds.id}`;
+        if (!dictInitializedKeys.has(dsKey)) {
+          dictInitializedKeys.add(dsKey);
+          dictExpanded.add(dsKey);
+        }
+        const dsDisplayName = getDataSourceDisplayLabel(ds, lbl('主数据 (JSON)', 'Report Data (JSON)'));
+        const hasCustomDsLabel = Boolean(ds.label && ds.label.trim() && ds.label.trim() !== ds.id);
+        const dsTooltip = [
+          `${lbl('数据源', 'Data Source')}: ${dsDisplayName} (${ds.id})`,
+          ...(ds.description ? [`${lbl('说明', 'Description')}: ${ds.description}`] : []),
+        ].join('\n');
         const fieldNodes = buildFieldTreeNodes(ds.id, buildFieldPathTree(ds));
         return {
           key: `ds:${ds.id}`,
-          label: `${dsDisplayName} ${ds.id}`,
+          label: `${dsDisplayName} ${ds.id} ${ds.description ?? ''}`,
+          onContextMenu: (ev: MouseEvent) => {
+            ev.preventDefault();
+            openFloatingMenu({
+              x: ev.clientX,
+              y: ev.clientY,
+              items: [
+                {
+                  key: 'manageDesc',
+                  label: lbl('管理数据源与字段说明...', 'Manage Labels & Descriptions...'),
+                  icon: 'edit',
+                  onClick: () => openDataSourceDescriptionsDialog(ctx, ds.id),
+                },
+                {
+                  key: 'editJson',
+                  label: lbl('编辑 JSON 数据源...', 'Edit JSON Data Source...'),
+                  icon: 'database',
+                  onClick: () => openJsonDataSourceDialog(ctx),
+                },
+              ],
+            });
+          },
           content: h(
             'span',
-            { className: 'rd-dictionary-node' },
+            { className: 'rd-dictionary-node rd-dictionary-node-source', title: dsTooltip },
             h('span', { className: 'rd-dictionary-glyph rd-dictionary-glyph-datasource', attrs: { 'aria-hidden': 'true' } }),
             h('span', { className: 'rd-dict-folder-name', text: dsDisplayName }),
+            hasCustomDsLabel ? h('span', { className: 'rd-dict-field-code', text: ds.id }) : null,
             h('span', { className: 'rd-dict-badge', text: String(fieldNodes.length) }),
+            h('button', {
+              className: 'rd-dict-edit-btn',
+              text: '✎',
+              title: lbl('管理数据源与字段中文说明', 'Manage data source & field descriptions'),
+              attrs: { type: 'button', 'aria-label': lbl('管理字段说明', 'Manage field descriptions') },
+              on: {
+                click: ev => {
+                  ev.stopPropagation();
+                  openDataSourceDescriptionsDialog(ctx, ds.id);
+                },
+                dblclick: ev => ev.stopPropagation(),
+              },
+            }),
           ),
           children: fieldNodes,
         };
@@ -652,28 +1016,72 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
           ),
           children: catalog.functions
             .filter(fn => fn.category === category.key)
-            .map(fn => ({
-              key: `fn:${fn.name}`,
-              label: fn.name,
-              draggable: true,
-              onDragStart: (ev: DragEvent) => ev.dataTransfer?.setData('expressionBinding', fn.insertText),
-              onDoubleClick: () => insertExpressionSmart(fn.insertText),
-              content: h(
-                'span',
-                { className: 'rd-dictionary-node rd-dictionary-node-field', title: fn.signature },
-                h('span', { className: 'rd-dictionary-glyph rd-dictionary-glyph-function', attrs: { 'aria-hidden': 'true' } }),
-                h('span', { className: 'rd-dict-field-name', text: fn.name }),
-              ),
-            })),
+            .map(fn => {
+              const cleanInsert = expandExpressionSnippet(fn.insertText).text;
+              return {
+                key: `fn:${fn.name}`,
+                label: fn.name,
+                draggable: true,
+                onDragStart: (ev: DragEvent) => ev.dataTransfer?.setData('expressionBinding', cleanInsert),
+                onDoubleClick: () => insertExpressionSmart(cleanInsert),
+                onContextMenu: (ev: MouseEvent) => {
+                  ev.preventDefault();
+                  openFloatingMenu({
+                    x: ev.clientX,
+                    y: ev.clientY,
+                    items: [
+                      { key: 'ins', label: lbl(`插入 ${cleanInsert}`, `Insert ${cleanInsert}`), icon: 'plus', onClick: () => insertExpressionSmart(cleanInsert) },
+                      { key: 'cp', label: lbl('复制表达式', 'Copy Expression'), icon: 'copy', onClick: () => { copyTextToClipboard(cleanInsert); showToast(lbl(`已复制 ${cleanInsert}`, `Copied ${cleanInsert}`), 'success'); } },
+                    ],
+                  });
+                },
+                content: h(
+                  'span',
+                  { className: 'rd-dictionary-node rd-dictionary-node-field', title: `${fn.signature}\n${fn.description[locale]}` },
+                  h('span', { className: 'rd-dictionary-glyph rd-dictionary-glyph-function', attrs: { 'aria-hidden': 'true' } }),
+                  h('span', { className: 'rd-dict-field-name', text: fn.name }),
+                ),
+              };
+            }),
         };
       }).filter(c => (c.children?.length ?? 0) > 0);
 
-      const makeRemovableNode = (text: string, subText: string | undefined, titleText: string, onRemove: () => void, glyphClass: string) => h(
+      const confirmDelete = (itemName: string, onConfirmed: () => void) => {
+        openConfirmModal({
+          title: lbl('确认删除', 'Confirm Delete'),
+          content: lbl(`确定要删除「${itemName}」吗？`, `Delete "${itemName}"?`),
+          okText: lbl('删除', 'Delete'),
+          cancelText: lbl('取消', 'Cancel'),
+          danger: true,
+          onOk: onConfirmed,
+        });
+      };
+
+      const makeEditableNode = (
+        text: string,
+        subText: string | undefined,
+        titleText: string,
+        onEdit: () => void,
+        onRemove: () => void,
+        glyphClass: string,
+      ) => h(
         'span',
         { className: 'rd-dictionary-node rd-dictionary-node-field', title: titleText },
         h('span', { className: `rd-dictionary-glyph ${glyphClass}`, attrs: { 'aria-hidden': 'true' } }),
         h('span', { className: 'rd-dict-field-name', text }),
         subText ? h('span', { className: 'rd-dict-field-sample', text: subText }) : null,
+        h('button', {
+          className: 'rd-dict-del-btn',
+          text: '✎',
+          title: lbl('编辑', 'Edit'),
+          attrs: { type: 'button' },
+          on: {
+            click: ev => {
+              ev.stopPropagation();
+              onEdit();
+            },
+          },
+        }),
         h('button', {
           className: 'rd-dict-del-btn',
           text: '×',
@@ -682,7 +1090,7 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
           on: {
             click: ev => {
               ev.stopPropagation();
-              onRemove();
+              confirmDelete(text, onRemove);
             },
           },
         }),
@@ -692,25 +1100,27 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
         key: `param:${p.id}`,
         label: `${p.label || p.name} ${p.name}`,
         draggable: true,
-        onDragStart: ev => ev.dataTransfer?.setData('expressionBinding', `{${p.name}}`),
-        onDoubleClick: () => insertExpressionSmart(`{${p.name}}`),
+        onDragStart: ev => ev.dataTransfer?.setData('expressionBinding', `{Parameters.${p.name}}`),
+        onDoubleClick: () => insertExpressionSmart(`{Parameters.${p.name}}`),
         onContextMenu: ev => {
           ev.preventDefault();
           openFloatingMenu({
             x: ev.clientX,
             y: ev.clientY,
             items: [
-              { key: 'ins', label: lbl('插入参数到画布', 'Insert Parameter'), icon: 'plus', onClick: () => insertExpressionSmart(`{${p.name}}`) },
-              { key: 'cp', label: lbl(`复制 {${p.name}}`, `Copy {${p.name}}`), icon: 'copy', onClick: () => copyTextToClipboard(`{${p.name}}`) },
+              { key: 'ins', label: lbl('插入参数到画布', 'Insert Parameter'), icon: 'plus', onClick: () => insertExpressionSmart(`{Parameters.${p.name}}`) },
+              { key: 'edit', label: lbl('编辑参数...', 'Edit Parameter...'), icon: 'edit', onClick: () => openParameterModal(p) },
+              { key: 'cp', label: lbl(`复制 {Parameters.${p.name}}`, `Copy {Parameters.${p.name}}`), icon: 'copy', onClick: () => { copyTextToClipboard(`{Parameters.${p.name}}`); showToast(lbl(`已复制 {Parameters.${p.name}}`, `Copied {Parameters.${p.name}}`), 'success'); } },
               { type: 'divider', key: 'd1' },
-              { key: 'del', label: lbl('删除参数', 'Delete'), icon: 'delete', danger: true, onClick: () => ctx.store.getState().deleteParameter(p.id) },
+              { key: 'del', label: lbl('删除参数', 'Delete'), icon: 'delete', danger: true, onClick: () => confirmDelete(p.name, () => ctx.store.getState().deleteParameter(p.id)) },
             ],
           });
         },
-        content: makeRemovableNode(
+        content: makeEditableNode(
           `${p.label || p.name}${p.requestFromUser ? ' ⚑' : ''}`,
           p.name !== (p.label || p.name) ? p.name : String(p.defaultValue ?? ''),
-          `{${p.name}} (${p.type})`,
+          `{Parameters.${p.name}} (${p.type})`,
+          () => openParameterModal(p),
           () => ctx.store.getState().deleteParameter(p.id),
           'rd-dictionary-glyph-system',
         ),
@@ -729,14 +1139,16 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
             y: ev.clientY,
             items: [
               { key: 'ins', label: lbl('插入变量到画布', 'Insert Variable'), icon: 'plus', onClick: () => insertExpressionSmart(`{${v.name}}`) },
-              { key: 'del', label: lbl('删除变量', 'Delete'), icon: 'delete', danger: true, onClick: () => ctx.store.getState().deleteVariable(v.id) },
+              { key: 'edit', label: lbl('编辑变量...', 'Edit Variable...'), icon: 'edit', onClick: () => openVariableModal(v) },
+              { key: 'del', label: lbl('删除变量', 'Delete'), icon: 'delete', danger: true, onClick: () => confirmDelete(v.name, () => ctx.store.getState().deleteVariable(v.id)) },
             ],
           });
         },
-        content: makeRemovableNode(
+        content: makeEditableNode(
           v.name,
           String(v.expression ?? v.value ?? ''),
           `{${v.name}} = ${v.expression ?? v.value ?? ''}`,
+          () => openVariableModal(v),
           () => ctx.store.getState().deleteVariable(v.id),
           'rd-dictionary-glyph-system',
         ),
@@ -745,30 +1157,63 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
       const relNodes: TreeNodeData[] = (state.template.relations ?? []).map(r => ({
         key: `rel:${r.id}`,
         label: r.name,
-        content: makeRemovableNode(
+        onDoubleClick: () => openRelationModal(r),
+        onContextMenu: ev => {
+          ev.preventDefault();
+          openFloatingMenu({
+            x: ev.clientX,
+            y: ev.clientY,
+            items: [
+              { key: 'edit', label: lbl('编辑关系...', 'Edit Relation...'), icon: 'edit', onClick: () => openRelationModal(r) },
+              { key: 'del', label: lbl('删除关系', 'Delete'), icon: 'delete', danger: true, onClick: () => confirmDelete(r.name, () => ctx.store.getState().deleteRelation(r.id)) },
+            ],
+          });
+        },
+        content: makeEditableNode(
           r.name,
           `${r.parentField}→${r.childField}`,
           `${r.parentDataSourceId}.${r.parentField} → ${r.childDataSourceId}.${r.childField}`,
+          () => openRelationModal(r),
           () => ctx.store.getState().deleteRelation(r.id),
           'rd-dictionary-glyph-datasource',
         ),
       }));
 
       const calcNodes: TreeNodeData[] = dataSources.flatMap(ds =>
-        (ds.calculatedColumns ?? []).map(c => ({
-          key: `calc:${ds.id}:${c.id}`,
-          label: `${c.name} ${ds.id}`,
-          draggable: true,
-          onDragStart: (ev: DragEvent) => ev.dataTransfer?.setData('expressionBinding', `{${c.name}}`),
-          onDoubleClick: () => insertExpressionSmart(`{${c.name}}`),
-          content: makeRemovableNode(
-            c.name,
-            c.expression,
-            `${ds.id}.${c.name} = ${c.expression}`,
-            () => ctx.store.getState().deleteCalculatedColumn(ds.id, c.id),
-            'rd-dictionary-glyph-function',
-          ),
-        })),
+        (ds.calculatedColumns ?? []).map(c => {
+          const exprTarget = c.dataSourceId && !c.name.startsWith(`${c.dataSourceId}.`)
+            ? `{${c.dataSourceId}.${c.name}}`
+            : `{${c.name}}`;
+          return {
+            key: `calc:${ds.id}:${c.id}`,
+            label: `${c.label || c.name} ${c.name} ${ds.id}`,
+            draggable: true,
+            onDragStart: (ev: DragEvent) => ev.dataTransfer?.setData('expressionBinding', exprTarget),
+            onDoubleClick: () => insertExpressionSmart(exprTarget),
+            onContextMenu: (ev: MouseEvent) => {
+              ev.preventDefault();
+              openFloatingMenu({
+                x: ev.clientX,
+                y: ev.clientY,
+                items: [
+                  { key: 'ins', label: lbl(`插入 ${exprTarget}`, `Insert ${exprTarget}`), icon: 'plus', onClick: () => insertExpressionSmart(exprTarget) },
+                  { key: 'edit', label: lbl('编辑计算列...', 'Edit Calculated Column...'), icon: 'edit', onClick: () => openCalcColModal(ds.id, c) },
+                  { key: 'cp', label: lbl(`复制 ${exprTarget}`, `Copy ${exprTarget}`), icon: 'copy', onClick: () => { copyTextToClipboard(exprTarget); showToast(lbl(`已复制 ${exprTarget}`, `Copied ${exprTarget}`), 'success'); } },
+                  { type: 'divider', key: 'd1' },
+                  { key: 'del', label: lbl('删除计算列', 'Delete'), icon: 'delete', danger: true, onClick: () => confirmDelete(c.name, () => ctx.store.getState().deleteCalculatedColumn(ds.id, c.id)) },
+                ],
+              });
+            },
+            content: makeEditableNode(
+              c.label || c.name,
+              c.expression,
+              `${exprTarget} = ${c.expression}`,
+              () => openCalcColModal(ds.id, c),
+              () => ctx.store.getState().deleteCalculatedColumn(ds.id, c.id),
+              'rd-dictionary-glyph-function',
+            ),
+          };
+        }),
       );
 
       const allNodes: TreeNodeData[] = [
@@ -902,71 +1347,87 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
         selectedKeys.add(`page:${state.currentPageId}`);
       }
 
+      const buildCompTreeNodes = (pageId: string, bandId: string, comps: ReportComponent[]): TreeNodeData[] => comps
+        .map(comp => {
+          const compLabel = comp.name || `${getComponentNamePrefix(comp.type)}${comp.id.slice(0, 4)}`;
+          const panelChildren: ReportComponent[] = comp.type === 'panel' && Array.isArray((comp as any).components)
+            ? (comp as any).components
+            : [];
+          const childNodes = panelChildren.length > 0 ? buildCompTreeNodes(pageId, bandId, panelChildren) : undefined;
+          if (q && !compLabel.toLowerCase().includes(q) && (!childNodes || childNodes.length === 0)) {
+            return null;
+          }
+          return {
+            key: `comp:${comp.id}`,
+            label: compLabel,
+            children: childNodes,
+            content: h(
+              'span',
+              { className: 'rd-report-tree-node-main' },
+              h('span', { className: `rd-report-tree-glyph rd-report-tree-glyph-${comp.type}`, attrs: { 'aria-hidden': 'true' } }),
+              h('span', { text: compLabel }),
+              comp.locked ? h('span', { text: '🔒', style: { fontSize: 10, marginLeft: 'auto' } }) : null,
+            ),
+            onClick: () => {
+              const st = ctx.store.getState();
+              st.setCurrentPage(pageId);
+              st.selectBand(null);
+              st.selectTableCell(null);
+              st.selectComponents([comp.id]);
+            },
+            onContextMenu: (ev: MouseEvent) => {
+              ev.preventDefault();
+              const st = ctx.store.getState();
+              st.setCurrentPage(pageId);
+              st.selectBand(null);
+              st.selectTableCell(null);
+              st.selectComponents([comp.id]);
+              openFloatingMenu({
+                x: ev.clientX,
+                y: ev.clientY,
+                items: [
+                  { key: 'dup', label: lbl('创建副本', 'Duplicate'), icon: 'duplicate', shortcut: 'Ctrl+D', onClick: () => ctx.store.getState().duplicateSelected() },
+                  {
+                    key: 'lock',
+                    label: comp.locked ? lbl('解锁组件', 'Unlock') : lbl('锁定组件', 'Lock'),
+                    icon: comp.locked ? 'unlock' : 'lock',
+                    onClick: () => ctx.store.getState().updateComponent(pageId, bandId, comp.id, { locked: !comp.locked }),
+                  },
+                  {
+                    key: 'evt',
+                    label: lbl('编辑事件...', 'Edit Events...'),
+                    icon: 'edit',
+                    onClick: () => openEventEditorDialog({
+                      ctx,
+                      targetType: 'component',
+                      events: comp.events,
+                      dataContext: buildEventEditorDataContext(ctx.store.getState().template, { targetType: 'component', pageId, bandId, componentId: comp.id }),
+                      onSave: events => ctx.store.getState().replaceComponentEvents(pageId, bandId, comp.id, events as any),
+                    }),
+                  },
+                  { type: 'divider', key: 'd1' },
+                  { key: 'del', label: lbl('删除组件', 'Delete'), icon: 'delete', danger: true, shortcut: 'Del', onClick: () => ctx.store.getState().deleteSelected() },
+                ],
+              });
+            },
+          };
+        })
+        .filter(Boolean) as TreeNodeData[];
+
       const pageNodes: TreeNodeData[] = template.pages.map((page, pageIndex) => {
         const pageKey = `page:${page.id}`;
-        reportTreeExpanded.add(pageKey);
+        if (!treeInitializedKeys.has(pageKey)) {
+          treeInitializedKeys.add(pageKey);
+          reportTreeExpanded.add(pageKey);
+        }
         const bandNodes: TreeNodeData[] = page.bands.map((band, bandIndex) => {
           const bandKey = `band:${band.id}`;
-          reportTreeExpanded.add(bandKey);
+          if (!treeInitializedKeys.has(bandKey)) {
+            treeInitializedKeys.add(bandKey);
+            reportTreeExpanded.add(bandKey);
+          }
           const bandLabel = getBandDisplayName(band, bandIndex + 1);
-          const compNodes: TreeNodeData[] = band.components
-            .map(comp => {
-              const compLabel = comp.name || `${getComponentNamePrefix(comp.type)}${comp.id.slice(0, 4)}`;
-              return {
-                key: `comp:${comp.id}`,
-                label: compLabel,
-                content: h(
-                  'span',
-                  { className: 'rd-report-tree-node-main' },
-                  h('span', { className: `rd-report-tree-glyph rd-report-tree-glyph-${comp.type}`, attrs: { 'aria-hidden': 'true' } }),
-                  h('span', { text: compLabel }),
-                  comp.locked ? h('span', { text: '🔒', style: { fontSize: 10, marginLeft: 'auto' } }) : null,
-                ),
-                onClick: () => {
-                  const st = ctx.store.getState();
-                  st.setCurrentPage(page.id);
-                  st.selectBand(null);
-                  st.selectTableCell(null);
-                  st.selectComponents([comp.id]);
-                },
-                onContextMenu: (ev: MouseEvent) => {
-                  ev.preventDefault();
-                  const st = ctx.store.getState();
-                  st.setCurrentPage(page.id);
-                  st.selectBand(null);
-                  st.selectTableCell(null);
-                  st.selectComponents([comp.id]);
-                  openFloatingMenu({
-                    x: ev.clientX,
-                    y: ev.clientY,
-                    items: [
-                      { key: 'dup', label: lbl('创建副本', 'Duplicate'), icon: 'duplicate', shortcut: 'Ctrl+D', onClick: () => ctx.store.getState().duplicateSelected() },
-                      {
-                        key: 'lock',
-                        label: comp.locked ? lbl('解锁组件', 'Unlock') : lbl('锁定组件', 'Lock'),
-                        icon: comp.locked ? 'unlock' : 'lock',
-                        onClick: () => ctx.store.getState().updateComponent(page.id, band.id, comp.id, { locked: !comp.locked }),
-                      },
-                      {
-                        key: 'evt',
-                        label: lbl('编辑事件...', 'Edit Events...'),
-                        icon: 'edit',
-                        onClick: () => openEventEditorDialog({
-                          ctx,
-                          targetType: 'component',
-                          events: comp.events,
-                          dataContext: buildEventEditorDataContext(ctx.store.getState().template, { targetType: 'component', pageId: page.id, bandId: band.id, componentId: comp.id }),
-                          onSave: events => ctx.store.getState().replaceComponentEvents(page.id, band.id, comp.id, events as any),
-                        }),
-                      },
-                      { type: 'divider', key: 'd1' },
-                      { key: 'del', label: lbl('删除组件', 'Delete'), icon: 'delete', danger: true, shortcut: 'Del', onClick: () => ctx.store.getState().deleteSelected() },
-                    ],
-                  });
-                },
-              };
-            })
-            .filter(item => !q || item.label.toLowerCase().includes(q));
+          const compNodes: TreeNodeData[] = buildCompTreeNodes(page.id, band.id, band.components);
 
           if (q && !bandLabel.toLowerCase().includes(q) && compNodes.length === 0) {
             return null;
@@ -1091,17 +1552,30 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
   };
 
   let lastTemplateRef = ctx.store.getState().template;
+  let lastDataSourcesRef = ctx.store.getState().dataSources;
   let lastSelectionKey = '';
 
   const renderTabsAndBody = (force = false) => {
     const t = ctx.t;
     const state = ctx.store.getState();
     const selectionKey = `${state.currentPageId}|${state.selectedBandId ?? ''}|${state.selectedComponentIds.join(',')}`;
-    if (!force && state.template === lastTemplateRef && selectionKey === lastSelectionKey) {
+    if (!force && state.template === lastTemplateRef && state.dataSources === lastDataSourcesRef && selectionKey === lastSelectionKey) {
+      return;
+    }
+    // Don't destroy focused search input inside left panel on unrelated template/selection updates
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (!force && activeEl && tabPanelHost.contains(activeEl) && activeEl.tagName === 'INPUT') {
+      lastTemplateRef = state.template;
+      lastDataSourcesRef = state.dataSources;
+      lastSelectionKey = selectionKey;
       return;
     }
     lastTemplateRef = state.template;
+    lastDataSourcesRef = state.dataSources;
     lastSelectionKey = selectionKey;
+
+    const prevScrollEl = tabPanelHost.querySelector<HTMLElement>('.rd-dictionary-tree, .rd-report-tree-body, .rd-component-palette-groups');
+    const prevScrollTop = prevScrollEl?.scrollTop ?? 0;
 
     const tabMeta: Array<{ key: LeftPanelTabKey; label: string; icon: DesignerIconName }> = [
       { key: 'palette', label: t('leftPanel.components'), icon: 'appstore' },
@@ -1144,6 +1618,11 @@ export function createLeftPanel(ctx: DesignerContext, initialOptions: LeftPanelO
       panel.appendChild(renderReportTree());
     }
     tabPanelHost.appendChild(panel);
+
+    if (prevScrollTop > 0) {
+      const nextScrollEl = tabPanelHost.querySelector<HTMLElement>('.rd-dictionary-tree, .rd-report-tree-body, .rd-component-palette-groups');
+      if (nextScrollEl) nextScrollEl.scrollTop = prevScrollTop;
+    }
   };
 
   disposables.add(ctx.store.subscribe(() => renderTabsAndBody(false)));

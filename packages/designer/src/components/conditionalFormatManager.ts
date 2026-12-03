@@ -7,11 +7,13 @@ import {
   createColorPicker,
   createFormItem,
   createInput,
+  createSegmented,
   createSelect,
   openConfirmModal,
   openModal,
   type ModalController,
 } from '../ui/controls';
+import { createExpressionFieldControl } from './expression/expressionFieldControl';
 
 type ConditionDataType = NonNullable<ConditionRule['dataType']>;
 type ConditionOperator = NonNullable<ConditionRule['operator']>;
@@ -30,17 +32,25 @@ function parseConditionValue(raw: string, dataType: ConditionDataType): string |
 
 export function openConditionalFormatManager(ctx: DesignerContext, onClose: () => void): ModalController {
   const t = ctx.t;
+  const isEn = ctx.getLocale() === 'en-US';
+  const lbl = (zh: string, en: string) => (isEn ? en : zh);
   let searchText = '';
   let selectedId: string | null = ctx.store.getState().template.conditionalFormats[0]?.id ?? null;
+  let selectedRuleIndex = 0;
 
-  const container = h('div', { style: { display: 'flex', height: 540, minHeight: 0, gap: 12 } });
+  const container = h('div', { style: { display: 'flex', height: 560, minHeight: 0, gap: 12 } });
   const sidebar = h('aside', {
-    style: { width: 248, display: 'flex', minHeight: 0, flexDirection: 'column', gap: 8, borderRight: '1px solid #e5e7eb', paddingRight: 12 },
+    style: { width: 248, display: 'flex', minHeight: 0, flexDirection: 'column', gap: 8, borderRight: '1px solid var(--rd-border, #e5e7eb)', paddingRight: 12 },
   });
   const listHost = h('div', { style: { flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 4 } });
-  const detailHost = h('div', { style: { flex: 1, minWidth: 0, overflow: 'auto' } });
+  const detailHost = h('div', { style: { flex: 1, minWidth: 0, overflow: 'auto', paddingRight: 4 } });
 
-  const renderAll = () => {
+  const renderAll = (force = false) => {
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (!force && activeEl && detailHost.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+      return;
+    }
+
     const state = ctx.store.getState();
     const formats = state.template.conditionalFormats;
     const kw = searchText.trim().toLowerCase();
@@ -64,7 +74,8 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
               on: {
                 click: () => {
                   selectedId = fmt.id;
-                  renderAll();
+                  selectedRuleIndex = 0;
+                  renderAll(true);
                 },
               },
             },
@@ -96,31 +107,115 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
     };
 
     const form = h('div', { className: 'rd-ui-form' });
-    form.appendChild(
-      createFormItem(
-        t('conditionalFormat.name'),
-        createInput({
-          ariaLabel: t('conditionalFormat.name'),
-          value: selected.name,
-          onChange: name => updateSelectedFormat({ name }),
-        }),
+    const topBar = h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '4px' } },
+      h('div', { style: { flex: '1', minWidth: '0' } },
+        createFormItem(
+          t('conditionalFormat.name'),
+          createInput({
+            ariaLabel: t('conditionalFormat.name'),
+            value: selected.name,
+            onChange: name => updateSelectedFormat({ name }),
+          }),
+        ),
       ),
-    );
-    form.appendChild(
       createButton({
         label: t('conditionalFormat.applyToSelected'),
         variant: 'primary',
         disabled: state.selectedComponentIds.length === 0,
-        style: { alignSelf: 'flex-start' },
         onClick: () => ctx.store.getState().applySelectedConditionalFormat(selected.id),
       }),
     );
+    form.appendChild(topBar);
 
-    const rule = selected.rules[0];
+    // Multi-rule management bar
+    if (selectedRuleIndex >= selected.rules.length) {
+      selectedRuleIndex = Math.max(0, selected.rules.length - 1);
+    }
+    const rulesBar = h('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', padding: '6px 0', borderTop: '1px solid var(--rd-border, #e5e7eb)', borderBottom: '1px solid var(--rd-border, #e5e7eb)' } });
+    selected.rules.forEach((r, idx) => {
+      const isCur = idx === selectedRuleIndex;
+      rulesBar.appendChild(createButton({
+        label: `${lbl('规则', 'Rule')} ${idx + 1}${r.enabled === false ? (isEn ? ' (off)' : ' (停)') : ''}`,
+        size: 'small',
+        variant: isCur ? 'primary' : 'default',
+        onClick: () => {
+          selectedRuleIndex = idx;
+          renderAll(true);
+        },
+      }));
+    });
+    rulesBar.appendChild(createButton({
+      label: lbl('+ 新增规则', '+ Rule'),
+      size: 'small',
+      onClick: () => {
+        const nextRule: ConditionRule = {
+          id: `rule_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          conditionType: 'value',
+          expression: '',
+          field: '',
+          dataType: 'number',
+          operator: 'greaterThan',
+          value: 0,
+          enabled: true,
+          overrides: {},
+        };
+        selectedRuleIndex = selected.rules.length;
+        updateSelectedFormat({ rules: [...selected.rules, nextRule] });
+        renderAll(true);
+      },
+    }));
+    if (selected.rules.length > 1) {
+      rulesBar.appendChild(createButton({
+        label: '↑',
+        size: 'small',
+        disabled: selectedRuleIndex === 0,
+        ariaLabel: lbl('上移规则', 'Move Rule Up'),
+        onClick: () => {
+          const next = [...selected.rules];
+          const [moved] = next.splice(selectedRuleIndex, 1);
+          selectedRuleIndex -= 1;
+          next.splice(selectedRuleIndex, 0, moved);
+          updateSelectedFormat({ rules: next });
+          renderAll(true);
+        },
+      }));
+      rulesBar.appendChild(createButton({
+        label: '↓',
+        size: 'small',
+        disabled: selectedRuleIndex >= selected.rules.length - 1,
+        ariaLabel: lbl('下移规则', 'Move Rule Down'),
+        onClick: () => {
+          const next = [...selected.rules];
+          const [moved] = next.splice(selectedRuleIndex, 1);
+          selectedRuleIndex += 1;
+          next.splice(selectedRuleIndex, 0, moved);
+          updateSelectedFormat({ rules: next });
+          renderAll(true);
+        },
+      }));
+      rulesBar.appendChild(createButton({
+        icon: 'delete',
+        size: 'small',
+        danger: true,
+        ariaLabel: lbl('删除当前规则', 'Delete Rule'),
+        onClick: () => {
+          const next = selected.rules.filter((_, i) => i !== selectedRuleIndex);
+          selectedRuleIndex = Math.max(0, selectedRuleIndex - 1);
+          updateSelectedFormat({ rules: next });
+          renderAll(true);
+        },
+      }));
+    }
+    form.appendChild(rulesBar);
+
+    const rule = selected.rules[selectedRuleIndex];
     if (!rule) {
       form.appendChild(h('div', { className: 'rd-ui-empty', text: t('conditionalFormat.noRules') }));
     } else {
-      form.appendChild(h('div', { className: 'rd-ui-divider' }));
+      const condMode: 'value' | 'expression' = rule.conditionType === 'value' || (!rule.expression && Boolean(rule.field))
+        ? 'value'
+        : 'expression';
+
       form.appendChild(
         createFormItem(
           t('conditionalFormat.enabled'),
@@ -131,76 +226,139 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
           }),
         ),
       );
+
       form.appendChild(
         createFormItem(
-          t('conditionalFormat.expression'),
-          createInput({
-            ariaLabel: t('conditionalFormat.expression'),
-            value: rule.expression ?? '',
-            onChange: expression => updateRule(rule.id, { conditionType: 'expression', expression }),
-          }),
-        ),
-      );
-      form.appendChild(
-        createFormItem(
-          t('conditionalFormat.conditionField'),
-          createInput({
-            ariaLabel: t('conditionalFormat.conditionField'),
-            value: rule.field ?? '',
-            onChange: field => updateRule(rule.id, { conditionType: field ? 'value' : 'expression', field }),
-          }),
-        ),
-      );
-      form.appendChild(
-        createFormItem(
-          t('conditionalFormat.dataType'),
-          createSelect<ConditionDataType>({
-            ariaLabel: t('conditionalFormat.dataType'),
-            value: rule.dataType ?? 'string',
+          lbl('条件模式', 'Condition Mode'),
+          createSegmented<'value' | 'expression'>({
+            ariaLabel: lbl('条件模式', 'Condition Mode'),
+            value: condMode,
             options: [
-              { value: 'string', label: 'string' },
-              { value: 'number', label: 'number' },
-              { value: 'date', label: 'date' },
-              { value: 'boolean', label: 'boolean' },
+              { value: 'value', label: lbl('按字段值比较', 'Field Value') },
+              { value: 'expression', label: lbl('按表达式判断', 'Expression') },
             ],
-            onChange: dataType => { if (dataType) updateRule(rule.id, { dataType }); },
+            onChange: nextMode => {
+              updateRule(rule.id, { conditionType: nextMode });
+              renderAll(true);
+            },
           }),
         ),
       );
-      form.appendChild(
-        createFormItem(
-          t('conditionalFormat.operator'),
-          createSelect<ConditionOperator>({
-            ariaLabel: t('conditionalFormat.operator'),
-            value: rule.operator ?? 'equalTo',
-            options: [
-              { value: 'equalTo', label: '=' },
-              { value: 'notEqualTo', label: '!=' },
-              { value: 'greaterThan', label: '>' },
-              { value: 'greaterThanOrEqualTo', label: '>=' },
-              { value: 'lessThan', label: '<' },
-              { value: 'lessThanOrEqualTo', label: '<=' },
-              { value: 'containing', label: 'containing' },
-              { value: 'notContaining', label: 'notContaining' },
-              { value: 'beginningWith', label: 'beginningWith' },
-              { value: 'endingWith', label: 'endingWith' },
-              { value: 'between', label: 'between' },
-              { value: 'notBetween', label: 'notBetween' },
-            ],
-            onChange: operator => { if (operator) updateRule(rule.id, { conditionType: 'value', operator }); },
-          }),
-        ),
-      );
-      form.appendChild(
-        createFormItem(
-          t('conditionalFormat.value'),
-          createInput({
-            ariaLabel: t('conditionalFormat.value'),
-            value: rule.value == null ? '' : String(rule.value),
-            onChange: val => updateRule(rule.id, { conditionType: 'value', value: parseConditionValue(val, rule.dataType ?? 'string') }),
-          }),
-        ),
-      );
+
+      if (condMode === 'expression') {
+        form.appendChild(
+          createFormItem(
+            t('conditionalFormat.expression'),
+            createExpressionFieldControl({
+              ctx,
+              ariaLabel: t('conditionalFormat.expression'),
+              value: rule.expression ?? '',
+              mode: 'expression',
+              placeholder: '{amount} > 1000',
+              onChange: expression => updateRule(rule.id, { conditionType: 'expression', expression }),
+            }),
+          ),
+        );
+      } else {
+        form.appendChild(
+          createFormItem(
+            t('conditionalFormat.conditionField'),
+            createExpressionFieldControl({
+              ctx,
+              ariaLabel: t('conditionalFormat.conditionField'),
+              value: rule.field ?? '',
+              mode: 'expression',
+              placeholder: '{amount}',
+              onChange: field => updateRule(rule.id, { conditionType: 'value', field }),
+            }),
+          ),
+        );
+        form.appendChild(
+          createFormItem(
+            t('conditionalFormat.dataType'),
+            createSelect<ConditionDataType>({
+              ariaLabel: t('conditionalFormat.dataType'),
+              value: rule.dataType ?? 'string',
+              searchable: false,
+              options: [
+                { value: 'string', label: lbl('文本 (String)', 'String') },
+                { value: 'number', label: lbl('数值 (Number)', 'Number') },
+                { value: 'date', label: lbl('日期 (Date)', 'Date') },
+                { value: 'boolean', label: lbl('布尔 (Boolean)', 'Boolean') },
+                { value: 'expression', label: lbl('表达式 (Expression)', 'Expression') },
+              ],
+              onChange: dataType => {
+                if (dataType) {
+                  updateRule(rule.id, { conditionType: 'value', dataType });
+                  renderAll(true);
+                }
+              },
+            }),
+          ),
+        );
+        const curOp: ConditionOperator = rule.operator ?? 'equalTo';
+        form.appendChild(
+          createFormItem(
+            t('conditionalFormat.operator'),
+            createSelect<ConditionOperator>({
+              ariaLabel: t('conditionalFormat.operator'),
+              value: curOp,
+              searchable: false,
+              options: [
+                { value: 'equalTo', label: lbl('等于 (=)', 'Equal (=)') },
+                { value: 'notEqualTo', label: lbl('不等于 (!=)', 'Not Equal (!=)') },
+                { value: 'greaterThan', label: lbl('大于 (>)', 'Greater Than (>)') },
+                { value: 'greaterThanOrEqualTo', label: lbl('大于等于 (>=)', 'Greater or Equal (>=)') },
+                { value: 'lessThan', label: lbl('小于 (<)', 'Less Than (<)') },
+                { value: 'lessThanOrEqualTo', label: lbl('小于等于 (<=)', 'Less or Equal (<=)') },
+                { value: 'between', label: lbl('介于区间 (Between)', 'Between') },
+                { value: 'notBetween', label: lbl('不在区间 (Not Between)', 'Not Between') },
+                { value: 'containing', label: lbl('包含 (Contains)', 'Containing') },
+                { value: 'notContaining', label: lbl('不包含 (Not Contains)', 'Not Containing') },
+                { value: 'beginningWith', label: lbl('开头是 (Starts With)', 'Beginning With') },
+                { value: 'endingWith', label: lbl('结尾是 (Ends With)', 'Ending With') },
+              ],
+              onChange: operator => {
+                if (operator) {
+                  updateRule(rule.id, { conditionType: 'value', operator });
+                  renderAll(true);
+                }
+              },
+            }),
+          ),
+        );
+
+        const isRangeOp = curOp === 'between' || curOp === 'notBetween';
+        form.appendChild(
+          createFormItem(
+            isRangeOp ? lbl('起始值', 'Value From') : t('conditionalFormat.value'),
+            createExpressionFieldControl({
+              ctx,
+              ariaLabel: t('conditionalFormat.value'),
+              value: rule.value == null ? '' : String(rule.value),
+              mode: 'auto',
+              showInlinePreview: false,
+              onChange: val => updateRule(rule.id, { conditionType: 'value', value: parseConditionValue(val, rule.dataType ?? 'string') }),
+            }),
+          ),
+        );
+        if (isRangeOp) {
+          form.appendChild(
+            createFormItem(
+              lbl('结束值', 'Value To'),
+              createExpressionFieldControl({
+                ctx,
+                ariaLabel: lbl('结束值', 'Value To'),
+                value: rule.valueTo == null ? '' : String(rule.valueTo),
+                mode: 'auto',
+                showInlinePreview: false,
+                onChange: val => updateRule(rule.id, { conditionType: 'value', valueTo: parseConditionValue(val, rule.dataType ?? 'string') }),
+              }),
+            ),
+          );
+        }
+      }
+
       form.appendChild(
         createFormItem(
           t('conditionalFormat.breakIfTrue'),
@@ -213,12 +371,28 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
       );
 
       form.appendChild(h('div', { className: 'rd-ui-divider' }));
-      form.appendChild(h('div', { text: t('conditionalFormat.formatting'), style: { fontWeight: 600 } }));
 
       const overrides = (rule.overrides ?? {}) as Record<string, any>;
       const setOverride = (key: string, val: unknown) => {
         updateRule(rule.id, { overrides: { ...overrides, [key]: val } });
       };
+
+      // Live style preview swatch
+      const previewSwatch = h('div', {
+        text: overrides.textExpression || overrides.text || lbl('示例预览文本 AaBb 123.45', 'Sample Preview AaBb 123.45'),
+        style: {
+          padding: '6px 10px',
+          borderRadius: '4px',
+          border: '1px solid var(--rd-border, #cbd5e1)',
+          fontWeight: overrides.font?.bold ? '700' : '400',
+          fontStyle: overrides.font?.italic ? 'italic' : 'normal',
+          textDecoration: [overrides.font?.underline ? 'underline' : '', overrides.font?.strikethrough ? 'line-through' : ''].filter(Boolean).join(' ') || 'none',
+          color: overrides.font?.color || 'var(--rd-text, #111827)',
+          background: overrides.backgroundColor || 'var(--rd-surface-alt, #f8fafc)',
+          fontSize: '12px',
+        },
+      });
+      form.appendChild(createFormItem(lbl('效果预览', 'Preview'), previewSwatch));
 
       const styleRow = h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } });
       styleRow.appendChild(
@@ -226,7 +400,7 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
           ariaLabel: t('conditionalFormat.bold'),
           icon: 'bold',
           variant: overrides.font?.bold ? 'primary' : 'default',
-          onClick: () => setOverride('font', { ...(overrides.font ?? {}), bold: !overrides.font?.bold }),
+          onClick: () => { setOverride('font', { ...(overrides.font ?? {}), bold: !overrides.font?.bold }); renderAll(true); },
         }),
       );
       styleRow.appendChild(
@@ -234,7 +408,7 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
           ariaLabel: t('conditionalFormat.italic'),
           icon: 'italic',
           variant: overrides.font?.italic ? 'primary' : 'default',
-          onClick: () => setOverride('font', { ...(overrides.font ?? {}), italic: !overrides.font?.italic }),
+          onClick: () => { setOverride('font', { ...(overrides.font ?? {}), italic: !overrides.font?.italic }); renderAll(true); },
         }),
       );
       styleRow.appendChild(
@@ -242,7 +416,15 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
           ariaLabel: t('conditionalFormat.underline'),
           icon: 'underline',
           variant: overrides.font?.underline ? 'primary' : 'default',
-          onClick: () => setOverride('font', { ...(overrides.font ?? {}), underline: !overrides.font?.underline }),
+          onClick: () => { setOverride('font', { ...(overrides.font ?? {}), underline: !overrides.font?.underline }); renderAll(true); },
+        }),
+      );
+      styleRow.appendChild(
+        createButton({
+          ariaLabel: lbl('删除线', 'Strikethrough'),
+          label: 'S',
+          variant: overrides.font?.strikethrough ? 'primary' : 'default',
+          onClick: () => { setOverride('font', { ...(overrides.font ?? {}), strikethrough: !overrides.font?.strikethrough }); renderAll(true); },
         }),
       );
       form.appendChild(createFormItem(t('conditionalFormat.formatting'), styleRow));
@@ -270,11 +452,22 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
       form.appendChild(
         createFormItem(
           t('conditionalFormat.textReplacement'),
-          createInput({
+          createExpressionFieldControl({
+            ctx,
             ariaLabel: t('conditionalFormat.textReplacement'),
-            value: overrides.text ?? '',
+            value: overrides.textExpression ?? overrides.text ?? '',
+            mode: 'auto',
             placeholder: t('conditionalFormat.textReplacementPlaceholder'),
-            onChange: text => setOverride('text', text || undefined),
+            onChange: text => {
+              const cleaned = text || undefined;
+              updateRule(rule.id, {
+                overrides: {
+                  ...overrides,
+                  textExpression: cleaned,
+                  text: undefined,
+                },
+              });
+            },
           }),
         ),
       );
@@ -290,7 +483,8 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
       icon: 'plus',
       onClick: () => {
         selectedId = ctx.store.getState().createConditionalFormat({ name: t('conditionalFormat.newFormatName') });
-        renderAll();
+        selectedRuleIndex = 0;
+        renderAll(true);
       },
     }),
   );
@@ -302,7 +496,8 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
         if (!selectedId) return;
         const nextId = ctx.store.getState().duplicateConditionalFormat(selectedId);
         if (nextId) selectedId = nextId;
-        renderAll();
+        selectedRuleIndex = 0;
+        renderAll(true);
       },
     }),
   );
@@ -323,7 +518,8 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
           onOk: () => {
             ctx.store.getState().deleteConditionalFormat(deletingId);
             selectedId = ctx.store.getState().template.conditionalFormats[0]?.id ?? null;
-            renderAll();
+            selectedRuleIndex = 0;
+            renderAll(true);
           },
         });
       },
@@ -337,7 +533,7 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
       placeholder: t('conditionalFormat.search'),
       onInput: val => {
         searchText = val;
-        renderAll();
+        renderAll(true);
       },
     }),
   );
@@ -346,8 +542,8 @@ export function openConditionalFormatManager(ctx: DesignerContext, onClose: () =
   container.appendChild(sidebar);
   container.appendChild(detailHost);
 
-  const unsubscribe = ctx.store.subscribe(() => renderAll());
-  renderAll();
+  const unsubscribe = ctx.store.subscribe(() => renderAll(false));
+  renderAll(true);
 
   let modal: ModalController;
   const close = () => {

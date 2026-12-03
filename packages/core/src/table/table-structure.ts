@@ -123,12 +123,12 @@ export function normalizeTable(table: TableComponent): TableComponent {
   const columnCount = normalizePositive(table.columnCount, inferColumnCount(table));
   const rowCount = normalizePositive(table.rowCount, inferRowCount(table));
   const rows = normalizeRows(table, rowCount, columnCount);
-  const height = rows.reduce((sum, row) => sum + (row.height ?? DEFAULT_ROW_HEIGHT), 0);
+  const rowsHeight = roundMm(rows.reduce((sum, row) => sum + (row.height ?? DEFAULT_ROW_HEIGHT), 0));
 
   return {
     ...table,
     width: normalizePositiveMm(table.width, DEFAULT_TABLE_WIDTH),
-    height: normalizePositiveMm(table.height, height),
+    height: Math.max(normalizePositiveMm(table.height, rowsHeight), rowsHeight),
     rows,
     rowCount: rows.length,
     columnCount,
@@ -160,7 +160,7 @@ export function insertTableRow(table: TableComponent, afterRow?: number): TableC
   const columnCount = normalized.rows![0]?.cells.length ?? MIN_TABLE_COLUMNS;
   const index = Math.min(Math.max(afterRow ?? rowCount - 1, -1), rowCount - 1);
   const source = normalized.rows![Math.max(0, index)] ?? makeRow(0, columnCount);
-  const row = makeRow(index + 1, columnCount, {
+  const baseRow = makeRow(index + 1, columnCount, {
     height: source.height,
     style: clone(source.style),
     backgroundColor: clone(source.backgroundColor),
@@ -171,9 +171,18 @@ export function insertTableRow(table: TableComponent, afterRow?: number): TableC
     verticalAlign: clone(source.verticalAlign),
     format: clone(source.format),
   });
+  const row: TableRow = {
+    ...baseRow,
+    cells: baseRow.cells.map((cell, colIndex) => (
+      source.cells[colIndex]?.width !== undefined
+        ? { ...cell, width: source.cells[colIndex].width }
+        : cell
+    )),
+  };
   const rows = [...normalized.rows!];
   rows.splice(index + 1, 0, row);
-  return normalizeTable({ ...normalized, rows, rowCount: rowCount + 1 });
+  const nextHeight = roundMm(rows.reduce((sum, r) => sum + (r.height ?? DEFAULT_ROW_HEIGHT), 0));
+  return normalizeTable({ ...normalized, rows, rowCount: rowCount + 1, height: Math.max(normalized.height, nextHeight) });
 }
 
 export function mergeTableCellRange(table: TableComponent, startRow: number, startColumn: number, endRow: number, endColumn: number): TableComponent {
@@ -183,11 +192,28 @@ export function mergeTableCellRange(table: TableComponent, startRow: number, sta
   const bottom = Math.min(normalized.rows!.length - 1, Math.max(startRow, endRow));
   const right = Math.min((normalized.rows![top]?.cells.length ?? 1) - 1, Math.max(startColumn, endColumn));
   if (top > bottom || left > right) return normalized;
-  return updateTableCell(normalized, top, left, cell => ({
-    ...cell,
-    rowSpan: bottom - top + 1,
-    colSpan: right - left + 1,
-  }));
+  const rows = normalized.rows!.map((row, rowIndex) => {
+    if (rowIndex < top || rowIndex > bottom) return row;
+    return {
+      ...row,
+      cells: row.cells.map((cell, colIndex) => {
+        if (colIndex < left || colIndex > right) return cell;
+        if (rowIndex === top && colIndex === left) {
+          return {
+            ...cell,
+            rowSpan: bottom - top + 1,
+            colSpan: right - left + 1,
+          };
+        }
+        return {
+          ...cell,
+          rowSpan: undefined,
+          colSpan: undefined,
+        };
+      }),
+    };
+  });
+  return normalizeTable({ ...normalized, rows });
 }
 
 export function setTableCellText(table: TableComponent, row: number, column: number, text: string): TableComponent {
@@ -199,6 +225,16 @@ export function setTableCellWidth(table: TableComponent, row: number, column: nu
     ...cell,
     width: width == null ? undefined : normalizePositiveMm(width, 1),
   }));
+}
+
+export function setTableColumnWidth(table: TableComponent, column: number, width: number | undefined): TableComponent {
+  const normalized = normalizeTable(table);
+  const nextWidth = width == null ? undefined : normalizePositiveMm(width, 1);
+  const rows = normalized.rows!.map(row => ({
+    ...row,
+    cells: row.cells.map((cell, colIndex) => (colIndex === column ? { ...cell, width: nextWidth } : cell)),
+  }));
+  return normalizeTable({ ...normalized, rows });
 }
 
 export function equalizeTableColumns(table: TableComponent): TableComponent {

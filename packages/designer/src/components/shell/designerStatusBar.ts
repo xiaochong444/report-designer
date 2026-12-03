@@ -1,15 +1,22 @@
-import { checkReportTemplate } from '@report-designer/core';
+import { checkReportTemplateCached } from '../../report-checker-cache';
 import { formatUnitValue, getReportUnitSymbol } from '../../page-settings';
 import { openReportCheckerDialog } from '../dialogs/reportCheckerDialog';
 import { openFloatingMenu } from '../../ui/controls';
 import { DisposableStore, h, type DesignerContext } from '../../ui/dom';
+
+export interface DesignerStatusBarOptions {
+  onOpenReportChecker?: () => void;
+}
 
 export interface DesignerStatusBarInstance {
   readonly element: HTMLDivElement;
   destroy: () => void;
 }
 
-export function createDesignerStatusBar(ctx: DesignerContext): DesignerStatusBarInstance {
+export function createDesignerStatusBar(
+  ctx: DesignerContext,
+  options: DesignerStatusBarOptions = {},
+): DesignerStatusBarInstance {
   const disposables = new DisposableStore();
   const root = h('div', {
     className: 'rd-status-bar',
@@ -47,7 +54,7 @@ export function createDesignerStatusBar(ctx: DesignerContext): DesignerStatusBar
         ? t('status.selection.band')
         : t('status.selection.none');
 
-    const issues = checkReportTemplate(template);
+    const issues = checkReportTemplateCached(template);
     const errorCount = issues.filter(i => i.severity === 'error').length;
     const warnCount = issues.filter(i => i.severity === 'warning').length;
 
@@ -85,7 +92,7 @@ export function createDesignerStatusBar(ctx: DesignerContext): DesignerStatusBar
         checkerText,
         isEn ? 'Open Report Checker' : '点击打开报表体检',
         'status-checker-btn',
-        () => openReportCheckerDialog(ctx),
+        () => (options.onOpenReportChecker ? options.onOpenReportChecker() : openReportCheckerDialog(ctx)),
         checkerClass,
       ),
     );

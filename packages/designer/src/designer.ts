@@ -1,6 +1,9 @@
 import {
+  applyDataFieldDescriptions,
   expandJsonDataBySources,
   mergeInferredDataSources,
+  type DataFieldDescriptions,
+  type DataGroupMeta,
   type RenderReportOptions,
   type ReportTemplate,
 } from '@report-designer/core';
@@ -22,6 +25,14 @@ export interface DesignerOptions {
   template?: ReportTemplate;
   /** Optional data to bind to the template */
   data?: unknown;
+  /**
+   * Optional display labels and descriptions (e.g. Chinese field names) for data sources,
+   * nested object/array groups, and leaf fields.
+   *
+   * Example:
+   * `{ root: '采购入库单', receiptNo: '入库单号', items: '商品明细', 'items.productName': { label: '商品名称', description: 'SKU 对应品名' } }`
+   */
+  dataDescriptions?: DataFieldDescriptions;
   /** Optional local subreport templates keyed by subreport template key/name */
   subreports?: Record<string, ReportTemplate>;
   /** Emits the current in-designer template so hosts can preview or persist draft edits. */
@@ -55,6 +66,7 @@ export interface DesignerInstance {
   setTemplate: (template: ReportTemplate) => void;
   getTemplate: () => ReportTemplate;
   setData: (data: unknown) => void;
+  setDataDescriptions: (descriptions: DataFieldDescriptions | undefined) => void;
   setLocale: (locale: DesignerLocale) => void;
   setMode: (mode: 'design' | 'preview') => void;
   navigateToEvent: (target: DesignerEventNavigationTarget) => void;
@@ -115,6 +127,7 @@ export function createDesigner(container: HTMLElement, initialOptions: DesignerO
 
   let loadedTemplateId: string | undefined;
   let loadedDataSignature: string | undefined;
+  let loadedDescriptionsRef: DataFieldDescriptions | undefined;
   let handledNavKey: string | undefined;
 
   const ctx: DesignerContext = {
@@ -129,19 +142,48 @@ export function createDesigner(container: HTMLElement, initialOptions: DesignerO
     },
   };
 
-  const syncTemplateAndData = (forceTemplate = false) => {
+  const syncTemplateAndData = (forceTemplate = false, overwriteDescriptions = false) => {
     const dataSig = computeDataSignature(options.data);
-    const baseDefs = options.template?.dataSources ?? store.getState().template.dataSources;
+    const descriptionsChanged = options.dataDescriptions !== loadedDescriptionsRef;
+    const baseDefs = forceTemplate
+      ? (options.template?.dataSources ?? store.getState().template.dataSources)
+      : (store.getState().template.dataSources.length > 0
+          ? store.getState().template.dataSources
+          : (options.template?.dataSources ?? []));
     const inferredDefs = mergeInferredDataSources({ dataSources: baseDefs } as ReportTemplate, options.data).dataSources;
-    // Preserve Chinese field labels, explicit types, and calculatedColumns defined on named template dataSources
+    // Preserve Chinese field labels, descriptions, groupDescriptions, explicit types, and calculatedColumns defined on template dataSources
     const labelMap = new Map<string, string>();
+    const descMap = new Map<string, string>();
     const typeMap = new Map<string, NonNullable<ReportTemplate['dataSources'][number]['fields']>[number]['type']>();
+    const groupDescMap: Record<string, DataGroupMeta> = {};
+    let preservedRootLabel: string | undefined;
+    let preservedRootDesc: string | undefined;
     const preservedCalcs: NonNullable<ReportTemplate['dataSources'][number]['calculatedColumns']> = [];
     for (const ds of baseDefs) {
-      for (const f of ds.fields ?? []) {
+      if (ds.id === 'root' || baseDefs.length === 1) {
+        if (ds.label) preservedRootLabel = ds.label;
+        if (ds.description) preservedRootDesc = ds.description;
+      } else if (ds.id && (ds.label || (ds.name && ds.name !== ds.id) || ds.description)) {
+        groupDescMap[ds.id] = {
+          ...(ds.label || (ds.name && ds.name !== ds.id) ? { label: ds.label || ds.name } : {}),
+          ...(ds.description ? { description: ds.description } : {}),
+        };
+      }
+      if (ds.groupDescriptions) {
+        for (const [groupPath, meta] of Object.entries(ds.groupDescriptions)) {
+          if (meta?.label || meta?.description) {
+            groupDescMap[groupPath] = { ...meta };
+          }
+        }
+      }
+      for (const f of ds.fields ?? ds.schema ?? []) {
         if (f.label) {
           labelMap.set(f.name, f.label);
           if (ds.id && ds.id !== 'root') labelMap.set(`${ds.id}.${f.name}`, f.label);
+        }
+        if (f.description) {
+          descMap.set(f.name, f.description);
+          if (ds.id && ds.id !== 'root') descMap.set(`${ds.id}.${f.name}`, f.description);
         }
         if (f.type) {
           typeMap.set(f.name, f.type);
@@ -156,27 +198,49 @@ export function createDesigner(container: HTMLElement, initialOptions: DesignerO
         }
       }
     }
-    const runtimeDataSources = inferredDefs.map((ds, idx) => ({
-      ...ds,
-      fields: (ds.fields ?? []).map(f => ({
+    const mergedDefs = inferredDefs.map((ds, idx) => {
+      const mergedFields = (ds.fields ?? []).map(f => ({
         ...f,
         label: f.label || labelMap.get(f.name),
+        description: f.description || descMap.get(f.name),
         type: typeMap.get(f.name) ?? f.type,
-      })),
-      ...(idx === 0 && preservedCalcs.length > 0
-        ? {
-            calculatedColumns: [
-              ...(ds.calculatedColumns ?? []),
-              ...preservedCalcs.filter(c => !(ds.calculatedColumns ?? []).some(e => e.id === c.id || e.name === c.name)),
-            ],
-          }
-        : {}),
-    }));
+      }));
+      const mergedGroups: Record<string, DataGroupMeta> = {
+        ...groupDescMap,
+        ...(ds.groupDescriptions ?? {}),
+      };
+      return {
+        ...ds,
+        ...(idx === 0 && (ds.label || preservedRootLabel) ? { label: ds.label || preservedRootLabel } : {}),
+        ...(idx === 0 && (ds.description || preservedRootDesc) ? { description: ds.description || preservedRootDesc } : {}),
+        ...(idx === 0 && Object.keys(mergedGroups).length > 0 ? { groupDescriptions: mergedGroups } : {}),
+        fields: mergedFields,
+        schema: mergedFields.map(f => ({ ...f })),
+        ...(idx === 0 && preservedCalcs.length > 0
+          ? {
+              calculatedColumns: [
+                ...(ds.calculatedColumns ?? []),
+                ...preservedCalcs.filter(c => !(ds.calculatedColumns ?? []).some(e => e.id === c.id || e.name === c.name)),
+              ],
+            }
+          : {}),
+      };
+    });
+    const runtimeDataSources = options.dataDescriptions
+      ? applyDataFieldDescriptions(mergedDefs, options.dataDescriptions, { overwrite: overwriteDescriptions })
+      : mergedDefs;
 
-    if (options.template && (forceTemplate || loadedTemplateId !== options.template.id || loadedDataSignature !== dataSig)) {
+    if (options.template && (forceTemplate || loadedTemplateId !== options.template.id)) {
       loadedTemplateId = options.template.id;
       loadedDataSignature = dataSig;
+      loadedDescriptionsRef = options.dataDescriptions;
       store.getState().loadTemplate({ ...options.template, dataSources: runtimeDataSources });
+    } else if (loadedDataSignature !== dataSig || descriptionsChanged || overwriteDescriptions) {
+      loadedDataSignature = dataSig;
+      loadedDescriptionsRef = options.dataDescriptions;
+      if (runtimeDataSources.length > 0) {
+        store.getState().updateTemplate(tpl => ({ ...tpl, dataSources: runtimeDataSources }));
+      }
     }
     if (options.data != null) {
       store.getState().setDataSources(expandJsonDataBySources(options.data, runtimeDataSources));
@@ -240,6 +304,7 @@ export function createDesigner(container: HTMLElement, initialOptions: DesignerO
       const prevLocale = options.locale;
       const templateChanged = partial.template !== undefined && partial.template !== options.template;
       const dataChanged = partial.data !== undefined && partial.data !== options.data;
+      const descriptionsChanged = partial.dataDescriptions !== undefined && partial.dataDescriptions !== options.dataDescriptions;
       options = { ...options, ...partial };
 
       if (partial.locale && partial.locale !== prevLocale) {
@@ -249,8 +314,11 @@ export function createDesigner(container: HTMLElement, initialOptions: DesignerO
         }
       }
 
-      if (templateChanged || dataChanged) {
-        syncTemplateAndData(templateChanged && partial.template?.id !== loadedTemplateId);
+      if (templateChanged || dataChanged || descriptionsChanged) {
+        syncTemplateAndData(
+          templateChanged && partial.template?.id !== loadedTemplateId,
+          descriptionsChanged && !templateChanged,
+        );
       }
 
       shell.update({
@@ -277,6 +345,10 @@ export function createDesigner(container: HTMLElement, initialOptions: DesignerO
     setData(data) {
       options = { ...options, data };
       syncTemplateAndData(false);
+    },
+    setDataDescriptions(descriptions) {
+      options = { ...options, dataDescriptions: descriptions };
+      syncTemplateAndData(false, true);
     },
     setLocale(locale) {
       this.update({ locale });

@@ -136,29 +136,42 @@ function joinList(value: string[] | undefined): string {
 export function createTextFormatEditor(options: TextFormatEditorOptions): HTMLDivElement {
   const { i18n, onChange, disabled = false, isFieldDisabled, labelWidth = 88 } = options;
   const t = i18n.t;
-  const format = normalizeFormat(options.value, t);
-  const previewText = formatValue(getPreviewValue(format.type, t('formatEditor.previewText')), format);
+  let format = normalizeFormat(options.value, t);
   const fieldDisabled = (path: string) => disabled || (isFieldDisabled?.(path) ?? false);
 
+  const previewValEl = h('span', {
+    text: formatValue(getPreviewValue(format.type, t('formatEditor.previewText')), format) || '-',
+    style: { color: 'var(--rd-text, #262626)', fontSize: 12, fontWeight: 600, wordBreak: 'break-all' },
+  });
+
+  const refreshPreview = () => {
+    const nextPreview = formatValue(getPreviewValue(format.type, t('formatEditor.previewText')), format);
+    previewValEl.textContent = nextPreview || '-';
+  };
+
   const updateFormat = (updates: Partial<TextFormatConfig>) => {
-    onChange({ ...format, ...updates });
+    format = { ...format, ...updates };
+    refreshPreview();
+    onChange(format);
   };
 
   const changeType = (type: TextFormatType) => {
     const defaults = createDefaultFormat(type, t);
-    onChange({
+    format = {
       ...defaults,
       nullValue: format.nullValue ?? defaults.nullValue,
       trueText: format.trueText ?? defaults.trueText,
       falseText: format.falseText ?? defaults.falseText,
       pattern: type === 'custom' ? format.pattern ?? '' : defaults.pattern,
-    });
+    };
+    refreshPreview();
+    onChange(format);
   };
 
   const fieldRow = (label: string, control: HTMLElement) => h(
     'div',
     { style: { display: 'grid', gridTemplateColumns: `${labelWidth}px minmax(0, 1fr)`, gap: 10, alignItems: 'center' } },
-    h('span', { text: label, style: { fontSize: 12, color: '#595959' } }),
+    h('span', { text: label, style: { fontSize: 12, color: 'var(--rd-muted, #595959)' } }),
     control,
   );
 
@@ -172,10 +185,17 @@ export function createTextFormatEditor(options: TextFormatEditorOptions): HTMLDi
       'div',
       {
         attrs: { 'data-testid': 'format-editor-preview' },
-        style: { border: '1px solid #d9d9d9', borderRadius: 4, display: 'grid', gap: 4, padding: '8px 10px', background: '#fafafa' },
+        style: {
+          border: '1px solid var(--rd-border, #d9d9d9)',
+          borderRadius: 4,
+          display: 'grid',
+          gap: 4,
+          padding: '8px 10px',
+          background: 'var(--rd-surface-alt, #fafafa)',
+        },
       },
-      h('span', { text: t('formatEditor.preview'), style: { color: '#8c8c8c', fontSize: 12 } }),
-      h('span', { text: previewText || '-', style: { color: '#262626', fontSize: 12, fontWeight: 600, wordBreak: 'break-all' } }),
+      h('span', { text: t('formatEditor.preview'), style: { color: 'var(--rd-muted, #8c8c8c)', fontSize: 12 } }),
+      previewValEl,
     ),
   );
 

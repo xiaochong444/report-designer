@@ -1,7 +1,7 @@
 import { createIcon, type DesignerIconName } from './icons';
 import { applyStyles, h, type ChildNodeLike, type StyleMap } from './dom';
 
-function resolveDesignerTheme(anchor?: HTMLElement | null): string {
+export function resolveDesignerTheme(anchor?: HTMLElement | null): string {
   const scoped = anchor?.closest?.('.rd-designer-shell')?.getAttribute('data-theme');
   if (scoped) return scoped;
   if (typeof document !== 'undefined') {
@@ -14,7 +14,7 @@ function resolveDesignerTheme(anchor?: HTMLElement | null): string {
 export function syncOpenPortalThemes(theme: string): void {
   if (typeof document === 'undefined') return;
   document.querySelectorAll<HTMLElement>(
-    '.rd-ui-modal-backdrop, .rd-ui-menu, .rd-ui-popover, .rd-ui-toast-container',
+    '.rd-ui-modal-backdrop, .rd-ui-menu, .rd-ui-popover, .rd-ui-toast-container, .rd-expr-ac-popover',
   ).forEach(el => {
     el.dataset.theme = theme;
   });
@@ -26,6 +26,7 @@ export interface ButtonOptions {
   title?: string;
   icon?: DesignerIconName | HTMLElement | SVGElement;
   variant?: 'default' | 'primary' | 'text' | 'link' | 'dashed';
+  size?: 'small' | 'middle';
   danger?: boolean;
   circle?: boolean;
   block?: boolean;
@@ -42,15 +43,20 @@ export function createButton(options: ButtonOptions): HTMLButtonElement {
   if (options.variant && options.variant !== 'default') {
     classes.push(`rd-ui-btn-${options.variant}`);
   }
+  if (options.size === 'small') classes.push('rd-ui-btn-sm');
   if (options.danger) classes.push('rd-ui-btn-danger');
   if (options.circle) classes.push('rd-ui-btn-circle');
   if (options.block) classes.push('rd-ui-btn-block');
   if (options.className) classes.push(options.className);
 
+  const btnStyle: StyleMap | undefined = options.size === 'small'
+    ? { height: 22, padding: '0 6px', fontSize: 11, ...(options.style ?? {}) }
+    : options.style;
+
   const btn = h('button', {
     className: classes.join(' '),
     title: options.title ?? options.ariaLabel,
-    style: options.style,
+    style: btnStyle,
     attrs: {
       type: 'button',
       'aria-label': options.ariaLabel,
@@ -189,6 +195,18 @@ export function createNumberInput(options: NumberInputOptions): HTMLInputElement
     };
     input.addEventListener('change', emit);
     input.addEventListener('input', emit);
+    input.addEventListener('keydown', (ev: KeyboardEvent) => {
+      if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && (ev.shiftKey || ev.altKey)) {
+        ev.preventDefault();
+        const current = Number(input.value) || 0;
+        const delta = ev.shiftKey ? 10 : 0.1;
+        let next = current + (ev.key === 'ArrowUp' ? delta : -delta);
+        if (options.min !== undefined) next = Math.max(Number(options.min), next);
+        if (options.max !== undefined) next = Math.min(Number(options.max), next);
+        input.value = String(Math.round(next * 100) / 100);
+        emit();
+      }
+    });
   }
   return input;
 }
@@ -414,11 +432,17 @@ export function createSelect<T extends string | number = string>(options: Select
     const popHeight = popover.offsetHeight || Math.min(280, visibleItems.length * 28 + (showSearch ? 44 : 12));
     let left = rect.left;
     let top = rect.bottom + 4;
+    const spaceBelow = Math.max(100, window.innerHeight - rect.bottom - 12);
+    const spaceAbove = Math.max(100, rect.top - 12);
     if (left + popWidth > window.innerWidth - 8) {
       left = Math.max(8, window.innerWidth - popWidth - 8);
     }
-    if (top + popHeight > window.innerHeight - 8 && rect.top - popHeight - 4 >= 8) {
-      top = rect.top - popHeight - 4;
+    if (top + popHeight > window.innerHeight - 8 && spaceAbove > spaceBelow) {
+      const clampedHeight = Math.min(popHeight, spaceAbove);
+      listEl.style.maxHeight = `${Math.max(80, clampedHeight - (showSearch ? 44 : 12))}px`;
+      top = Math.max(8, rect.top - clampedHeight - 4);
+    } else if (top + popHeight > window.innerHeight - 8) {
+      listEl.style.maxHeight = `${Math.max(80, spaceBelow - (showSearch ? 44 : 12))}px`;
     }
     popover.style.left = `${Math.max(8, left)}px`;
     popover.style.top = `${Math.max(8, top)}px`;
@@ -442,6 +466,10 @@ export function createSelect<T extends string | number = string>(options: Select
       close();
     };
     const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Tab') {
+        close();
+        return;
+      }
       if (ev.key === 'Escape') {
         ev.preventDefault();
         ev.stopPropagation();
@@ -746,6 +774,8 @@ function openColorPickerPopover(options: {
       const handleUp = () => {
         window.removeEventListener('mousemove', handleMove);
         window.removeEventListener('mouseup', handleUp);
+        // Commit final picked color once on pointer release to avoid flooding Undo history
+        options.onSelect(isEmpty ? '' : currentHex);
       };
       window.addEventListener('mousemove', handleMove);
       window.addEventListener('mouseup', handleUp);
@@ -759,7 +789,7 @@ function openColorPickerPopover(options: {
     val = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
     isEmpty = false;
     currentHex = rgbToHex(...hsvToRgb(hue, sat, val));
-    syncVisuals(true);
+    syncVisuals(false);
   });
 
   bindDrag(hueBar, (clientX) => {
@@ -768,7 +798,7 @@ function openColorPickerPopover(options: {
     hue = Math.max(0, Math.min(359.9, ((clientX - rect.left) / rect.width) * 360));
     isEmpty = false;
     currentHex = rgbToHex(...hsvToRgb(hue, sat, val));
-    syncVisuals(true);
+    syncVisuals(false);
   });
 
   hexField.addEventListener('change', () => {
@@ -870,20 +900,30 @@ function openColorPickerPopover(options: {
       close();
     }
   };
-  document.addEventListener('mousedown', onOutsideDown, true);
-  document.addEventListener('keydown', onKeyDown, true);
+  const onScroll = (ev: Event) => {
+    const target = ev.target as Node | null;
+    if (target && popover.contains(target)) return;
+    close();
+  };
 
   const close = () => {
     if (closed) return;
     closed = true;
     document.removeEventListener('mousedown', onOutsideDown, true);
     document.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('scroll', onScroll, true);
+    window.removeEventListener('resize', close);
     popover.remove();
     if (activeColorPopoverClose === close) {
       activeColorPopoverClose = null;
     }
     options.onClose?.();
   };
+
+  document.addEventListener('mousedown', onOutsideDown, true);
+  document.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('scroll', onScroll, true);
+  window.addEventListener('resize', close);
 
   activeColorPopoverClose = close;
   return close;
@@ -1282,6 +1322,8 @@ export interface ModalController {
   close: () => void;
 }
 
+const activeModalStack: symbol[] = [];
+
 export function openModal(options: ModalOptions): ModalController {
   const backdrop = h('div', {
     className: `rd-ui-modal-backdrop${options.fullscreen ? ' is-fullscreen' : ''}`,
@@ -1328,18 +1370,47 @@ export function openModal(options: ModalOptions): ModalController {
     }
   });
 
+  const previousActive = document.activeElement as HTMLElement | null;
+  const modalToken = Symbol('rd-modal');
+  activeModalStack.push(modalToken);
+
   const onKeyDown = (event: KeyboardEvent) => {
+    if (activeModalStack[activeModalStack.length - 1] !== modalToken) return;
     if (event.key === 'Escape') {
-      event.stopPropagation();
+      event.preventDefault();
+      event.stopImmediatePropagation();
       options.onClose();
+      return;
+    }
+    if (event.key === 'Tab') {
+      const focusables = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter(el => el.offsetParent !== null);
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
     }
   };
   document.addEventListener('keydown', onKeyDown);
   document.body.appendChild(backdrop);
 
   const close = () => {
+    const idx = activeModalStack.lastIndexOf(modalToken);
+    if (idx >= 0) activeModalStack.splice(idx, 1);
     document.removeEventListener('keydown', onKeyDown);
     backdrop.remove();
+    if (previousActive && previousActive.isConnected && typeof previousActive.focus === 'function') {
+      previousActive.focus();
+    }
   };
 
   return {
@@ -1492,7 +1563,32 @@ export function openFloatingMenu(options: {
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
       closeAll();
+      return;
+    }
+    const topMenu = openMenus[openMenus.length - 1];
+    if (!topMenu) return;
+    const buttons = Array.from(topMenu.querySelectorAll<HTMLButtonElement>('.rd-ui-menu-item:not([disabled])'));
+    if (buttons.length === 0) return;
+    const curIdx = buttons.findIndex(btn => btn === document.activeElement || btn.classList.contains('is-keyboard-focus'));
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      buttons.forEach(b => b.classList.remove('is-keyboard-focus'));
+      const nextIdx = event.key === 'ArrowDown'
+        ? (curIdx < 0 ? 0 : (curIdx + 1) % buttons.length)
+        : (curIdx <= 0 ? buttons.length - 1 : curIdx - 1);
+      buttons[nextIdx].classList.add('is-keyboard-focus');
+      buttons[nextIdx].focus();
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      if (curIdx >= 0) {
+        event.preventDefault();
+        buttons[curIdx].click();
+      }
+    } else if (event.key === 'ArrowLeft' && openMenus.length > 1) {
+      event.preventDefault();
+      closeMenusFromDepth(openMenus.length - 1);
     }
   };
 

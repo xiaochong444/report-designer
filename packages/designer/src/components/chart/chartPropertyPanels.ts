@@ -273,6 +273,17 @@ export function buildChartPropertySections(args: BuildChartPropertySectionsArgs)
         }),
       );
     }
+    dataForm.appendChild(
+      createFormItem(
+        i18n.locale === 'en-US' ? 'Filter Expr' : '数据筛选表达式',
+        createInput({
+          ariaLabel: i18n.locale === 'en-US' ? 'Chart Filter Expression' : '图表筛选表达式',
+          value: binding.filterExpression ?? '',
+          placeholder: '{amount} > 0',
+          onChange: filterExpression => updateBinding({ filterExpression: filterExpression || undefined }),
+        }),
+      ),
+    );
   }
 
   // 3. Title
@@ -451,6 +462,19 @@ export function buildChartPropertySections(args: BuildChartPropertySectionsArgs)
         }),
       ),
     );
+    if (lbl.content === 'custom') {
+      lblForm.appendChild(
+        createFormItem(
+          i18n.locale === 'en-US' ? 'Custom Template' : '自定义模板',
+          createInput({
+            ariaLabel: i18n.locale === 'en-US' ? 'Custom Label Template' : '自定义标签模板',
+            value: lbl.customTemplate ?? '',
+            placeholder: '{name}: {value}',
+            onChange: customTemplate => updateLbl({ customTemplate: customTemplate || undefined }),
+          }),
+        ),
+      );
+    }
     lblForm.appendChild(
       createFormItem(
         t('chartLabelType'),

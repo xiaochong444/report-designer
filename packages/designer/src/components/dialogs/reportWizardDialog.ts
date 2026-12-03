@@ -1,5 +1,6 @@
 import type { Band, DataField, PageOrientation, ReportComponent, ReportTemplate, TableComponent, TextComponent } from '@report-designer/core';
 import { createDefaultTemplate } from '@report-designer/core';
+import { formatGroupDisplayLabel } from '../../data-source-fields';
 import { createButton, createCheckbox, createFormItem, createInput, createSelect, openModal, showToast } from '../../ui/controls';
 import { h, type DesignerContext } from '../../ui/dom';
 
@@ -87,7 +88,7 @@ function discoverWizardSchema(ctx: DesignerContext): {
 
   const arraySources: DiscoveredArraySource[] = Array.from(arrayFieldBuckets.entries()).map(([id, cols]) => ({
     id,
-    label: `${id} (${st.dataSources?.[id]?.length ?? 0})`,
+    label: `${formatGroupDisplayLabel(st.template.dataSources, id)} (${st.dataSources?.[id]?.length ?? 0})`,
     rowCount: st.dataSources?.[id]?.length ?? 0,
     fields: cols,
   }));
@@ -106,12 +107,14 @@ export function buildWizardReportTemplate(args: {
   selectedDetailFields: Array<{ name: string; label: string; type: string }>;
   includeTotals: boolean;
   includePageFooter: boolean;
+  locale?: 'zh-CN' | 'en-US';
 }): ReportTemplate {
+  const isEn = args.locale === 'en-US';
   const paper = PAPER_PRESETS[args.paper] ?? PAPER_PRESETS.a4p;
   const theme = WIZARD_THEMES.find(t => t.id === args.themeId) ?? WIZARD_THEMES[0];
   const tpl = createDefaultTemplate();
   tpl.id = args.baseTemplate.id || tpl.id;
-  tpl.name = args.title.trim() || '新建报表';
+  tpl.name = args.title.trim() || (isEn ? 'New Report' : '新建报表');
   tpl.dataSources = args.baseTemplate.dataSources;
   tpl.parameters = args.baseTemplate.parameters;
   tpl.variables = args.baseTemplate.variables;
@@ -329,7 +332,7 @@ export function buildWizardReportTemplate(args: {
             cells: args.selectedDetailFields.map((f, i) => ({
               id: `cf_${i}`,
               text: i === 0
-                ? '合计'
+                ? (isEn ? 'Total' : '合计')
                 : f.type === 'number'
                   ? `SUM({${args.detailArrayId}.${f.name}})`
                   : '',
@@ -378,7 +381,7 @@ export function buildWizardReportTemplate(args: {
           y: 2,
           width: contentW * 0.5,
           height: 6,
-          text: '打印日期: {Today}',
+          text: isEn ? 'Print Date: {Today}' : '打印日期: {Today}',
           font: { family: 'Microsoft YaHei', size: 8, color: '#64748b' },
           textAlign: 'left',
           verticalAlign: 'middle',
@@ -391,7 +394,7 @@ export function buildWizardReportTemplate(args: {
           y: 2,
           width: contentW * 0.5,
           height: 6,
-          text: '第 {PageNumber} 页 / 共 {TotalPages} 页',
+          text: isEn ? 'Page {PageNumber} of {TotalPages}' : '第 {PageNumber} 页 / 共 {TotalPages} 页',
           font: { family: 'Microsoft YaHei', size: 8, color: '#64748b' },
           textAlign: 'right',
           verticalAlign: 'middle',
@@ -403,7 +406,7 @@ export function buildWizardReportTemplate(args: {
   tpl.pages = [
     {
       id: args.baseTemplate.pages[0]?.id || 'page_1',
-      name: '页面 1',
+      name: isEn ? 'Page 1' : '页面 1',
       width: paper.width,
       height: paper.height,
       orientation: paper.orientation,
@@ -436,6 +439,29 @@ export function openReportWizardDialog(ctx: DesignerContext): void {
     attrs: { 'data-testid': 'report-wizard-dialog' },
     style: { display: 'flex', flexDirection: 'column', gap: 12 },
   });
+
+  const existingCompCount = st.template.pages.reduce(
+    (sum, p) => sum + p.bands.reduce((bs, b) => bs + b.components.length, 0),
+    0,
+  );
+  if (existingCompCount > 0) {
+    body.appendChild(
+      h('div', {
+        style: {
+          padding: '6px 10px',
+          borderRadius: 4,
+          fontSize: 12,
+          background: 'var(--rd-surface-alt, #fffbeb)',
+          border: '1px solid var(--rd-border, #fcd34d)',
+          color: 'var(--rd-text, #92400e)',
+        },
+        text: lbl(
+          `提示：当前模板已有 ${existingCompCount} 个组件，生成后将替换当前画布内容（支持 Ctrl+Z 一键撤销）。`,
+          `Note: Current template has ${existingCompCount} component(s) and will be replaced (press Ctrl+Z to undo).`,
+        ),
+      }),
+    );
+  }
 
   body.appendChild(
     createFormItem(
@@ -517,7 +543,7 @@ export function openReportWizardDialog(ctx: DesignerContext): void {
       colGrid.appendChild(
         createCheckbox({
           checked: selectedDetailSet.has(f.name),
-          label: `${f.label}${f.type === 'number' ? ' (数值)' : ''}`,
+          label: `${f.label}${f.type === 'number' ? lbl(' (数值)', ' (Number)') : ''}`,
           onChange: checked => {
             if (checked) selectedDetailSet.add(f.name);
             else selectedDetailSet.delete(f.name);
@@ -578,6 +604,7 @@ export function openReportWizardDialog(ctx: DesignerContext): void {
             selectedDetailFields: (detailSrc?.fields ?? []).filter(f => selectedDetailSet.has(f.name)),
             includeTotals,
             includePageFooter,
+            locale: ctx.getLocale(),
           });
           ctx.store.getState().applyWizardTemplate(nextTemplate);
           showToast(lbl('已通过向导生成报表模板（可随时 Ctrl+Z 撤销）', 'Report generated (press Ctrl+Z to undo)'), 'success');

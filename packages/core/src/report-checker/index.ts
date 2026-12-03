@@ -28,8 +28,8 @@ export interface ReportCheckIssue {
   ownerName?: string;
 }
 
-function validateExpressionSyntax(raw: string | undefined): string | null {
-  if (!raw || !raw.trim()) return null;
+function validateExpressionSyntax(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
   const trimmed = raw.trim();
   const openCount = (trimmed.match(/\{/g) ?? []).length;
   const closeCount = (trimmed.match(/\}/g) ?? []).length;
@@ -77,7 +77,16 @@ export function checkReportTemplate(template: ReportTemplate): ReportCheckIssue[
     return issues;
   }
 
-  const dataSourceIds = new Set((template.dataSources ?? []).map(ds => ds.id));
+  const dataSourceIds = new Set<string>();
+  for (const ds of template.dataSources ?? []) {
+    dataSourceIds.add(ds.id);
+    for (const field of [...(ds.fields ?? []), ...(ds.schema ?? [])]) {
+      const parts = field.name.split('.').filter(Boolean);
+      for (let i = 1; i < parts.length; i += 1) {
+        dataSourceIds.add(parts.slice(0, i).join('.'));
+      }
+    }
+  }
   const relationIds = new Set((template.relations ?? []).map(rel => rel.id));
   const seenNames = new Map<string, { pageId: string; bandId: string; comp: ReportComponent }>();
 

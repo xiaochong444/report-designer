@@ -1,6 +1,9 @@
 import type { DataSource } from '@report-designer/core';
+import { createDefaultTemplate } from '@report-designer/core';
 import type { DesignerI18n } from '../../i18n';
 import { formatDataFieldExpression, formatDataFieldLabel } from '../../data-source-fields';
+import { validateReportExpression } from '../../expression/expression-validation';
+import { attachExpressionAutocomplete } from './expressionFieldControl';
 import { h } from '../../ui/dom';
 import { createButton, createTextArea } from '../../ui/controls';
 
@@ -11,20 +14,15 @@ export interface InlineExpressionEditorOptions {
   onChange: (value: string) => void;
 }
 
-function isExpressionValid(value: string): boolean {
-  let balance = 0;
-  for (const char of value) {
-    if (char === '{') balance += 1;
-    if (char === '}') balance -= 1;
-    if (balance < 0) return false;
-  }
-  return balance === 0;
-}
-
 export function createInlineExpressionEditor(options: InlineExpressionEditorOptions): HTMLDivElement {
   const { dataSources, i18n, onChange } = options;
   const t = i18n.t;
   let currentValue = options.value;
+
+  const syntheticTemplate = {
+    ...createDefaultTemplate('Inline'),
+    dataSources,
+  };
 
   const findNumericField = () => {
     for (const source of dataSources) {
@@ -40,8 +38,9 @@ export function createInlineExpressionEditor(options: InlineExpressionEditorOpti
   const statusEl = h('div', { style: { fontSize: 12 } });
 
   const updateStatus = () => {
-    const valid = isExpressionValid(currentValue);
-    statusEl.textContent = valid ? t('expressionEditor.inline.valid') : t('expressionEditor.inline.invalid');
+    const errors = validateReportExpression(currentValue, syntheticTemplate).filter(d => d.severity === 'error');
+    const valid = errors.length === 0;
+    statusEl.textContent = valid ? t('expressionEditor.inline.valid') : `${t('expressionEditor.inline.invalid')}: ${errors[0].message}`;
     statusEl.style.color = valid ? '#16a34a' : '#dc2626';
   };
 
@@ -56,9 +55,25 @@ export function createInlineExpressionEditor(options: InlineExpressionEditorOpti
     },
   });
 
-  const append = (snippet: string) => {
-    currentValue = `${currentValue}${snippet}`;
+  attachExpressionAutocomplete(textarea, {
+    getTemplate: () => syntheticTemplate,
+    getDataSources: () => ({}),
+    getLocale: () => i18n.locale,
+    onValueUpdated: next => {
+      currentValue = next;
+      updateStatus();
+      onChange(next);
+    },
+  });
+
+  const insertAtCursor = (snippet: string) => {
+    const start = textarea.selectionStart ?? currentValue.length;
+    const end = textarea.selectionEnd ?? currentValue.length;
+    currentValue = `${currentValue.slice(0, start)}${snippet}${currentValue.slice(end)}`;
     textarea.value = currentValue;
+    const nextPos = start + snippet.length;
+    textarea.focus();
+    textarea.setSelectionRange?.(nextPos, nextPos);
     updateStatus();
     onChange(currentValue);
   };
@@ -69,7 +84,7 @@ export function createInlineExpressionEditor(options: InlineExpressionEditorOpti
       fieldRow.appendChild(
         createButton({
           label: formatDataFieldLabel(source.id, field.name),
-          onClick: () => append(formatDataFieldExpression(source.id, field.name)),
+          onClick: () => insertAtCursor(formatDataFieldExpression(source.id, field.name)),
         }),
       );
     }
@@ -81,13 +96,15 @@ export function createInlineExpressionEditor(options: InlineExpressionEditorOpti
       label: 'SUM',
       onClick: () => {
         if (numericField) {
-          append(`SUM(${formatDataFieldExpression(numericField.source.id, numericField.field.name)})`);
+          insertAtCursor(`SUM(${formatDataFieldExpression(numericField.source.id, numericField.field.name)})`);
+        } else {
+          insertAtCursor('SUM()');
         }
       },
     }),
   );
-  helperRow.appendChild(createButton({ label: '{PageNumber}', onClick: () => append('{PageNumber}') }));
-  helperRow.appendChild(createButton({ label: '{TotalPages}', onClick: () => append('{TotalPages}') }));
+  helperRow.appendChild(createButton({ label: '{PageNumber}', onClick: () => insertAtCursor('{PageNumber}') }));
+  helperRow.appendChild(createButton({ label: '{TotalPages}', onClick: () => insertAtCursor('{TotalPages}') }));
 
   updateStatus();
 

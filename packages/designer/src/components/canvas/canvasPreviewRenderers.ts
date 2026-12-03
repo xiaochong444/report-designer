@@ -46,6 +46,8 @@ export interface TableEditingCallbacks {
   onStartTableCellEdit: (selection: TableCellSelection, text: string) => void;
   onEditTextChange: (text: string) => void;
   onFinishTableCellEdit: (text: string) => void;
+  onCancelTableCellEdit?: () => void;
+  attachAutocomplete?: (el: HTMLTextAreaElement) => void;
 }
 
 function verticalAlignToFlex(value?: string): string {
@@ -264,7 +266,9 @@ export function renderComponentCanvasContent(
       });
     }
     case 'gauge': {
-      const numericVal = typeof anyComp.value === 'number' ? anyComp.value : (Number(anyComp.value) || 72);
+      const rawGaugeVal = typeof anyComp.value === 'string' && resolveLiveText ? resolveLiveText(anyComp.value) : anyComp.value;
+      const numericVal = typeof rawGaugeVal === 'number' ? rawGaugeVal : (Number(rawGaugeVal) || 72);
+      const rawGaugeLabel = typeof anyComp.label === 'string' && resolveLiveText ? resolveLiveText(anyComp.label) : anyComp.label;
       const svgMarkup = buildGaugeSvgMarkup(
         {
           gaugeType: anyComp.gaugeType ?? 'semicircle',
@@ -272,7 +276,7 @@ export function renderComponentCanvasContent(
           min: anyComp.min ?? 0,
           max: anyComp.max ?? 100,
           target: anyComp.target,
-          label: anyComp.label ?? 'KPI',
+          label: rawGaugeLabel ?? 'KPI',
           unit: anyComp.unit ?? '%',
           accentColor: anyComp.accentColor ?? '#1677ff',
           trackColor: anyComp.trackColor ?? '#e2e8f0',
@@ -288,12 +292,15 @@ export function renderComponentCanvasContent(
         style: { width: '100%', height: '100%', overflow: 'hidden', background: anyComp.backgroundColor || 'transparent' },
       });
     }
-    case 'richtext':
+    case 'richtext': {
+      const rawHtml = String(anyComp.html || '');
+      const shownHtml = resolveLiveText ? resolveLiveText(rawHtml) : rawHtml;
       return h('div', {
         attrs: { 'data-testid': 'designer-component-richtext-content' },
-        html: sanitizeRichHtml(anyComp.html || ''),
+        html: sanitizeRichHtml(shownHtml),
         style: { width: '100%', height: '100%', overflow: 'hidden' },
       });
+    }
     case 'subreport':
       return h('div', {
         text: `${labels.subreportPlaceholder}: ${anyComp.templateUrl || labels.localTemplatePlaceholder}`,
@@ -316,6 +323,11 @@ export function renderComponentCanvasContent(
       const children: ReportComponent[] = (anyComp.components ?? []).slice().sort((a: any, b: any) => (a.zOrder ?? 0) - (b.zOrder ?? 0));
       for (const child of children) {
         const childBox = h('div', {
+          attrs: {
+            'data-component-id': child.id,
+            'data-component-type': child.type,
+            'data-panel-child': comp.id,
+          },
           style: {
             position: 'absolute',
             left: safeCssNumber(mmToPx(child.x)),
@@ -325,10 +337,11 @@ export function renderComponentCanvasContent(
             boxSizing: 'border-box',
             overflow: 'hidden',
             padding: 0,
+            cursor: 'pointer',
             ...getCompBoxStyle(child),
           },
         });
-        childBox.appendChild(renderComponentCanvasContent(child, '', null, labels));
+        childBox.appendChild(renderComponentCanvasContent(child, bandId, selectedTableCell, labels, tableEditing, resolveLiveText));
         const borderOverlay = createComponentBorderOverlay(child, 150);
         if (borderOverlay) childBox.appendChild(borderOverlay);
         wrap.appendChild(childBox);
@@ -574,7 +587,8 @@ function renderTablePreview(
       });
 
       if (isEditing && editing) {
-        const input = h('input', {
+        let settled = false;
+        const input = h('textarea', {
           attrs: { 'aria-label': '单元格文本' },
           style: {
             width: '100%',
@@ -587,22 +601,40 @@ function renderTablePreview(
             textAlign: 'inherit',
             padding: 0,
             minWidth: 0,
+            resize: 'none',
+            overflow: 'hidden',
           },
           on: {
             pointerdown: e => e.stopPropagation(),
             mousedown: e => e.stopPropagation(),
           },
-        });
+        }) as HTMLTextAreaElement;
         input.value = editing.editText;
+        editing.attachAutocomplete?.(input);
         input.addEventListener('input', () => editing.onEditTextChange(input.value));
         input.addEventListener('keydown', (ev) => {
-          if (ev.key === 'Enter' || ev.key === 'Escape') {
+          if (ev.key === 'Escape') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            settled = true;
+            if (editing.onCancelTableCellEdit) editing.onCancelTableCellEdit();
+            else editing.onFinishTableCellEdit(cell.text ?? '');
+            return;
+          }
+          if (ev.key === 'Enter' && !ev.shiftKey) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            settled = true;
             editing.onFinishTableCellEdit(input.value);
           }
         });
-        input.addEventListener('blur', () => editing.onFinishTableCellEdit(input.value));
+        input.addEventListener('blur', () => {
+          if (settled) return;
+          settled = true;
+          editing.onFinishTableCellEdit(input.value);
+        });
         cellEl.appendChild(input);
-        window.setTimeout(() => input.focus(), 0);
+        window.setTimeout(() => { input.focus(); input.select(); }, 0);
       } else {
         const rawCellText = cell.text ?? '';
         const shownText = resolveLiveText ? resolveLiveText(rawCellText) : rawCellText;
@@ -628,8 +660,8 @@ function renderTablePreview(
               'data-table-id': normalized.id,
               'data-band-id': bandId,
               'data-table-row': rowIndex,
-              'data-table-column': columnIndex,
-              'data-cell-width': widths[columnIndex],
+              'data-table-column': columnIndex + colSpan - 1,
+              'data-cell-width': widths[columnIndex + colSpan - 1],
             },
             style: {
               position: 'absolute',
@@ -650,8 +682,8 @@ function renderTablePreview(
             'data-table-row-resize': '',
             'data-table-id': normalized.id,
             'data-band-id': bandId,
-            'data-table-row': rowIndex,
-            'data-row-height': rowHeights[rowIndex] ?? 8,
+            'data-table-row': rowIndex + rowSpan - 1,
+            'data-row-height': rowHeights[rowIndex + rowSpan - 1] ?? 8,
           },
           style: {
             position: 'absolute',

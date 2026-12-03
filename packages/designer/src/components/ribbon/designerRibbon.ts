@@ -1,5 +1,4 @@
 import {
-  checkReportTemplate,
   getReportFontOptions,
   type Band,
   type BandType,
@@ -9,11 +8,14 @@ import {
   type Margins,
   type Page,
   type ReportComponent,
+  type TableComponent,
   type TextComponent,
 } from '@report-designer/core';
 import { hasChartRenderer, onChartRendererChange } from '@report-designer/viewer';
 import type { DesignerMessageKey } from '../../i18n';
 import { isTextStylePropertyLocked } from '../../text-style-application';
+import { checkReportTemplateCached } from '../../report-checker-cache';
+import { normalizeTable } from '../../table/table-structure';
 import { BAND_COLORS, BAND_DESCRIPTION_KEYS, BAND_GLYPH_KEYS, BAND_LABEL_KEYS, SUPPORTED_INSERT_BAND_TYPES } from '../../band-metadata';
 import { createDefaultComponent } from '../../component-factory';
 import { COMPONENT_TYPES } from '../../component-palette-model';
@@ -24,7 +26,7 @@ import { openPageSetupDialog } from '../dialogs/pageSetupDialog';
 import { openReportCheckerDialog } from '../dialogs/reportCheckerDialog';
 import { openReportWizardDialog } from '../dialogs/reportWizardDialog';
 import { DisposableStore, h, type DesignerContext } from '../../ui/dom';
-import { createButton, createColorPicker, createSelect, openFloatingMenu, type ContextMenuEntry } from '../../ui/controls';
+import { createButton, createColorPicker, createSelect, openFloatingMenu, showToast, type ContextMenuEntry } from '../../ui/controls';
 import { createIcon, type DesignerIconName } from '../../ui/icons';
 
 const BASE_TAB_KEYS = ['home', 'insert', 'pageLayout', 'layout', 'preview'] as const;
@@ -66,6 +68,7 @@ function componentIconName(type: ComponentType): DesignerIconName {
 export interface DesignerRibbonOptions {
   onSave?: DesignerSaveHandler;
   enableCharts?: boolean;
+  onOpenReportChecker?: () => void;
 }
 
 export interface DesignerRibbonInstance {
@@ -189,7 +192,34 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
     const borderDisabled = (!hasSelection && !state.selectedTableCell) || isStyleLocked('border');
     const fontOptions = getReportFontOptions(state.template.fonts, ctx.getLocale());
     const bgColor = state.getSelectedBackgroundColor();
-    const checkIssues = checkReportTemplate(state.template);
+    const checkIssues = checkReportTemplateCached(state.template);
+
+    const hasAllBorders = (() => {
+      if (state.selectedTableCell && page) {
+        const b = page.bands.find(item => item.id === state.selectedTableCell!.bandId);
+        const tbl = b?.components.find(c => c.id === state.selectedTableCell!.tableId && c.type === 'table') as TableComponent | undefined;
+        const cell = tbl ? normalizeTable(tbl).rows?.[state.selectedTableCell.startRow]?.cells[state.selectedTableCell.startColumn] : undefined;
+        const br = cell?.border ?? tbl?.border;
+        return Boolean(br && br.style !== 'none' && br.width > 0 && br.sides.top && br.sides.right && br.sides.bottom && br.sides.left);
+      }
+      if (selectedEntries.length > 0) {
+        const br = (selectedEntries[0].comp as any).border;
+        return Boolean(br && br.style !== 'none' && br.width > 0 && br.sides?.top && br.sides?.right && br.sides?.bottom && br.sides?.left);
+      }
+      return false;
+    })();
+
+    const triggerSave = () => {
+      void saveTemplate(ctx.store.getState().template, options.onSave, {
+        onSuccess: () => {
+          ctx.store.getState().markSaved();
+          showToast(lbl('报表已保存', 'Report saved'), 'success');
+        },
+        onError: (err) => {
+          showToast(lbl(`保存失败：${String(err)}`, `Save failed: ${String(err)}`), 'error');
+        },
+      });
+    };
 
     // Tabs
     tabsBar.textContent = '';
@@ -241,6 +271,18 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
       const cellSel = state.selectedTableCell;
       const curRow = cellSel?.startRow ?? 0;
       const curCol = cellSel?.startColumn ?? 0;
+      const activeTableRaw = (
+        singleEntry?.comp.type === 'table'
+          ? singleEntry.comp
+          : cellSel && page
+            ? page.bands.find(b => b.id === cellSel.bandId)?.components.find(c => c.id === cellSel.tableId && c.type === 'table')
+            : undefined
+      ) as TableComponent | undefined;
+      const normalizedActiveTable = activeTableRaw ? normalizeTable(activeTableRaw) : undefined;
+      const rowCount = normalizedActiveTable?.rows?.length ?? 0;
+      const colCount = normalizedActiveTable?.rows?.[0]?.cells.length ?? 0;
+      const activeCellObj = normalizedActiveTable?.rows?.[curRow]?.cells[curCol];
+      const canSplit = Boolean(activeCellObj && ((activeCellObj.rowSpan ?? 1) > 1 || (activeCellObj.colSpan ?? 1) > 1));
       const applyBorderPreset = (preset: 'all' | 'outer' | 'bottom' | 'none') => {
         const stNow = ctx.store.getState();
         if (preset === 'none') {
@@ -274,8 +316,8 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
           ribbonBtn(lbl('下方插行', 'Row Below'), 'plus', () => ctx.store.getState().insertSelectedTableRow(curRow), { text: lbl('+下行', '+Row↓') }),
           ribbonBtn(lbl('左侧插列', 'Col Left'), 'plus', () => ctx.store.getState().insertSelectedTableColumn(curCol - 1), { text: lbl('+左列', '+Col←') }),
           ribbonBtn(lbl('右侧插列', 'Col Right'), 'plus', () => ctx.store.getState().insertSelectedTableColumn(curCol), { text: lbl('+右列', '+Col→') }),
-          ribbonBtn(lbl('删除行', 'Delete Row'), 'delete', () => ctx.store.getState().deleteSelectedTableRow(), { danger: true, text: lbl('删行', 'Del Row') }),
-          ribbonBtn(lbl('删除列', 'Delete Col'), 'delete', () => ctx.store.getState().deleteSelectedTableColumn(), { danger: true, text: lbl('删列', 'Del Col') }),
+          ribbonBtn(lbl('删除行', 'Delete Row'), 'delete', () => ctx.store.getState().deleteSelectedTableRow(), { danger: true, disabled: rowCount <= 1, text: lbl('删行', 'Del Row') }),
+          ribbonBtn(lbl('删除列', 'Delete Col'), 'delete', () => ctx.store.getState().deleteSelectedTableColumn(), { danger: true, disabled: colCount <= 1, text: lbl('删列', 'Del Col') }),
         ),
       );
       contentBar.appendChild(
@@ -289,7 +331,7 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
               ctx.store.getState().mergeSelectedTableCellRight(curRow, curCol);
             }
           }, { text: lbl('合并', 'Merge') }),
-          ribbonBtn(lbl('拆分单元格', 'Split'), 'partition', () => ctx.store.getState().splitSelectedTableCell(curRow, curCol), { text: lbl('拆分', 'Split') }),
+          ribbonBtn(lbl('拆分单元格', 'Split'), 'partition', () => ctx.store.getState().splitSelectedTableCell(curRow, curCol), { disabled: !canSplit, text: lbl('拆分', 'Split') }),
           ribbonBtn(lbl('均分列宽', 'Distribute Cols'), 'colWidth', () => ctx.store.getState().equalizeSelectedTableColumns(), { text: lbl('均分列', 'Eq Cols') }),
           ribbonBtn(lbl('均分行高', 'Distribute Rows'), 'colHeight', () => ctx.store.getState().equalizeSelectedTableRows(), { text: lbl('均分行', 'Eq Rows') }),
         ),
@@ -574,7 +616,10 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
       contentBar.appendChild(
         ribbonGroup(
           t('ribbon.borders'),
-          ribbonBtn(t('ribbon.allBorders'), 'borderOuter', () => ctx.store.getState().setBorderAll(true), { disabled: borderDisabled }),
+          ribbonBtn(t('ribbon.allBorders'), 'borderOuter', () => ctx.store.getState().setBorderAll(!hasAllBorders), {
+            disabled: borderDisabled,
+            variant: hasAllBorders ? 'primary' : 'default',
+          }),
         ),
       );
       return;
@@ -584,10 +629,16 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
       contentBar.appendChild(
         ribbonGroup(
           t('ribbon.printPreview'),
-          ribbonBtn(t('ribbon.printPreview'), 'printer', () => ctx.store.getState().setMode('preview'), {
-            variant: 'primary',
-            text: t('ribbon.preview'),
-          }),
+          state.mode === 'preview'
+            ? ribbonBtn(lbl('返回设计', 'Back to Design'), 'edit', () => ctx.store.getState().setMode('design'), {
+                variant: 'primary',
+                text: lbl('返回设计 (F5)', 'Back to Design (F5)'),
+                testId: 'ribbon-back-to-design',
+              })
+            : ribbonBtn(t('ribbon.printPreview'), 'printer', () => ctx.store.getState().setMode('preview'), {
+                variant: 'primary',
+                text: t('ribbon.preview'),
+              }),
         ),
       );
       return;
@@ -597,8 +648,8 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
     contentBar.appendChild(
       ribbonGroup(
         t('ribbon.file'),
-        ribbonBtn(t('ribbon.openTemplate'), 'open', () => openTemplate(tpl => ctx.store.getState().loadTemplate(tpl), { hasUnsavedChanges: false, t })),
-        ribbonBtn(t('ribbon.saveTemplate'), 'save', () => saveTemplate(ctx.store.getState().template, options.onSave)),
+        ribbonBtn(t('ribbon.openTemplate'), 'open', () => openTemplate(tpl => ctx.store.getState().loadTemplate(tpl), { hasUnsavedChanges: ctx.store.getState().isDirty, t })),
+        ribbonBtn(t('ribbon.saveTemplate'), 'save', triggerSave),
         ribbonBtn(t('common.saveAsJson'), 'download', () => saveTemplateAsJson(ctx.store.getState().template), { testId: 'designer-save-as-json' }),
       ),
     );
@@ -704,8 +755,9 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
           disabled: bgColorDisabled,
           onChange: color => ctx.store.getState().setBackgroundColor(color || undefined),
         }),
-        ribbonBtn(t('ribbon.allBorders'), 'borderOuter', () => ctx.store.getState().setBorderAll(true), {
+        ribbonBtn(t('ribbon.allBorders'), 'borderOuter', () => ctx.store.getState().setBorderAll(!hasAllBorders), {
           disabled: borderDisabled,
+          variant: hasAllBorders ? 'primary' : 'default',
         }),
       ),
     );
@@ -746,7 +798,7 @@ export function createDesignerRibbon(ctx: DesignerContext, initialOptions: Desig
           label: checkIssues.length > 0 ? `${lbl('体检', 'Check')} (${checkIssues.length})` : lbl('体检', 'Check'),
           icon: 'checker',
           testId: 'ribbon-report-checker',
-          onClick: () => openReportCheckerDialog(ctx),
+          onClick: () => (options.onOpenReportChecker ? options.onOpenReportChecker() : openReportCheckerDialog(ctx)),
         }),
         createButton({
           ariaLabel: lbl('报表向导', 'Report Wizard'),

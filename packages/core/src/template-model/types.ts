@@ -387,8 +387,24 @@ export interface DataField {
   path?: string;
   type: JsonFieldType;
   label?: string;
+  description?: string;
   nullable?: boolean;
 }
+
+export interface DataGroupMeta {
+  label?: string;
+  description?: string;
+}
+
+export type DataFieldDescriptionEntry =
+  | string
+  | {
+      label?: string;
+      description?: string;
+      type?: JsonFieldType;
+    };
+
+export type DataFieldDescriptions = Record<string, DataFieldDescriptionEntry>;
 
 export interface CalculatedColumn {
   id: string;
@@ -396,6 +412,8 @@ export interface CalculatedColumn {
   expression: Expression;
   type?: JsonFieldType;
   label?: string;
+  description?: string;
+  dataSourceId?: string;
 }
 
 export interface DataRelation {
@@ -419,6 +437,9 @@ export interface ReportVariable {
 export interface DataSource {
   id: string;
   name: string;
+  label?: string;
+  description?: string;
+  groupDescriptions?: Record<string, DataGroupMeta>;
   type: 'json';
   path?: string;
   fields?: DataField[];
@@ -453,6 +474,7 @@ export interface ComponentInteractionConfig {
   drillDownPageId?: string;
   drillDownParameters?: Record<string, Expression>;
   bookmarkExpression?: Expression;
+  hyperlinkExpression?: Expression;
 }
 
 export interface ReportComponent {
@@ -930,13 +952,17 @@ export interface ValidationResult<TError = string> {
 
 export type DataContext = Record<string, Record<string, any>[] | Record<string, any>>;
 
-export function mapDataField(source: Pick<DataSource, 'id'>, field: Pick<DataField, 'name' | 'type' | 'label'>): DataField {
+export function mapDataField(
+  source: Pick<DataSource, 'id'>,
+  field: Pick<DataField, 'name' | 'type' | 'label' | 'description'>,
+): DataField {
   return {
     id: `${source.id}.${field.name}`,
     name: field.name,
     path: `${source.id}.${field.name}`,
     type: field.type,
     label: field.label,
+    ...(field.description ? { description: field.description } : {}),
     nullable: false,
   };
 }

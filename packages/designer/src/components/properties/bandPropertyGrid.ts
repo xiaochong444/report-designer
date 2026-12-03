@@ -3,10 +3,11 @@ import { isRepeatOnEveryPageBandType } from '@report-designer/core';
 import { formatUnitValue, getUnitStep, parseUnitValue } from '../../page-settings';
 import type { ExpressionCatalogExtensions } from '../../expression/expression-catalog';
 import { createArrayPathOptions, getFieldsForPath } from '../../data-source-paths';
+import { formatDataFieldExpression } from '../../data-source-fields';
 import { getBandDisplayName } from '../../report-structure';
 import { buildEventEditorDataContext } from '../events/event-editor-utils';
 import { openEventEditorDialog } from '../events/eventEditorDialog';
-import { openExpressionEditorDialog } from '../expressionEditorDialog';
+import { createExpressionFieldControl } from '../expression/expressionFieldControl';
 import { h, type DesignerContext } from '../../ui/dom';
 import {
   createButton,
@@ -49,6 +50,18 @@ export function renderBandPropertyGrid(
   const supportsPrintOnAllPages = band.type === 'header' || band.type === 'columnHeader' || band.type === 'groupHeader';
   const supportsPrintAtBottom = band.type !== 'pageHeader' && band.type !== 'pageFooter' && band.type !== 'overlay';
 
+  // For GroupHeader, find associated DataBand's dataSource for smart field suggestions
+  const associatedDataSourceId = (() => {
+    if (dataSourceId) return dataSourceId;
+    if (!isGroupHeader) return undefined;
+    const idx = page.bands.findIndex(b => b.id === band.id);
+    const nextData = page.bands.slice(idx + 1).find(b => b.type === 'data' || b.type === 'hierarchicalData');
+    return nextData?.dataBand?.dataSourceId ?? nextData?.dataSource;
+  })();
+  const groupDataFields = isGroupHeader
+    ? getFieldsForPath(st.template.dataSources, associatedDataSourceId)
+    : [];
+
   const behavior = {
     enabled: true,
     printOn: 'allPages' as BandPrintOn,
@@ -72,21 +85,27 @@ export function renderBandPropertyGrid(
   };
 
   const updateGroup = (updater: (g: GroupBandOptions) => GroupBandOptions) => {
-    updateBand({ group: updater(band.group ?? {}) });
+    updateBand({ groupField: undefined, group: updater(band.group ?? {}) });
   };
 
-  const expressionField = (label: string, value: string, onConfirm: (next: string) => void) => {
-    const group = h('div', { className: 'rd-ui-input-group' });
-    group.appendChild(createInput({ ariaLabel: label, value, onChange: onConfirm }));
-    group.appendChild(
-      createButton({
-        ariaLabel: t('bandProperties.openExpressionEditorFor', { field: label }),
-        icon: 'edit',
-        onClick: () => openExpressionEditorDialog({ ctx, title: label, value, expressionExtensions, onConfirm }),
-      }),
-    );
-    return createFormItem(label, group);
-  };
+  const expressionField = (
+    label: string,
+    value: string,
+    onConfirm: (next: string) => void,
+    mode: 'auto' | 'expression' | 'template' = 'expression',
+  ) => createFormItem(
+    label,
+    createExpressionFieldControl({
+      ctx,
+      ariaLabel: label,
+      title: label,
+      value,
+      mode,
+      preferredDataSourceId: associatedDataSourceId ?? dataSourceId,
+      expressionExtensions,
+      onChange: onConfirm,
+    }),
+  );
 
   const sections: CollapseSection[] = [];
 
@@ -170,13 +189,98 @@ export function renderBandPropertyGrid(
       );
     }
 
-    dataForm.appendChild(expressionField(t('bandProperties.filter'), band.dataBand?.filterExpression ?? '', filterExpression => updateDataBand(db => ({ ...db, filterExpression: filterExpression || undefined }))));
+    dataForm.appendChild(expressionField(
+      t('bandProperties.filter'),
+      band.dataBand?.filterExpression ?? '',
+      filterExpression => updateDataBand(db => ({ ...db, filterExpression: filterExpression || undefined })),
+      'expression',
+    ));
 
-    // Sort Rules Editor
+    // Visual Quick Filter Builder (appends valid expression without memorizing syntax)
+    if (dataFields.length > 0) {
+      let qField = dataFields[0]?.name ?? '';
+      let qOp = '=';
+      let qVal = '';
+      let qJoin = 'AND';
+      const builderRow1 = h('div', { style: { display: 'flex', gap: '4px', alignItems: 'center' } });
+      builderRow1.appendChild(createSelect({
+        ariaLabel: lbl('筛选字段', 'Filter Field'),
+        value: qField,
+        style: { flex: '1', minWidth: 0 },
+        options: dataFields.map(f => ({ value: f.name, label: f.label || f.name })),
+        onChange: v => { if (v) qField = v; },
+      }));
+      builderRow1.appendChild(createSelect({
+        ariaLabel: lbl('筛选运算符', 'Filter Operator'),
+        value: qOp,
+        searchable: false,
+        style: { width: '78px' },
+        options: [
+          { value: '=', label: '=' },
+          { value: '!=', label: '!=' },
+          { value: '>', label: '>' },
+          { value: '>=', label: '>=' },
+          { value: '<', label: '<' },
+          { value: '<=', label: '<=' },
+          { value: 'CONTAINS', label: lbl('包含', 'Contains') },
+        ],
+        onChange: v => { if (v) qOp = v; },
+      }));
+      const builderRow2 = h('div', { style: { display: 'flex', gap: '4px', alignItems: 'center' } });
+      const valInput = createInput({
+        ariaLabel: lbl('筛选值', 'Filter Value'),
+        placeholder: lbl('比较值 (数字或文本)', 'Value (number or text)'),
+        style: { flex: '1', minWidth: 0 },
+        onInput: v => { qVal = v; },
+      });
+      if ((band.dataBand?.filterExpression ?? '').trim()) {
+        builderRow2.appendChild(createSelect({
+          ariaLabel: lbl('连接符', 'Combinator'),
+          value: qJoin,
+          searchable: false,
+          style: { width: '62px' },
+          options: [
+            { value: 'AND', label: 'AND' },
+            { value: 'OR', label: 'OR' },
+          ],
+          onChange: v => { if (v) qJoin = v; },
+        }));
+      }
+      builderRow2.appendChild(valInput);
+      builderRow2.appendChild(createButton({
+        label: lbl('添加', 'Add'),
+        size: 'small',
+        onClick: () => {
+          if (!qField) return;
+          const fieldMeta = dataFields.find(f => f.name === qField);
+          const fieldExpr = formatDataFieldExpression(dataSourceId ?? 'root', qField);
+          const trimmedVal = qVal.trim();
+          const isNum = fieldMeta?.type === 'number' || (trimmedVal !== '' && !Number.isNaN(Number(trimmedVal)));
+          const literal = isNum ? (trimmedVal || '0') : `"${trimmedVal.replace(/"/g, '\\"')}"`;
+          const clause = qOp === 'CONTAINS'
+            ? `CONTAINS(${fieldExpr}, "${trimmedVal.replace(/"/g, '\\"')}")`
+            : `${fieldExpr} ${qOp} ${literal}`;
+          const existing = (band.dataBand?.filterExpression ?? '').trim();
+          const next = existing ? `(${existing}) ${qJoin} (${clause})` : clause;
+          updateDataBand(db => ({ ...db, filterExpression: next }));
+        },
+      }));
+      const builderBox = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } }, builderRow1, builderRow2);
+      dataForm.appendChild(createFormItem(lbl('快速筛选构建', 'Quick Filter'), builderBox, { vertical: true }));
+    }
+
+    // Sort Rules Editor (with Up/Down reorder buttons)
     const sortRules: NonNullable<DataBandOptions['sort']> = band.dataBand?.sort ?? [];
     const sortListWrap = h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } });
+    const moveSortRule = (from: number, to: number) => {
+      if (to < 0 || to >= sortRules.length) return;
+      const next = [...sortRules];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      updateDataBand(db => ({ ...db, sort: next }));
+    };
     sortRules.forEach((rule, idx) => {
-      const rowEl = h('div', { style: { display: 'flex', gap: 4, alignItems: 'center' } });
+      const rowEl = h('div', { style: { display: 'flex', gap: 3, alignItems: 'center' } });
       const fieldSelect = dataFields.length > 0
         ? createSelect<string>({
             ariaLabel: lbl('排序字段', 'Sort Field'),
@@ -203,7 +307,7 @@ export function renderBandPropertyGrid(
         ariaLabel: lbl('排序方向', 'Sort Direction'),
         value: rule.direction,
         searchable: false,
-        style: { width: 66 },
+        style: { width: 62 },
         options: [
           { value: 'asc', label: lbl('升序', 'ASC') },
           { value: 'desc', label: lbl('降序', 'DESC') },
@@ -214,15 +318,30 @@ export function renderBandPropertyGrid(
           updateDataBand(db => ({ ...db, sort: next }));
         },
       });
+      const upBtn = createButton({
+        label: '↑',
+        size: 'small',
+        disabled: idx === 0,
+        ariaLabel: lbl('上移', 'Move Up'),
+        onClick: () => moveSortRule(idx, idx - 1),
+      });
+      const downBtn = createButton({
+        label: '↓',
+        size: 'small',
+        disabled: idx === sortRules.length - 1,
+        ariaLabel: lbl('下移', 'Move Down'),
+        onClick: () => moveSortRule(idx, idx + 1),
+      });
       const delBtn = createButton({
         icon: 'close',
+        size: 'small',
         ariaLabel: lbl('删除排序规则', 'Remove Sort'),
         onClick: () => {
           const next = sortRules.filter((_, i) => i !== idx);
           updateDataBand(db => ({ ...db, sort: next.length > 0 ? next : undefined }));
         },
       });
-      rowEl.append(fieldSelect, dirSelect, delBtn);
+      rowEl.append(fieldSelect, dirSelect, upBtn, downBtn, delBtn);
       sortListWrap.appendChild(rowEl);
     });
     sortListWrap.appendChild(
@@ -336,11 +455,36 @@ export function renderBandPropertyGrid(
   // Group header section
   if (isGroupHeader) {
     const groupForm = h('div', { className: 'rd-ui-form' });
+    const currentGroupExpr = band.group?.conditionExpression ?? band.groupField ?? '';
+    if (groupDataFields.length > 0) {
+      const bareMatch = currentGroupExpr.trim().replace(/^\{/, '').replace(/\}$/, '');
+      const matchedField = groupDataFields.find(
+        f => f.name === bareMatch || `${associatedDataSourceId}.${f.name}` === bareMatch,
+      );
+      groupForm.appendChild(
+        createFormItem(
+          lbl('快捷分组字段', 'Quick Group Field'),
+          createSelect({
+            ariaLabel: lbl('快捷分组字段', 'Quick Group Field'),
+            value: matchedField?.name,
+            allowClear: true,
+            placeholder: lbl('选择字段自动生成表达式', 'Pick field to bind'),
+            options: groupDataFields.map(f => ({ value: f.name, label: f.label ? `${f.label} (${f.name})` : f.name })),
+            onChange: fieldName => {
+              if (!fieldName) return;
+              const expr = formatDataFieldExpression(associatedDataSourceId ?? 'root', fieldName);
+              updateGroup(g => ({ ...g, conditionExpression: expr }));
+            },
+          }),
+        ),
+      );
+    }
     groupForm.appendChild(
       expressionField(
         t('bandProperties.groupExpression'),
-        band.group?.conditionExpression ?? band.groupField ?? '',
+        currentGroupExpr,
         conditionExpression => updateGroup(g => ({ ...g, conditionExpression: conditionExpression || undefined })),
+        'expression',
       ),
     );
     groupForm.appendChild(
@@ -391,7 +535,7 @@ export function renderBandPropertyGrid(
   }
   behaviorForm.appendChild(createFormItem(t('bandProperties.autoGrow'), createSwitch({ ariaLabel: t('bandProperties.autoGrow'), checked: behavior.autoGrow !== false, onChange: autoGrow => updateBehavior({ autoGrow }) })));
   behaviorForm.appendChild(createFormItem(t('bandProperties.autoShrink'), createSwitch({ ariaLabel: t('bandProperties.autoShrink'), checked: Boolean(behavior.autoShrink), onChange: autoShrink => updateBehavior({ autoShrink }) })));
-  behaviorForm.appendChild(expressionField(t('bandProperties.visibleExpression'), behavior.visibleExpression ?? '', visibleExpression => updateBehavior({ visibleExpression: visibleExpression || undefined })));
+  behaviorForm.appendChild(expressionField(t('bandProperties.visibleExpression'), behavior.visibleExpression ?? '', visibleExpression => updateBehavior({ visibleExpression: visibleExpression || undefined }), 'expression'));
   sections.push({ key: 'behavior', label: t('bandProperties.behavior'), content: behaviorForm });
 
   // Events section

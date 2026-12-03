@@ -364,7 +364,7 @@
 
 .rd-viewer-select-popover {
   position: fixed;
-  z-index: 1200;
+  z-index: 2600;
   padding: 4px;
   border-radius: 6px;
   border: 1px solid #d5dde7;
@@ -635,4 +635,160 @@
   border-color: #1677ff;
   color: #1677ff;
   background: #eff6ff;
+}
+
+.rd-viewer-toast {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2650;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 12px;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.28);
+  pointer-events: none;
+}
+.rd-viewer-toast.is-error {
+  background: #b91c1c;
+  color: #ffffff;
+}
+.rd-viewer-toast[hidden] {
+  display: none;
+}
+
+/* Dark theme support when mounted inside dark designer shell or dark host */
+[data-theme="dark"] .rd-viewer-root {
+  background: #0b1120;
+  color: #e2e8f0;
+}
+[data-theme="dark"] .rd-viewer-toolbar-host,
+[data-theme="dark"] .rd-viewer-toolbar {
+  background: #172033;
+  border-bottom-color: #334155;
+}
+[data-theme="dark"] .rd-viewer-toolbar-divider {
+  border-left-color: #334155;
+}
+[data-theme="dark"] .rd-viewer-btn,
+[data-theme="dark"] .rd-viewer-select {
+  background: #1e293b;
+  border-color: #475569;
+  color: #e2e8f0;
+}
+[data-theme="dark"] .rd-viewer-btn:hover:not(:disabled),
+[data-theme="dark"] .rd-viewer-select:hover {
+  background: #273549;
+  border-color: #60a5fa;
+  color: #93c5fd;
+}
+[data-theme="dark"] .rd-viewer-btn.is-active {
+  background: #1e3a5f;
+  border-color: #3b82f6;
+  color: #93c5fd;
+}
+[data-theme="dark"] .rd-viewer-btn-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+[data-theme="dark"] .rd-viewer-btn-primary:hover:not(:disabled) {
+  background: #3b82f6;
+  border-color: #3b82f6;
+}
+[data-theme="dark"] .rd-viewer-sidebar {
+  background: #111827;
+  border-right-color: #334155;
+}
+[data-theme="dark"] .rd-viewer-sidebar-tabs {
+  background: #172033;
+  border-bottom-color: #334155;
+}
+[data-theme="dark"] .rd-viewer-sidebar-tab {
+  color: #94a3b8;
+}
+[data-theme="dark"] .rd-viewer-sidebar-tab.is-active {
+  color: #60a5fa;
+  border-bottom-color: #60a5fa;
+}
+[data-theme="dark"] .rd-viewer-thumb {
+  background: #1e293b;
+  border-color: #334155;
+}
+[data-theme="dark"] .rd-viewer-thumb-paper {
+  background: #0f172a;
+  border-color: #334155;
+  color: #94a3b8;
+}
+[data-theme="dark"] .rd-viewer-thumb-caption,
+[data-theme="dark"] .rd-viewer-bookmark-item,
+[data-theme="dark"] .rd-viewer-param-field {
+  color: #cbd5e1;
+}
+[data-theme="dark"] .rd-viewer-bookmark-item:hover {
+  background: #1e3a5f;
+  color: #93c5fd;
+}
+[data-theme="dark"] .rd-viewer-param-bar,
+[data-theme="dark"] .rd-viewer-search-bar {
+  background: #131c2e;
+  border-bottom-color: #334155;
+}
+[data-theme="dark"] .rd-viewer-param-input,
+[data-theme="dark"] .rd-viewer-search-input {
+  background: #0f172a;
+  border-color: #475569;
+  color: #f1f5f9;
+}
+[data-theme="dark"] .rd-viewer-preview-scroll {
+  background-color: #0b1120;
+}
+[data-theme="dark"] .rd-viewer-drawer {
+  background: #172033;
+  color: #e2e8f0;
+}
+[data-theme="dark"] .rd-viewer-drawer-header,
+[data-theme="dark"] .rd-viewer-log-item {
+  border-bottom-color: #334155;
+}
+[data-theme="dark"] .rd-viewer-log-message {
+  color: #f1f5f9;
+}
+[data-theme="dark"] .rd-viewer-log-meta,
+[data-theme="dark"] .rd-viewer-log-time,
+[data-theme="dark"] .rd-viewer-search-count {
+  color: #94a3b8;
+}
+[data-theme="dark"] .rd-viewer-log-stack {
+  background: #0f172a;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+[data-theme="dark"] .rd-viewer-radio-option {
+  background: #1e293b;
+  color: #cbd5e1;
+  border-right-color: #475569;
+}
+[data-theme="dark"] .rd-viewer-radio-option.is-checked {
+  background: #2563eb;
+  color: #ffffff;
+}
+[data-theme="dark"] .rd-viewer-select-popover,
+.rd-viewer-select-popover[data-theme="dark"] {
+  background: #172033;
+  border-color: #334155;
+}
+[data-theme="dark"] .rd-viewer-select-option,
+.rd-viewer-select-popover[data-theme="dark"] .rd-viewer-select-option {
+  color: #e2e8f0;
+}
+[data-theme="dark"] .rd-viewer-select-option:hover,
+.rd-viewer-select-popover[data-theme="dark"] .rd-viewer-select-option:hover {
+  background: #273549;
+}
+[data-theme="dark"] .rd-viewer-select-option.is-selected,
+.rd-viewer-select-popover[data-theme="dark"] .rd-viewer-select-option.is-selected {
+  background: #1e3a5f;
+  color: #93c5fd;
 }

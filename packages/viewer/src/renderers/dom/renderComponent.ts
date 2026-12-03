@@ -235,7 +235,8 @@ function attachInteractiveBehavior(
   onDrillDown?: (payload: RenderDrillDownPayload) => void,
 ): void {
   const interaction = component.interaction;
-  const rawLink = (component as { hyperlink?: string }).hyperlink
+  const rawLink = interaction?.hyperlink
+    ?? (component as { hyperlink?: string }).hyperlink
     ?? (typeof interaction?.drillDownParameters?.url === 'string' ? interaction.drillDownParameters.url : undefined);
   const safeUrl = rawLink && /^(https?:\/\/|mailto:)/i.test(rawLink.trim()) ? rawLink.trim() : undefined;
   const hasDrillDown = Boolean(interaction?.drillDownPageId || interaction?.sortField);

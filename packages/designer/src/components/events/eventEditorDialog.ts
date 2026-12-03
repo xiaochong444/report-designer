@@ -101,7 +101,59 @@ export function openEventEditorDialog(options: OpenEventEditorDialogOptions): Mo
   const expandedKeys = new Set<string>(['helpers', 'dictionary', 'components', 'examples']);
 
   const helperItems = getDefaultHelperCompletionItems(key => t(key as any));
-  const exampleItems = buildEventExampleItems(targetType, active, key => t(key as any));
+  let exampleItems = buildEventExampleItems(targetType, active, key => t(key as any));
+
+  // Auto-populate dictionaryItems and componentItems from store template when not explicitly provided
+  const tpl = ctx.store.getState().template;
+  const resolvedDictionaryItems: EventTreeItem[] = (options.dictionaryItems && options.dictionaryItems.length > 0)
+    ? options.dictionaryItems
+    : [
+        ...(tpl.dataSources ?? []).map(ds => ({
+          key: `ds:${ds.id}`,
+          title: ds.name || ds.id,
+          children: [
+            ...(ds.schema ?? ds.fields ?? []).map(f => ({
+              key: `f:${ds.id}:${f.name}`,
+              title: f.label ? `${f.label} (${f.name})` : f.name,
+              name: `ctx.row?.['${f.name}']`,
+              insertable: true,
+            })),
+            ...(ds.calculatedColumns ?? []).map(c => ({
+              key: `c:${ds.id}:${c.id}`,
+              title: `${c.label || c.name} (fx)`,
+              name: `ctx.row?.['${c.name}']`,
+              insertable: true,
+            })),
+          ],
+        })),
+        ...((tpl.parameters?.length ?? 0) > 0
+          ? [{
+              key: 'params',
+              title: ctx.getLocale() === 'en-US' ? 'Parameters' : '报表参数',
+              children: tpl.parameters.map(p => ({
+                key: `p:${p.id}`,
+                title: p.label || p.name,
+                name: `ctx.parameters?.['${p.name}']`,
+                insertable: true,
+              })),
+            }]
+          : []),
+      ];
+
+  const resolvedComponentItems: EventTreeItem[] = (options.componentItems && options.componentItems.length > 0)
+    ? options.componentItems
+    : tpl.pages.flatMap((p, pIdx) =>
+        p.bands.map((b, bIdx) => ({
+          key: `band:${p.id}:${b.id}`,
+          title: `${p.name || `P${pIdx + 1}`} / ${b.name || `${b.type}#${bIdx + 1}`}`,
+          children: b.components.map(c => ({
+            key: `comp:${c.id}`,
+            title: `${c.name || c.id} (${c.type})`,
+            name: `ctx.getComponent('${c.name || c.id}')`,
+            insertable: true,
+          })),
+        })).filter(b => b.children.length > 0),
+      );
 
   const root = h('div', { className: 'rd-event-editor' });
   const rail = h('div', { className: 'rd-event-editor-rail' });
@@ -142,8 +194,8 @@ export function openEventEditorDialog(options: OpenEventEditorDialogOptions): Mo
     eventName: active,
     helperItems,
     dataContext: options.dataContext,
-    dictionaryItems: options.dictionaryItems,
-    componentItems: options.componentItems,
+    dictionaryItems: resolvedDictionaryItems,
+    componentItems: resolvedComponentItems,
     textItems: options.textItems,
     imageItems: options.imageItems,
     tableItems: options.tableItems,
@@ -199,9 +251,11 @@ export function openEventEditorDialog(options: OpenEventEditorDialogOptions): Mo
           on: {
             click: () => {
               active = name;
+              exampleItems = buildEventExampleItems(targetType, active, key => t(key as any));
               editorHost.setValue(getActiveDraft().script, active);
               renderToolbar();
               renderRail();
+              renderTree();
               renderFooter();
             },
           },
@@ -235,20 +289,20 @@ export function openEventEditorDialog(options: OpenEventEditorDialogOptions): Mo
         })),
       },
     ];
-    if (options.dictionaryItems && options.dictionaryItems.length > 0) {
+    if (resolvedDictionaryItems.length > 0) {
       items.push({
         key: 'dictionary',
         label: t('events.fields'),
         searchText: 'dictionary fields',
-        children: convertEventTree(options.dictionaryItems, 'dict'),
+        children: convertEventTree(resolvedDictionaryItems, 'dict'),
       });
     }
-    if (options.componentItems && options.componentItems.length > 0) {
+    if (resolvedComponentItems.length > 0) {
       items.push({
         key: 'components',
         label: t('events.components'),
         searchText: 'components',
-        children: convertEventTree(options.componentItems, 'comp'),
+        children: convertEventTree(resolvedComponentItems, 'comp'),
       });
     }
     if (exampleItems.length > 0) {

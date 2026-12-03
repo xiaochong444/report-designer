@@ -58,9 +58,21 @@ export const BUILTIN_SYSTEM_VARIABLES: ExpressionSystemVariableMeta[] = [
     'zh-CN': '总页数。渲染完成后输出报表的总页数。',
     'en-US': 'Total pages. Prints the total number of pages after the report has been rendered.',
   }, 1),
+  variable('{TotalPageCount}', {
+    'zh-CN': '总页数（双遍渲染可用）。开启 Two-Pass 时在正文表达式中也可提前读取。',
+    'en-US': 'Total page count (available in two-pass mode expressions).',
+  }, 1),
   variable('{Line}', {
     'zh-CN': '当前数据行序号。通常用于明细区显示行号。',
     'en-US': 'Current line number. Usually used in detail bands to display row numbers.',
+  }, (ctx: ExpressionVariablePreviewContext) => ctx.rowIndex + 1),
+  variable('{LineThrough}', {
+    'zh-CN': '跨分组连续行号（从 1 开始递增）。',
+    'en-US': 'Continuous line number across groups (1-based).',
+  }, (ctx: ExpressionVariablePreviewContext) => ctx.rowIndex + 1),
+  variable('{GroupLine}', {
+    'zh-CN': '当前分组内的行号（每个分组从 1 重新计数）。',
+    'en-US': 'Row number within the current group (resets to 1 per group).',
   }, (ctx: ExpressionVariablePreviewContext) => ctx.rowIndex + 1),
   variable('{RowIndex}', {
     'zh-CN': '当前数据行索引，从 0 开始。',
@@ -75,9 +87,25 @@ export const BUILTIN_SYSTEM_VARIABLES: ExpressionSystemVariableMeta[] = [
     'en-US': 'Current report name.',
   }, (ctx: ExpressionVariablePreviewContext) => ctx.templateName),
   variable('{UserName}', {
-    'zh-CN': '当前用户名。预览时使用浏览器环境能够提供的默认用户值。',
-    'en-US': 'Current user name. Preview uses the default user value available in the browser environment.',
+    'zh-CN': '当前用户名。预览时使用运行环境提供的默认用户值。',
+    'en-US': 'Current user name. Preview uses the default user value available in the runtime environment.',
   }, 'User'),
+  variable('{IsFirstPass}', {
+    'zh-CN': '是否处于双遍渲染（Two-Pass）的第一遍。',
+    'en-US': 'True during the first pass of two-pass rendering.',
+  }, true),
+  variable('{IsSecondPass}', {
+    'zh-CN': '是否处于双遍渲染（Two-Pass）的第二遍。',
+    'en-US': 'True during the second pass of two-pass rendering.',
+  }, false),
+  variable('{HierarchyLevel}', {
+    'zh-CN': '层级数据带中当前节点的层级深度（从 0 开始）。',
+    'en-US': 'Current node depth in a hierarchical data band (0-based).',
+  }, 0),
+  variable('{HierarchyIndent}', {
+    'zh-CN': '层级数据带中当前节点的自动缩进空白字符串。',
+    'en-US': 'Auto-indent prefix string for the current hierarchical data row.',
+  }, ''),
 ];
 
 export const BUILTIN_FORMAT_PATTERNS: ExpressionFormatMeta[] = [

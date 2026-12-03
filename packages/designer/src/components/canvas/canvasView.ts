@@ -1,19 +1,41 @@
-import { evalExpression, type Band, type BandType, type ComponentType, type Page, type PanelComponent, type ReportComponent, type TableComponent } from '@report-designer/core';
+import {
+  formatValue,
+  type Band,
+  type BandType,
+  type ComponentType,
+  type Page,
+  type PanelComponent,
+  type ReportComponent,
+  type ReportTemplate,
+  type TableComponent,
+} from '@report-designer/core';
 import { hasChartRenderer } from '@report-designer/viewer';
 import type { TableCellSelection } from '../../store/designer-store';
 import { normalizeTable } from '../../table/table-structure';
 import { createDefaultComponent, createFieldExpressionComponent, createTextExpressionComponent } from '../../component-factory';
 import { createArrayPathOptions } from '../../data-source-paths';
-import { formatDataFieldExpression } from '../../data-source-fields';
+import { formatDataFieldExpression, formatGroupDisplayLabel } from '../../data-source-fields';
 import { BAND_COLORS, BAND_LABEL_KEYS, SUPPORTED_INSERT_BAND_TYPES } from '../../band-metadata';
+import type { ExpressionCatalogExtensions } from '../../expression/expression-catalog';
+import { previewReportExpression } from '../../expression/expression-preview';
 import { buildEventEditorDataContext } from '../events/event-editor-utils';
 import { openEventEditorDialog } from '../events/eventEditorDialog';
 import { openExpressionEditorDialog } from '../expressionEditorDialog';
+import { attachExpressionAutocomplete, createExpressionFieldControl } from '../expression/expressionFieldControl';
 import { openPageSetupDialog } from '../dialogs/pageSetupDialog';
 import { openReportCheckerDialog } from '../dialogs/reportCheckerDialog';
 import { createRichTextInlineEditor, type RichTextInlineEditorInstance } from '../richtext/richTextInlineEditor';
+import { saveTemplate, type DesignerSaveHandler } from '../template-save';
 import { applyStyles, DisposableStore, h, type DesignerContext } from '../../ui/dom';
-import { createButton, createFormItem, createInput, createSelect, openFloatingMenu, openModal, type ContextMenuEntry } from '../../ui/controls';
+import {
+  createButton,
+  createFormItem,
+  createSelect,
+  openFloatingMenu,
+  openModal,
+  showToast,
+  type ContextMenuEntry,
+} from '../../ui/controls';
 import type { DesignerIconName } from '../../ui/icons';
 import {
   createComponentBorderOverlay,
@@ -36,13 +58,26 @@ const RESIZE_HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 's
 
 type InteractionMode =
   | { type: 'idle' }
-  | { type: 'move'; compIds: string[]; bandMap: Record<string, string>; origPositions: Record<string, { x: number; y: number }>; startClientX: number; startClientY: number; dragStarted: boolean }
+  | {
+      type: 'move';
+      compIds: string[];
+      bandMap: Record<string, string>;
+      origPositions: Record<string, { x: number; y: number }>;
+      startClientX: number;
+      startClientY: number;
+      dragStarted: boolean;
+      clickedCompId?: string;
+      clickedWithoutModifier?: boolean;
+      altClone?: boolean;
+    }
   | { type: 'resize'; compId: string; bandId: string; handle: ResizeHandle; startX: number; startY: number; origX: number; origY: number; origW: number; origH: number }
-  | { type: 'table-cell-resize'; tableId: string; bandId: string; row: number; column: number; startX: number; origWidth: number; previewWidth?: number }
-  | { type: 'table-row-resize'; tableId: string; bandId: string; row: number; startY: number; origHeight: number; previewHeight?: number }
+  | { type: 'table-cell-select'; tableId: string; bandId: string; startRow: number; startColumn: number; lastRow: number; lastColumn: number }
+  | { type: 'table-cell-resize'; tableId: string; bandId: string; row: number; column: number; startX: number; origWidth: number; anchorLeftPx: number; previewWidth?: number }
+  | { type: 'table-row-resize'; tableId: string; bandId: string; row: number; startY: number; origHeight: number; anchorTopPx: number; previewHeight?: number }
   | { type: 'drag-guide'; orientation: 'horizontal' | 'vertical'; positionMm: number }
+  | { type: 'move-guide'; guideId: string; orientation: 'horizontal' | 'vertical'; origPositionMm: number; positionMm: number }
   | { type: 'pan'; startClientX: number; startClientY: number; origScrollLeft: number; origScrollTop: number }
-  | { type: 'select'; startX: number; startY: number }
+  | { type: 'select'; startX: number; startY: number; additive: boolean; baseSelectedIds: string[] }
   | { type: 'create-component'; compType: ComponentType; bandId: string; startX: number; startY: number; bandVisualTopPx: number; marginLeftPx: number; marginTopPx: number }
   | { type: 'band-resize'; bandId: string; startY: number; origHeight: number }
   | { type: 'band-sort'; bandId: string; startClientY: number; startPointerContentY: number; startVisualTop: number; fromIndex: number; targetIndex: number; dragStarted: boolean };
@@ -110,50 +145,90 @@ function findPanelDropTarget(band: Band, xMm: number, yMm: number): { panelId: s
   return null;
 }
 
+function snapMmToGrid(valueMm: number, gridSizeMm: number, enabled: boolean): number {
+  if (!enabled) return Math.round(valueMm * 10) / 10;
+  const step = Math.max(0.5, gridSizeMm || GRID_MM);
+  return Math.round(Math.round(valueMm / step) * step * 10) / 10;
+}
+
 function computeGuides(
   compId: string,
   xMm: number,
-  yMm: number,
+  pageYMm: number,
   wMm: number,
   hMm: number,
-  others: Array<{ id: string; x: number; y: number; w: number; h: number }>,
-): GuideLine[] {
+  others: Array<{ id: string; x: number; pageY: number; w: number; h: number }>,
+  userGuidePositions: { horizontal: number[]; vertical: number[] } = { horizontal: [], vertical: [] },
+  excludeIds?: Set<string>,
+): { guides: GuideLine[]; snapX?: number; snapY?: number } {
   const guides: GuideLine[] = [];
+  let bestDxPx = SNAP_THRESHOLD + 1;
+  let bestDyPx = SNAP_THRESHOLD + 1;
+  let snapX: number | undefined;
+  let snapY: number | undefined;
+  let snapGuideX: number | undefined;
+  let snapGuideY: number | undefined;
+
+  const trySnapX = (targetMm: number, offsetMm: number) => {
+    const diffPx = Math.abs(mmToPx(xMm + offsetMm) - mmToPx(targetMm));
+    if (diffPx <= SNAP_THRESHOLD && diffPx < bestDxPx) {
+      bestDxPx = diffPx;
+      snapX = Math.max(0, Math.round((targetMm - offsetMm) * 10) / 10);
+      snapGuideX = mmToPx(targetMm);
+    }
+  };
+  const trySnapY = (targetMm: number, offsetMm: number) => {
+    const diffPx = Math.abs(mmToPx(pageYMm + offsetMm) - mmToPx(targetMm));
+    if (diffPx <= SNAP_THRESHOLD && diffPx < bestDyPx) {
+      bestDyPx = diffPx;
+      snapY = Math.round((targetMm - offsetMm) * 10) / 10;
+      snapGuideY = mmToPx(targetMm);
+    }
+  };
+
   for (const o of others) {
-    if (o.id === compId) continue;
-    const yChecks = [
-      { a: yMm, b: o.y },
-      { a: yMm + hMm, b: o.y + o.h },
-      { a: yMm + hMm / 2, b: o.y + o.h / 2 },
-      { a: yMm, b: o.y + o.h },
-      { a: yMm + hMm, b: o.y },
-    ];
-    for (const c of yChecks) {
-      if (Math.abs(mmToPx(c.a) - mmToPx(c.b)) <= SNAP_THRESHOLD) {
-        guides.push({ type: 'horizontal', position: mmToPx(c.a) });
-      }
-    }
-    const xChecks = [
-      { a: xMm, b: o.x },
-      { a: xMm + wMm, b: o.x + o.w },
-      { a: xMm + wMm / 2, b: o.x + o.w / 2 },
-      { a: xMm, b: o.x + o.w },
-      { a: xMm + wMm, b: o.x },
-    ];
-    for (const c of xChecks) {
-      if (Math.abs(mmToPx(c.a) - mmToPx(c.b)) <= SNAP_THRESHOLD) {
-        guides.push({ type: 'vertical', position: mmToPx(c.a) });
-      }
-    }
+    if (o.id === compId || excludeIds?.has(o.id)) continue;
+    trySnapY(o.pageY, 0);
+    trySnapY(o.pageY + o.h, hMm);
+    trySnapY(o.pageY + o.h / 2, hMm / 2);
+    trySnapY(o.pageY + o.h, 0);
+    trySnapY(o.pageY, hMm);
+
+    trySnapX(o.x, 0);
+    trySnapX(o.x + o.w, wMm);
+    trySnapX(o.x + o.w / 2, wMm / 2);
+    trySnapX(o.x + o.w, 0);
+    trySnapX(o.x, wMm);
   }
-  return guides;
+
+  for (const gx of userGuidePositions.vertical) {
+    trySnapX(gx, 0);
+    trySnapX(gx, wMm);
+    trySnapX(gx, wMm / 2);
+  }
+  for (const gy of userGuidePositions.horizontal) {
+    trySnapY(gy, 0);
+    trySnapY(gy, hMm);
+    trySnapY(gy, hMm / 2);
+  }
+
+  if (snapGuideX !== undefined) guides.push({ type: 'vertical', position: snapGuideX });
+  if (snapGuideY !== undefined) guides.push({ type: 'horizontal', position: snapGuideY });
+  return { guides, snapX, snapY };
 }
 
-function formatBandTitle(baseLabel: string, labelIndex: number, band: Band): string {
+function formatBandTitle(
+  baseLabel: string,
+  labelIndex: number,
+  band: Band,
+  dataSources: ReportTemplate['dataSources'] = [],
+): string {
   const bandLabel = `${baseLabel}${labelIndex}`;
   if (band.type !== 'data' && band.type !== 'hierarchicalData') return bandLabel;
   const ds = band.dataBand?.dataSourceId ?? band.dataSource;
-  return ds ? `${bandLabel}; 数据源: ${ds}` : bandLabel;
+  if (!ds) return bandLabel;
+  const displayDs = formatGroupDisplayLabel(dataSources, ds);
+  return `${bandLabel}; 数据源: ${displayDs}`;
 }
 
 function getBandReorderTargetIndex(bandLayouts: BandLayout[], draggedBandId: string, pointerContentY: number): number {
@@ -188,30 +263,46 @@ function updateTableCellText(table: TableComponent, rowIndex: number, columnInde
   };
 }
 
+export interface CanvasViewOptions {
+  className?: string;
+  enableCharts?: boolean;
+  expressionExtensions?: ExpressionCatalogExtensions;
+  onSave?: DesignerSaveHandler;
+}
+
 export interface CanvasViewInstance {
   readonly element: HTMLDivElement;
-  update: (options: { enableCharts?: boolean }) => void;
+  update: (options: Partial<CanvasViewOptions>) => void;
+  scrollToComponent: (componentId: string) => void;
   destroy: () => void;
 }
 
 export function createCanvasView(
   ctx: DesignerContext,
-  initialOptions: { className?: string; enableCharts?: boolean } = {},
+  initialOptions: CanvasViewOptions = {},
 ): CanvasViewInstance {
   const disposables = new DisposableStore();
-  let options = { ...initialOptions };
+  let options: CanvasViewOptions = { ...initialOptions };
   let mode: InteractionMode = { type: 'idle' };
   let selBox: { x: number; y: number; w: number; h: number } | null = null;
   let guides: GuideLine[] = [];
   let bandReorderTarget: { bandId: string; targetIndex: number } | null = null;
   let bandDragPreview: { bandId: string; top: number } | null = null;
   let componentMoveTargetBandId: string | null = null;
+  let tableCellClipboardText: string | null = null;
+  let activeDropTargetEl: HTMLElement | null = null;
+  let tableResizeGuideEl: HTMLDivElement | null = null;
+  let pendingRafMove: number | null = null;
+  let latestMoveEvent: MouseEvent | null = null;
 
   // Inline editing state
   let editingCompId: string | null = null;
+  let editingBandId: string | null = null;
   let editingKind: 'text' | 'richtext' | 'tableCell' | null = null;
   let editingCell: TableCellSelection | null = null;
   let editText = '';
+  let editOriginalText = '';
+  let activeInlineDetachAc: (() => void) | null = null;
   let activeRichTextEditor: RichTextInlineEditorInstance | null = null;
   let activeRichTextModalClose: (() => void) | null = null;
 
@@ -221,80 +312,83 @@ export function createCanvasView(
   let dragGuidePreview: { orientation: 'horizontal' | 'vertical'; positionMm: number } | null = null;
   let spacePressed = false;
 
+  const clearDropHighlight = () => {
+    if (activeDropTargetEl) {
+      activeDropTargetEl.classList.remove('rd-drop-target-active');
+      activeDropTargetEl = null;
+    }
+  };
+
+  const setDropHighlight = (el: HTMLElement | null) => {
+    if (activeDropTargetEl === el) return;
+    clearDropHighlight();
+    if (el) {
+      el.classList.add('rd-drop-target-active');
+      activeDropTargetEl = el;
+    }
+  };
+
+  const clearTableResizeGuide = () => {
+    if (tableResizeGuideEl) {
+      tableResizeGuideEl.remove();
+      tableResizeGuideEl = null;
+    }
+  };
+
+  const updateTableResizeGuide = (orientation: 'vertical' | 'horizontal', posPx: number) => {
+    if (!pageEl) return;
+    if (!tableResizeGuideEl || tableResizeGuideEl.parentElement !== pageEl) {
+      clearTableResizeGuide();
+      tableResizeGuideEl = h('div', {
+        className: 'rd-table-resize-guide',
+        style: { position: 'absolute', pointerEvents: 'none', zIndex: 9994 },
+      });
+      pageEl.appendChild(tableResizeGuideEl);
+    }
+    if (orientation === 'vertical') {
+      applyStyles(tableResizeGuideEl, { left: `${Math.round(posPx)}px`, top: '0', bottom: '0', width: '2px', height: '100%' });
+    } else {
+      applyStyles(tableResizeGuideEl, { top: `${Math.round(posPx)}px`, left: '0', right: '0', height: '2px', width: '100%' });
+    }
+  };
+
   const buildLiveDataResolver = (band: Band): ((raw: string) => string) | undefined => {
     const st = ctx.store.getState();
     if (!st.liveDataPreview) return undefined;
-    const rootRow = (st.dataSources?.root?.[0] ?? {}) as Record<string, unknown>;
     const dsKey = band.dataBand?.dataSourceId ?? band.dataSource;
-    const bandRows = dsKey ? st.dataSources?.[dsKey] : undefined;
-    const firstBandRow = (bandRows?.[0] ?? {}) as Record<string, unknown>;
-    const mergedData: Record<string, unknown> = { ...rootRow, ...firstBandRow };
-    if (dsKey && bandRows?.length) {
-      mergedData[dsKey] = firstBandRow;
-    }
-
-    const getByPath = (obj: Record<string, unknown> | undefined, path: string): unknown => {
-      if (!obj || !path) return undefined;
-      if (path in obj) return obj[path];
-      let cur: unknown = obj;
-      for (const part of path.split('.')) {
-        if (cur == null || typeof cur !== 'object') return undefined;
-        cur = (cur as Record<string, unknown>)[part];
-      }
-      return cur;
-    };
-
-    const resolveField = (source: string, field: string): unknown => {
-      if (!source) return getByPath(mergedData, field) ?? getByPath(rootRow, field);
-      if (!field) return getByPath(mergedData, source) ?? getByPath(rootRow, source);
-      const sourceRow = st.dataSources?.[source]?.[0] as Record<string, unknown> | undefined;
-      const fromSource = getByPath(sourceRow, field);
-      if (fromSource !== undefined) return fromSource;
-      const fullPath = `${source}.${field}`;
-      const fromFull = getByPath(mergedData, fullPath) ?? getByPath(rootRow, fullPath);
-      if (fromFull !== undefined) return fromFull;
-      return getByPath(mergedData, field);
-    };
-
-    const today = new Date().toISOString().slice(0, 10);
-    const variables: Record<string, unknown> = {
-      PageNumber: 1,
-      TotalPages: 1,
-      TotalPageCount: 1,
-      Line: 1,
-      RowIndex: 0,
-      RowNumber: 1,
-      Today: today,
-      Now: new Date().toLocaleString(),
-      ReportName: st.template.name || '',
-    };
+    const cache = new Map<string, string>();
 
     return (raw: string) => {
-      if (!raw || (!raw.includes('{') && !/\b(FORMAT|SUM|AVG|COUNT|MIN|MAX|IIF|ROUND|UPPER|LOWER)\s*\(/i.test(raw))) {
+      if (!raw || (!raw.includes('{') && !/\b(FORMAT|SUM|AVG|COUNT|MIN|MAX|IIF|ROUND|UPPER|LOWER|RMBUPPER|SWITCH)\s*\(/i.test(raw))) {
         return raw;
       }
+      const cached = cache.get(raw);
+      if (cached !== undefined) return cached;
+      const result = previewReportExpression(raw, st.template, options.expressionExtensions, {
+        dataSources: st.dataSources,
+        rowIndex: 0,
+        dataSourceId: dsKey,
+      });
+      const resolved = result.ok ? (result.value == null ? '' : String(result.value)) : raw;
+      cache.set(raw, resolved);
+      return resolved;
+    };
+  };
+
+  const buildComponentLiveResolver = (
+    bandResolver: ((raw: string) => string) | undefined,
+    comp: ReportComponent,
+  ): ((raw: string) => string) | undefined => {
+    if (!bandResolver) return undefined;
+    const fmt = (comp as any).format;
+    if (!fmt || fmt.type === 'none') return bandResolver;
+    return (raw: string) => {
+      const resolved = bandResolver(raw);
+      if (resolved === raw && raw.includes('{')) return resolved;
       try {
-        const trimmed = raw.trim();
-        if (/^[A-Z_][A-Z0-9_]*\s*\(/i.test(trimmed)) {
-          const val = evalExpression(trimmed, resolveField, 0, variables);
-          return val == null ? '' : String(val);
-        }
-        return raw.replace(/\{([^{}]+)\}/g, (match, innerExpr) => {
-          try {
-            const val = evalExpression(match, resolveField, 0, variables);
-            if (val !== undefined && val !== null) return String(val);
-          } catch {
-            // Fall through to evaluate inner expression (e.g. {SUM(...)})
-          }
-          try {
-            const innerVal = evalExpression(String(innerExpr).trim(), resolveField, 0, variables);
-            return innerVal == null ? match : String(innerVal);
-          } catch {
-            return match;
-          }
-        });
+        return formatValue(resolved, fmt);
       } catch {
-        return raw;
+        return resolved;
       }
     };
   };
@@ -343,8 +437,9 @@ export function createCanvasView(
     if (!src) return null;
     const centerY = src.visualY + BAND_HEADER_MM + compY + compH / 2;
     return bandLayouts.find(item => {
-      const bodyTop = item.visualY + BAND_HEADER_MM;
-      return centerY >= bodyTop && centerY <= bodyTop + item.band.height;
+      const bandTop = item.visualY;
+      const bandBottom = item.visualY + BAND_HEADER_MM + item.band.height;
+      return centerY >= bandTop && centerY <= bandBottom;
     }) ?? null;
   };
 
@@ -354,32 +449,91 @@ export function createCanvasView(
     if (!src || !dst) return compY;
     const pageTop = src.visualY + BAND_HEADER_MM + compY;
     const dstBodyTop = dst.visualY + BAND_HEADER_MM;
-    return Math.round((pageTop - dstBodyTop) * 10) / 10;
+    return Math.max(0, Math.round((pageTop - dstBodyTop) * 10) / 10);
+  };
+
+  const cleanupInlineAutocomplete = () => {
+    activeInlineDetachAc?.();
+    activeInlineDetachAc = null;
+  };
+
+  const cancelInlineEdit = () => {
+    cleanupInlineAutocomplete();
+    editingCompId = null;
+    editingBandId = null;
+    editingKind = null;
+    editingCell = null;
+    editText = '';
+    editOriginalText = '';
+    render();
   };
 
   const finishTextEdit = (bandId: string, compId: string, text: string) => {
-    const st = ctx.store.getState();
-    if (st.currentPageId) {
-      st.updateComponent(st.currentPageId, bandId, compId, { text });
-    }
+    const wasEditing = editingCompId === compId && editingKind === 'text';
+    cleanupInlineAutocomplete();
     editingCompId = null;
+    editingBandId = null;
     editingKind = null;
+    const prevText = editOriginalText;
+    editOriginalText = '';
+    if (wasEditing && text !== prevText) {
+      const st = ctx.store.getState();
+      if (st.currentPageId) {
+        st.updateComponent(st.currentPageId, bandId, compId, { text });
+      }
+    }
     render();
   };
 
   const finishTableCellEdit = (text: string) => {
     if (!editingCell) return;
-    const st = ctx.store.getState();
-    const page = getCurrentPage();
-    const band = page?.bands.find(b => b.id === editingCell!.bandId);
-    const table = band?.components.find(c => c.id === editingCell!.tableId && c.type === 'table') as TableComponent | undefined;
-    if (page && table) {
-      const nextTable = updateTableCellText(table, editingCell.startRow, editingCell.startColumn, text);
-      st.updateComponent(page.id, editingCell.bandId, table.id, { rows: nextTable.rows });
-    }
+    const cellSel = editingCell;
+    const prevText = editOriginalText;
+    cleanupInlineAutocomplete();
     editingCompId = null;
+    editingBandId = null;
     editingKind = null;
     editingCell = null;
+    editOriginalText = '';
+    if (text !== prevText) {
+      const st = ctx.store.getState();
+      const page = getCurrentPage();
+      const band = page?.bands.find(b => b.id === cellSel.bandId);
+      const table = band?.components.find(c => c.id === cellSel.tableId && c.type === 'table') as TableComponent | undefined;
+      if (page && table) {
+        const nextTable = updateTableCellText(table, cellSel.startRow, cellSel.startColumn, text);
+        st.updateComponent(page.id, cellSel.bandId, table.id, { rows: nextTable.rows });
+      }
+    }
+    render();
+  };
+
+  const commitActiveInlineEdit = () => {
+    if (editingKind === 'text' && editingCompId && editingBandId) {
+      finishTextEdit(editingBandId, editingCompId, editText);
+    } else if (editingKind === 'tableCell' && editingCell) {
+      finishTableCellEdit(editText);
+    }
+  };
+
+  const startTextInlineEdit = (bandId: string, comp: ReportComponent) => {
+    commitActiveInlineEdit();
+    editingCompId = comp.id;
+    editingBandId = bandId;
+    editingKind = 'text';
+    editText = (comp as any).text ?? '';
+    editOriginalText = editText;
+    render();
+  };
+
+  const startTableCellInlineEdit = (selection: TableCellSelection, initialText: string) => {
+    commitActiveInlineEdit();
+    editingCompId = selection.tableId;
+    editingBandId = selection.bandId;
+    editingKind = 'tableCell';
+    editingCell = selection;
+    editText = initialText;
+    editOriginalText = initialText;
     render();
   };
 
@@ -390,6 +544,7 @@ export function createCanvasView(
     const st = ctx.store.getState();
     let modalClose = () => {};
     const editor = createRichTextInlineEditor({
+      ctx,
       html: (comp as any).html || '',
       document: (comp as any).document,
       fonts: st.template.fonts,
@@ -451,29 +606,30 @@ export function createCanvasView(
           }),
         ),
       );
-      form.appendChild(
-        createFormItem(
-          lbl('过滤表达式', 'Filter Expression'),
-          createInput({
-            ariaLabel: lbl('过滤表达式', 'Filter Expression'),
-            value: nextFilter,
-            placeholder: 'e.g. {amount} > 100',
-            onChange: v => { nextFilter = v; },
-          }),
-        ),
-      );
+      const filterCtrl = createExpressionFieldControl({
+        ctx,
+        value: nextFilter,
+        title: lbl('过滤表达式', 'Filter Expression'),
+        ariaLabel: lbl('过滤表达式', 'Filter Expression'),
+        placeholder: 'e.g. {amount} > 100',
+        mode: 'expression',
+        preferredDataSourceId: nextDs || undefined,
+        expressionExtensions: options.expressionExtensions,
+        onChange: v => { nextFilter = v; },
+      });
+      form.appendChild(createFormItem(lbl('过滤表达式', 'Filter Expression'), filterCtrl));
     } else {
-      form.appendChild(
-        createFormItem(
-          lbl('分组表达式', 'Group Expression'),
-          createInput({
-            ariaLabel: lbl('分组表达式', 'Group Expression'),
-            value: nextGroupExpr,
-            placeholder: 'e.g. {category}',
-            onChange: v => { nextGroupExpr = v; },
-          }),
-        ),
-      );
+      const groupCtrl = createExpressionFieldControl({
+        ctx,
+        value: nextGroupExpr,
+        title: lbl('分组表达式', 'Group Expression'),
+        ariaLabel: lbl('分组表达式', 'Group Expression'),
+        placeholder: 'e.g. {category}',
+        mode: 'expression',
+        expressionExtensions: options.expressionExtensions,
+        onChange: v => { nextGroupExpr = v; },
+      });
+      form.appendChild(createFormItem(lbl('分组表达式', 'Group Expression'), groupCtrl));
       form.appendChild(
         createFormItem(
           lbl('分组排序', 'Group Sort'),
@@ -613,15 +769,14 @@ export function createCanvasView(
             key: 'editCellText',
             label: lbl('编辑单元格文本', 'Edit Cell Text'),
             icon: 'edit',
-            shortcut: '双击',
+            shortcut: 'F2',
             onClick: () => {
               const tbl = selectedComp as TableComponent;
               const cell = normalizeTable(tbl).rows?.[tableCell.row]?.cells[tableCell.column];
-              editingCompId = tbl.id;
-              editingKind = 'tableCell';
-              editingCell = { tableId: tbl.id, bandId: bandIdForComp ?? '', startRow: tableCell.row, startColumn: tableCell.column, endRow: tableCell.row, endColumn: tableCell.column };
-              editText = cell?.text ?? '';
-              render();
+              startTableCellInlineEdit(
+                { tableId: tbl.id, bandId: bandIdForComp ?? '', startRow: tableCell.row, startColumn: tableCell.column, endRow: tableCell.row, endColumn: tableCell.column },
+                cell?.text ?? '',
+              );
             },
           },
           {
@@ -635,13 +790,48 @@ export function createCanvasView(
                 ctx,
                 title: lbl('单元格表达式', 'Cell Expression'),
                 value: cell?.text ?? '',
+                expressionExtensions: options.expressionExtensions,
                 onConfirm: text => ctx.store.getState().updateSelectedTableCell({ text }),
               });
             },
           },
           { type: 'divider', key: 'd0' },
-          ...commonEdit,
-          { key: 'clearCell', label: t('contextMenu.table.clearContent'), icon: 'clear', shortcut: 'Del', onClick: () => st.clearSelectedTableCell(tableCell.row, tableCell.column) },
+          {
+            key: 'cutCell',
+            label: lbl('剪切单元格文本', 'Cut Cell Text'),
+            icon: 'cut',
+            shortcut: 'Ctrl+X',
+            onClick: () => {
+              const tbl = selectedComp as TableComponent;
+              const cell = normalizeTable(tbl).rows?.[tableCell.row]?.cells[tableCell.column];
+              tableCellClipboardText = cell?.text ?? '';
+              st.clearSelectedTableCellRange();
+            },
+          },
+          {
+            key: 'copyCell',
+            label: lbl('复制单元格文本', 'Copy Cell Text'),
+            icon: 'copy',
+            shortcut: 'Ctrl+C',
+            onClick: () => {
+              const tbl = selectedComp as TableComponent;
+              const cell = normalizeTable(tbl).rows?.[tableCell.row]?.cells[tableCell.column];
+              tableCellClipboardText = cell?.text ?? '';
+            },
+          },
+          {
+            key: 'pasteCell',
+            label: lbl('粘贴单元格文本', 'Paste Cell Text'),
+            icon: 'paste',
+            shortcut: 'Ctrl+V',
+            disabled: tableCellClipboardText === null,
+            onClick: () => {
+              if (tableCellClipboardText !== null) {
+                st.updateSelectedTableCell({ text: tableCellClipboardText });
+              }
+            },
+          },
+          { key: 'clearCell', label: t('contextMenu.table.clearContent'), icon: 'clear', shortcut: 'Del', onClick: () => st.clearSelectedTableCellRange() },
           { type: 'divider', key: 'd2' },
           {
             key: 'insert',
@@ -775,12 +965,9 @@ export function createCanvasView(
                   key: 'editText',
                   label: lbl('编辑文本', 'Edit Text'),
                   icon: 'edit' as const,
-                  shortcut: '双击',
+                  shortcut: 'F2',
                   onClick: () => {
-                    editingCompId = selectedComp.id;
-                    editingKind = 'text';
-                    editText = (selectedComp as any).text ?? '';
-                    render();
+                    startTextInlineEdit(bandIdForComp, selectedComp);
                   },
                 },
                 {
@@ -791,6 +978,7 @@ export function createCanvasView(
                     ctx,
                     title: lbl('文本表达式', 'Text Expression'),
                     value: (selectedComp as any).text ?? '',
+                    expressionExtensions: options.expressionExtensions,
                     onConfirm: text => ctx.store.getState().updateComponent(page.id, bandIdForComp, selectedComp.id, { text }),
                   }),
                 },
@@ -1026,30 +1214,123 @@ export function createCanvasView(
     return fallbackBand ? { targetBandId: fallbackBand.id, xMm, yMm: 0 } : null;
   };
 
+  const bindExpressionToExistingComponent = (
+    pageId: string,
+    bandId: string,
+    comp: ReportComponent,
+    expr: string,
+    fieldType?: string,
+  ): boolean => {
+    const st = ctx.store.getState();
+    switch (comp.type) {
+      case 'text':
+        st.updateComponent(pageId, bandId, comp.id, {
+          text: expr,
+          ...(fieldType === 'number' ? { textAlign: 'right' } : {}),
+        });
+        return true;
+      case 'image':
+        st.updateComponent(pageId, bandId, comp.id, { src: expr });
+        return true;
+      case 'barcode':
+      case 'qrcode':
+      case 'gauge':
+        st.updateComponent(pageId, bandId, comp.id, { value: expr });
+        return true;
+      case 'checkbox':
+        st.updateComponent(pageId, bandId, comp.id, { checked: expr });
+        return true;
+      case 'richtext': {
+        const curHtml = String((comp as any).html || '');
+        const nextHtml = curHtml ? `${curHtml} ${expr}` : `<p>${expr}</p>`;
+        st.updateComponent(pageId, bandId, comp.id, { html: nextHtml });
+        return true;
+      }
+      default:
+        return false;
+    }
+  };
+
   disposables.on(root, 'dragover', (event: DragEvent) => {
     const types = Array.from(event.dataTransfer?.types ?? []).map(s => s.toLowerCase());
-    if (types.includes('componenttype') || types.includes('fieldbinding') || types.includes('expressionbinding')) {
+    if (types.includes('componenttype') || types.includes('fieldbinding') || types.includes('expressionbinding') || types.includes('arraypath')) {
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+      const targetEl = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(event.clientX, event.clientY) : null;
+      if (types.includes('arraypath')) {
+        const bandEl = targetEl?.closest('[data-band-type="data"], [data-band-type="hierarchicalData"]') as HTMLElement | null;
+        setDropHighlight(bandEl);
+      } else if (types.includes('fieldbinding') || types.includes('expressionbinding')) {
+        const cellEl = targetEl?.closest('[data-table-row][data-table-column]') as HTMLElement | null;
+        const compEl = targetEl?.closest('[data-component-id]') as HTMLElement | null;
+        const compType = compEl?.dataset.componentType;
+        const bindableComp = compEl && compType && !['table', 'panel', 'line', 'shape'].includes(compType) ? compEl : null;
+        const bandEl = targetEl?.closest('[data-band-id]') as HTMLElement | null;
+        setDropHighlight(cellEl ?? bindableComp ?? bandEl);
+      } else {
+        const bandEl = targetEl?.closest('[data-band-id]') as HTMLElement | null;
+        setDropHighlight(bandEl);
+      }
+    }
+  });
+
+  disposables.on(root, 'dragleave', (event: DragEvent) => {
+    const related = event.relatedTarget as Node | null;
+    if (!related || !root.contains(related)) {
+      clearDropHighlight();
     }
   });
 
   disposables.on(root, 'drop', (event: DragEvent) => {
+    clearDropHighlight();
     const pos = getDropPosition(event);
     const st = ctx.store.getState();
-    if (!pos || !st.currentPageId) return;
+    const page = getCurrentPage();
+    if (!pos || !st.currentPageId || !page) return;
+    const arrayPath = event.dataTransfer?.getData('arrayPath') || event.dataTransfer?.getData('arraypath');
     const fieldBinding = event.dataTransfer?.getData('fieldBinding') || event.dataTransfer?.getData('fieldbinding');
     const exprBinding = event.dataTransfer?.getData('expressionBinding') || event.dataTransfer?.getData('expressionbinding');
     const compType = event.dataTransfer?.getData('componentType') || event.dataTransfer?.getData('componenttype');
-    if (!fieldBinding && !exprBinding && !compType) return;
+    if (!arrayPath && !fieldBinding && !exprBinding && !compType) return;
 
     event.preventDefault();
+    const isEn = ctx.getLocale() === 'en-US';
     const targetEl = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(event.clientX, event.clientY) : null;
+    const snapX = snapMmToGrid(pos.xMm, st.gridSizeMm, st.snapToGrid !== false);
+    const snapY = snapMmToGrid(pos.yMm, st.gridSizeMm, st.snapToGrid !== false);
+
+    if (arrayPath) {
+      const bandEl = targetEl?.closest('[data-band-id]') as HTMLElement | null;
+      const targetBandId = bandEl?.dataset.bandId ?? pos.targetBandId;
+      const targetBand = page.bands.find(b => b.id === targetBandId)
+        ?? page.bands.find(b => b.type === 'data' || b.type === 'hierarchicalData');
+      if (targetBand && (targetBand.type === 'data' || targetBand.type === 'hierarchicalData')) {
+        st.updateBand(st.currentPageId, targetBand.id, {
+          dataSource: arrayPath,
+          dataBand: { ...(targetBand.dataBand ?? {}), dataSourceId: arrayPath },
+        });
+        st.selectComponents([]);
+        st.selectBand(targetBand.id);
+        showToast(
+          isEn ? `Bound "${arrayPath}" to ${targetBand.name || 'DataBand'}` : `已将数据源 "${arrayPath}" 绑定到数据带`,
+          'success',
+        );
+      } else {
+        showToast(
+          isEn ? 'Drop array fields onto a DataBand to bind it' : '请将数组数据源拖放到数据带（DataBand）以绑定',
+          'info',
+        );
+      }
+      return;
+    }
+
     const cellEl = targetEl?.closest('[data-table-row][data-table-column]') as HTMLElement | null;
+    const compEl = targetEl?.closest('[data-component-id]') as HTMLElement | null;
 
     if (fieldBinding) {
       try {
         const field = JSON.parse(fieldBinding);
+        const expr = formatDataFieldExpression(field.dataSourceId, field.fieldName);
         if (cellEl) {
           const tableId = cellEl.dataset.tableId!;
           const bandId = cellEl.dataset.bandId!;
@@ -1057,10 +1338,24 @@ export function createCanvasView(
           const col = Number(cellEl.dataset.tableColumn);
           st.selectComponents([tableId]);
           st.selectTableCell({ tableId, bandId, startRow: row, startColumn: col, endRow: row, endColumn: col });
-          st.updateSelectedTableCell({ text: formatDataFieldExpression(field.dataSourceId, field.fieldName) });
+          st.updateSelectedTableCell({
+            text: expr,
+            ...(field.fieldType === 'number' ? { textAlign: 'right' } : {}),
+          });
           return;
         }
-        const comp = createFieldExpressionComponent(field, pos.xMm, pos.yMm);
+        if (compEl?.dataset.componentId) {
+          const hitCompId = compEl.dataset.componentId;
+          const hitBandEl = compEl.closest('[data-band-id]') as HTMLElement | null;
+          const hitBand = page.bands.find(b => b.id === hitBandEl?.dataset.bandId);
+          const hitComp = hitBand?.components.find(c => c.id === hitCompId);
+          if (hitBand && hitComp && bindExpressionToExistingComponent(st.currentPageId, hitBand.id, hitComp, expr, field.fieldType)) {
+            st.selectComponents([hitComp.id]);
+            showToast(isEn ? `Bound ${expr}` : `已绑定 ${expr}`, 'success');
+            return;
+          }
+        }
+        const comp = createFieldExpressionComponent(field, snapX, snapY);
         if ('targetPanelId' in pos && pos.targetPanelId) st.addComponentToPanel(st.currentPageId, pos.targetBandId, pos.targetPanelId, comp);
         else st.addComponent(st.currentPageId, pos.targetBandId, comp);
         return;
@@ -1080,28 +1375,330 @@ export function createCanvasView(
         st.updateSelectedTableCell({ text: exprBinding });
         return;
       }
-      const comp = createTextExpressionComponent(exprBinding, pos.xMm, pos.yMm);
+      if (compEl?.dataset.componentId) {
+        const hitCompId = compEl.dataset.componentId;
+        const hitBandEl = compEl.closest('[data-band-id]') as HTMLElement | null;
+        const hitBand = page.bands.find(b => b.id === hitBandEl?.dataset.bandId);
+        const hitComp = hitBand?.components.find(c => c.id === hitCompId);
+        if (hitBand && hitComp && bindExpressionToExistingComponent(st.currentPageId, hitBand.id, hitComp, exprBinding)) {
+          st.selectComponents([hitComp.id]);
+          showToast(isEn ? `Bound ${exprBinding}` : `已绑定 ${exprBinding}`, 'success');
+          return;
+        }
+      }
+      const comp = createTextExpressionComponent(exprBinding, snapX, snapY);
       if ('targetPanelId' in pos && pos.targetPanelId) st.addComponentToPanel(st.currentPageId, pos.targetBandId, pos.targetPanelId, comp);
       else st.addComponent(st.currentPageId, pos.targetBandId, comp);
       return;
     }
 
     if (compType) {
-      const comp = createDefaultComponent(compType as any, pos.xMm, pos.yMm);
+      const comp = createDefaultComponent(compType as any, snapX, snapY);
       if ('targetPanelId' in pos && pos.targetPanelId) st.addComponentToPanel(st.currentPageId, pos.targetBandId, pos.targetPanelId, comp);
       else st.addComponent(st.currentPageId, pos.targetBandId, comp);
     }
   });
 
-  // Ctrl + Wheel Zoom
+  // Delegated dblclick on persistent root so inline editing never gets lost across canvas re-renders
+  disposables.on(root, 'dblclick', (rawEv: Event) => {
+    const ev = rawEv as MouseEvent;
+    const target = ev.target as HTMLElement | null;
+    if (!target || target.closest('textarea, input, [data-band-sort-handle]')) return;
+    const page = getCurrentPage();
+    if (!page) return;
+
+    const cellEl = target.closest('[data-table-row][data-table-column]') as HTMLElement | null;
+    if (cellEl) {
+      ev.stopPropagation();
+      const tableId = cellEl.dataset.tableId!;
+      const bandId = cellEl.dataset.bandId!;
+      const row = Number(cellEl.dataset.tableRow);
+      const col = Number(cellEl.dataset.tableColumn);
+      const table = page.bands.find(b => b.id === bandId)?.components.find(c => c.id === tableId && c.type === 'table') as TableComponent | undefined;
+      if (table) {
+        const cell = normalizeTable(table).rows?.[row]?.cells[col];
+        startTableCellInlineEdit(
+          { tableId, bandId, startRow: row, startColumn: col, endRow: row, endColumn: col },
+          cell?.text ?? '',
+        );
+      }
+      return;
+    }
+
+    const compEl = target.closest('[data-component-id]') as HTMLElement | null;
+    if (compEl?.dataset.componentId) {
+      const compId = compEl.dataset.componentId;
+      const bandEl = compEl.closest('[data-band-id]') as HTMLElement | null;
+      const band = page.bands.find(b => b.id === bandEl?.dataset.bandId)
+        ?? page.bands.find(b => b.components.some(c => c.id === compId));
+      const comp = band?.components.find(c => c.id === compId);
+      if (band && comp) {
+        if (comp.type === 'text') {
+          ev.stopPropagation();
+          startTextInlineEdit(band.id, comp);
+        } else if (comp.type === 'richtext') {
+          ev.stopPropagation();
+          openRichTextModal(band.id, comp);
+        }
+      }
+    }
+  });
+
+  // Ctrl + Wheel Zoom (cursor-centered)
   disposables.on(root, 'wheel', (e: WheelEvent) => {
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
-      const zoom = ctx.store.getState().zoom;
-      const next = Math.min(4, Math.max(0.25, zoom + (e.deltaY > 0 ? -0.1 : 0.1)));
-      ctx.store.getState().setZoom(Math.round(next * 100) / 100);
+      const prevZoom = ctx.store.getState().zoom;
+      const nextZoom = Math.round(Math.min(4, Math.max(0.25, prevZoom + (e.deltaY > 0 ? -0.1 : 0.1))) * 100) / 100;
+      if (nextZoom === prevZoom) return;
+      const rootRect = root.getBoundingClientRect();
+      const cursorX = e.clientX - rootRect.left;
+      const cursorY = e.clientY - rootRect.top;
+      const contentX = (root.scrollLeft + cursorX) / prevZoom;
+      const contentY = (root.scrollTop + cursorY) / prevZoom;
+      ctx.store.getState().setZoom(nextZoom);
+      root.scrollLeft = Math.max(0, Math.round(contentX * nextZoom - cursorX));
+      root.scrollTop = Math.max(0, Math.round(contentY * nextZoom - cursorY));
     }
   }, { passive: false });
+
+  const processMouseMove = (e: MouseEvent) => {
+    if (mode.type === 'idle') return;
+    if (mode.type === 'pan') {
+      root.scrollLeft = mode.origScrollLeft - (e.clientX - mode.startClientX);
+      root.scrollTop = mode.origScrollTop - (e.clientY - mode.startClientY);
+      return;
+    }
+
+    const st = ctx.store.getState();
+    const zoom = st.zoom;
+    const page = getCurrentPage();
+    if (!page) return;
+    const bandLayouts = getBandLayouts(page);
+    const margins = page.margins ?? { top: 0, right: 0, bottom: 0, left: 0 };
+
+    if (mode.type === 'drag-guide' && pageEl) {
+      const rect = pageEl.getBoundingClientRect();
+      const posMm = mode.orientation === 'horizontal'
+        ? Math.max(0, Math.round(pxToMm(e.clientY - rect.top, zoom) * 10) / 10)
+        : Math.max(0, Math.round(pxToMm(e.clientX - rect.left, zoom) * 10) / 10);
+      mode.positionMm = posMm;
+      dragGuidePreview = { orientation: mode.orientation, positionMm: posMm };
+      render();
+      return;
+    }
+
+    if (mode.type === 'move-guide' && pageEl) {
+      const rect = pageEl.getBoundingClientRect();
+      const posMm = mode.orientation === 'horizontal'
+        ? Math.max(0, Math.round(pxToMm(e.clientY - rect.top, zoom) * 10) / 10)
+        : Math.max(0, Math.round(pxToMm(e.clientX - rect.left, zoom) * 10) / 10);
+      mode.positionMm = posMm;
+      st.updateUserGuide(mode.guideId, posMm);
+      return;
+    }
+
+    if (mode.type === 'table-cell-select') {
+      const targetEl = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(e.clientX, e.clientY) : null;
+      const cellEl = targetEl?.closest('[data-table-row][data-table-column]') as HTMLElement | null;
+      if (cellEl && cellEl.dataset.tableId === mode.tableId) {
+        const r = Number(cellEl.dataset.tableRow);
+        const c = Number(cellEl.dataset.tableColumn);
+        if (r !== mode.lastRow || c !== mode.lastColumn) {
+          mode.lastRow = r;
+          mode.lastColumn = c;
+          st.selectTableCell({
+            tableId: mode.tableId,
+            bandId: mode.bandId,
+            startRow: mode.startRow,
+            startColumn: mode.startColumn,
+            endRow: r,
+            endColumn: c,
+          });
+        }
+      }
+      return;
+    }
+
+    if (mode.type === 'table-cell-resize') {
+      const width = Math.max(3, Math.round((mode.origWidth + pxToMm(e.clientX - mode.startX, zoom)) * 10) / 10);
+      mode.previewWidth = width;
+      updateTableResizeGuide('vertical', mode.anchorLeftPx + mmToPx(width - mode.origWidth));
+      return;
+    }
+
+    if (mode.type === 'table-row-resize') {
+      const height = Math.max(3, Math.round((mode.origHeight + pxToMm(e.clientY - mode.startY, zoom)) * 10) / 10);
+      mode.previewHeight = height;
+      updateTableResizeGuide('horizontal', mode.anchorTopPx + mmToPx(height - mode.origHeight));
+      return;
+    }
+
+    if (mode.type === 'move') {
+      const moveMode = mode;
+      const dxPx = e.clientX - moveMode.startClientX;
+      const dyPx = e.clientY - moveMode.startClientY;
+      if (!moveMode.dragStarted && Math.hypot(dxPx, dyPx) < DRAG_THRESHOLD) return;
+      moveMode.dragStarted = true;
+      let dxMm = pxToMm(dxPx, zoom);
+      let dyMm = pxToMm(dyPx, zoom);
+      if (e.shiftKey) {
+        if (Math.abs(dxMm) >= Math.abs(dyMm)) dyMm = 0;
+        else dxMm = 0;
+      }
+
+      const firstId = moveMode.compIds[0];
+      const firstOrig = moveMode.origPositions[firstId];
+      const firstBandId = moveMode.bandMap[firstId];
+      const firstLayout = bandLayouts.find(item => item.band.id === firstBandId);
+      const firstComp = firstLayout?.band.components.find(c => c.id === firstId);
+
+      if (firstComp && firstOrig && firstLayout) {
+        let targetFirstX = Math.max(0, firstOrig.x + dxMm);
+        let targetFirstY = firstOrig.y + dyMm;
+        const firstPageY = firstLayout.visualY + BAND_HEADER_MM + targetFirstY;
+
+        const bypassSnap = e.altKey;
+        if (!bypassSnap) {
+          const movingSet = new Set(moveMode.compIds);
+          const others = bandLayouts.flatMap(bl => bl.band.components.map(c => ({
+            id: c.id,
+            x: c.x,
+            pageY: bl.visualY + BAND_HEADER_MM + c.y,
+            w: c.width,
+            h: c.height,
+          })));
+          const ugHorizontal = (st.userGuides ?? [])
+            .filter(g => g.orientation === 'horizontal')
+            .map(g => g.positionMm - (margins.top ?? 0));
+          const ugVertical = (st.userGuides ?? [])
+            .filter(g => g.orientation === 'vertical')
+            .map(g => g.positionMm - (margins.left ?? 0));
+
+          const guideRes = computeGuides(
+            firstId,
+            targetFirstX,
+            firstPageY,
+            firstComp.width,
+            firstComp.height,
+            others,
+            { horizontal: ugHorizontal, vertical: ugVertical },
+            movingSet,
+          );
+          guides = guideRes.guides;
+          if (guideRes.snapX !== undefined) {
+            targetFirstX = guideRes.snapX;
+          } else if (st.snapToGrid !== false) {
+            targetFirstX = Math.max(0, snapMmToGrid(targetFirstX, st.gridSizeMm, true));
+          }
+          if (guideRes.snapY !== undefined) {
+            targetFirstY = Math.round((guideRes.snapY - firstLayout.visualY - BAND_HEADER_MM) * 10) / 10;
+          } else if (st.snapToGrid !== false) {
+            targetFirstY = snapMmToGrid(targetFirstY, st.gridSizeMm, true);
+          }
+          dxMm = Math.round((targetFirstX - firstOrig.x) * 10) / 10;
+          dyMm = Math.round((targetFirstY - firstOrig.y) * 10) / 10;
+        } else {
+          guides = [];
+        }
+
+        const targetBand = findBandAtComponentCenter(bandLayouts, firstBandId, firstOrig.y + dyMm, firstComp.height);
+        componentMoveTargetBandId = targetBand && targetBand.band.id !== firstBandId ? targetBand.band.id : null;
+      }
+
+      const moves: Array<{ bandId: string; componentId: string; x: number; y: number }> = [];
+      for (const compId of moveMode.compIds) {
+        const orig = moveMode.origPositions[compId];
+        if (!orig) continue;
+        moves.push({
+          bandId: moveMode.bandMap[compId],
+          componentId: compId,
+          x: Math.max(0, Math.round((orig.x + dxMm) * 10) / 10),
+          y: Math.round((orig.y + dyMm) * 10) / 10,
+        });
+      }
+      st.moveComponentsSilent(page.id, moves);
+    } else if (mode.type === 'resize') {
+      const dx = pxToMm(e.clientX - mode.startX, zoom);
+      const dy = pxToMm(e.clientY - mode.startY, zoom);
+      const useSnap = st.snapToGrid !== false && !e.altKey;
+      const snapVal = (v: number) => snapMmToGrid(v, st.gridSizeMm, useSnap);
+
+      let nx = mode.origX;
+      let ny = mode.origY;
+      let nw = mode.origW;
+      let nh = mode.origH;
+      if (mode.handle.includes('e')) {
+        nw = Math.max(5, snapVal(mode.origW + dx));
+      }
+      if (mode.handle.includes('w')) {
+        const rightEdge = mode.origX + mode.origW;
+        const nextLeft = Math.max(0, Math.min(rightEdge - 5, snapVal(mode.origX + dx)));
+        nx = nextLeft;
+        nw = Math.max(5, Math.round((rightEdge - nextLeft) * 10) / 10);
+      }
+      if (mode.handle.includes('s')) {
+        nh = Math.max(5, snapVal(mode.origH + dy));
+      }
+      if (mode.handle.includes('n')) {
+        const bottomEdge = mode.origY + mode.origH;
+        const nextTop = Math.max(0, Math.min(bottomEdge - 5, snapVal(mode.origY + dy)));
+        ny = nextTop;
+        nh = Math.max(5, Math.round((bottomEdge - nextTop) * 10) / 10);
+      }
+      // Shift+resize corner handle preserves aspect ratio
+      const isCorner = mode.handle.length === 2;
+      if (e.shiftKey && isCorner && mode.origW > 0 && mode.origH > 0) {
+        const ratio = mode.origW / mode.origH;
+        if (Math.abs(nw - mode.origW) >= Math.abs(nh - mode.origH)) {
+          const lockedH = Math.max(5, Math.round((nw / ratio) * 10) / 10);
+          if (mode.handle.includes('n')) {
+            ny = Math.max(0, Math.round((mode.origY + mode.origH - lockedH) * 10) / 10);
+          }
+          nh = lockedH;
+        } else {
+          const lockedW = Math.max(5, Math.round((nh * ratio) * 10) / 10);
+          if (mode.handle.includes('w')) {
+            nx = Math.max(0, Math.round((mode.origX + mode.origW - lockedW) * 10) / 10);
+          }
+          nw = lockedW;
+        }
+      }
+
+      const resizeMode = mode;
+      const band = page.bands.find(b => b.id === resizeMode.bandId);
+      const comp = band?.components.find(c => c.id === resizeMode.compId);
+      const resizeUpdates: Record<string, any> = { x: nx, y: ny, width: nw, height: nh };
+      if (comp?.type === 'line') {
+        resizeUpdates.endX = nw;
+      }
+      st.updateComponentSilent(page.id, resizeMode.bandId, resizeMode.compId, resizeUpdates);
+    } else if (mode.type === 'band-resize') {
+      const dy = pxToMm(e.clientY - mode.startY, zoom);
+      const nh = Math.max(5, Math.round((mode.origHeight + dy) * 10) / 10);
+      st.resizeBandSilent(page.id, mode.bandId, nh);
+    } else if (mode.type === 'band-sort') {
+      if (!mode.dragStarted && Math.abs(e.clientY - mode.startClientY) < DRAG_THRESHOLD) return;
+      mode.dragStarted = true;
+      const pointerContentY = getPointerContentY(e.clientY);
+      mode.targetIndex = getBandReorderTargetIndex(bandLayouts, mode.bandId, pointerContentY);
+      bandReorderTarget = { bandId: mode.bandId, targetIndex: mode.targetIndex };
+      bandDragPreview = { bandId: mode.bandId, top: mode.startVisualTop + pointerContentY - mode.startPointerContentY };
+      render();
+    } else if (mode.type === 'select' && pageEl) {
+      const rect = pageEl.getBoundingClientRect();
+      const cx = (e.clientX - rect.left) / zoom;
+      const cy = (e.clientY - rect.top) / zoom;
+      selBox = { x: Math.min(mode.startX, cx), y: Math.min(mode.startY, cy), w: Math.abs(cx - mode.startX), h: Math.abs(cy - mode.startY) };
+      render();
+    } else if (mode.type === 'create-component' && pageEl) {
+      const rect = pageEl.getBoundingClientRect();
+      const cx = (e.clientX - rect.left) / zoom;
+      const cy = (e.clientY - rect.top) / zoom;
+      selBox = { x: Math.min(mode.startX, cx), y: Math.min(mode.startY, cy), w: Math.abs(cx - mode.startX), h: Math.abs(cy - mode.startY) };
+      render();
+    }
+  };
 
   // Global mousemove / mouseup for drag/resize/select/band-sort/ruler-guides/pan
   disposables.on(window, 'mousemove', (e: MouseEvent) => {
@@ -1129,108 +1726,41 @@ export function createCanvasView(
     }
 
     if (mode.type === 'idle') return;
-    if (mode.type === 'pan') {
-      root.scrollLeft = mode.origScrollLeft - (e.clientX - mode.startClientX);
-      root.scrollTop = mode.origScrollTop - (e.clientY - mode.startClientY);
+    if (mode.type === 'pan' || mode.type === 'table-cell-resize' || mode.type === 'table-row-resize' || mode.type === 'table-cell-select') {
+      processMouseMove(e);
       return;
     }
-
-    const st = ctx.store.getState();
-    const zoom = st.zoom;
-    const page = getCurrentPage();
-    if (!page) return;
-    const bandLayouts = getBandLayouts(page);
-
-    if (mode.type === 'drag-guide' && pageEl) {
-      const rect = pageEl.getBoundingClientRect();
-      const posMm = mode.orientation === 'horizontal'
-        ? Math.max(0, Math.round(pxToMm(e.clientY - rect.top, zoom) * 10) / 10)
-        : Math.max(0, Math.round(pxToMm(e.clientX - rect.left, zoom) * 10) / 10);
-      mode.positionMm = posMm;
-      dragGuidePreview = { orientation: mode.orientation, positionMm: posMm };
-      render();
-      return;
-    }
-
-    if (mode.type === 'table-cell-resize') {
-      const width = Math.max(3, Math.round((mode.origWidth + pxToMm(e.clientX - mode.startX, zoom)) * 10) / 10);
-      mode.previewWidth = width;
-      return;
-    }
-
-    if (mode.type === 'table-row-resize') {
-      const height = Math.max(3, Math.round((mode.origHeight + pxToMm(e.clientY - mode.startY, zoom)) * 10) / 10);
-      mode.previewHeight = height;
-      return;
-    }
-
-    if (mode.type === 'move') {
-      const moveMode = mode;
-      const dxPx = e.clientX - moveMode.startClientX;
-      const dyPx = e.clientY - moveMode.startClientY;
-      if (!moveMode.dragStarted && Math.hypot(dxPx, dyPx) < DRAG_THRESHOLD) return;
-      moveMode.dragStarted = true;
-      const dxMm = pxToMm(dxPx, zoom);
-      const dyMm = pxToMm(dyPx, zoom);
-      for (const compId of moveMode.compIds) {
-        const orig = moveMode.origPositions[compId];
-        if (!orig) continue;
-        st.moveComponentSilent(page.id, moveMode.bandMap[compId], compId, Math.max(0, orig.x + dxMm), orig.y + dyMm);
+    latestMoveEvent = e;
+    if (pendingRafMove === null) {
+      if (typeof window.requestAnimationFrame === 'function') {
+        pendingRafMove = window.requestAnimationFrame(() => {
+          pendingRafMove = null;
+          const ev = latestMoveEvent;
+          latestMoveEvent = null;
+          if (ev) processMouseMove(ev);
+        });
+      } else {
+        const ev = latestMoveEvent;
+        latestMoveEvent = null;
+        if (ev) processMouseMove(ev);
       }
-      const firstId = moveMode.compIds[0];
-      const firstOrig = moveMode.origPositions[firstId];
-      const firstBandId = moveMode.bandMap[firstId];
-      const firstBand = page.bands.find(b => b.id === firstBandId);
-      const firstComp = firstBand?.components.find(c => c.id === firstId);
-      if (firstComp && firstOrig) {
-        const targetBand = findBandAtComponentCenter(bandLayouts, firstBandId, firstOrig.y + dyMm, firstComp.height);
-        componentMoveTargetBandId = targetBand && targetBand.band.id !== firstBandId ? targetBand.band.id : null;
-        const others = page.bands.flatMap(b => b.components.map(c => ({ id: c.id, x: c.x, y: c.y, w: c.width, h: c.height })));
-        guides = computeGuides(firstId, Math.max(0, firstOrig.x + dxMm), firstOrig.y + dyMm, firstComp.width, firstComp.height, others);
-      }
-    } else if (mode.type === 'resize') {
-      const dx = pxToMm(e.clientX - mode.startX, zoom);
-      const dy = pxToMm(e.clientY - mode.startY, zoom);
-      let nx = mode.origX;
-      let ny = mode.origY;
-      let nw = mode.origW;
-      let nh = mode.origH;
-      if (mode.handle.includes('e')) nw = Math.max(5, mode.origW + dx);
-      if (mode.handle.includes('w')) { nw = Math.max(5, mode.origW - dx); nx = mode.origX + dx; }
-      if (mode.handle.includes('s')) nh = Math.max(5, mode.origH + dy);
-      if (mode.handle.includes('n')) { nh = Math.max(5, mode.origH - dy); ny = mode.origY + dy; }
-      st.updateComponentSilent(page.id, mode.bandId, mode.compId, { x: nx, y: ny, width: nw, height: nh });
-    } else if (mode.type === 'band-resize') {
-      const dy = pxToMm(e.clientY - mode.startY, zoom);
-      const nh = Math.max(5, Math.round((mode.origHeight + dy) * 10) / 10);
-      st.resizeBandSilent(page.id, mode.bandId, nh);
-    } else if (mode.type === 'band-sort') {
-      if (!mode.dragStarted && Math.abs(e.clientY - mode.startClientY) < DRAG_THRESHOLD) return;
-      mode.dragStarted = true;
-      const pointerContentY = getPointerContentY(e.clientY);
-      mode.targetIndex = getBandReorderTargetIndex(bandLayouts, mode.bandId, pointerContentY);
-      bandReorderTarget = { bandId: mode.bandId, targetIndex: mode.targetIndex };
-      bandDragPreview = { bandId: mode.bandId, top: mode.startVisualTop + pointerContentY - mode.startPointerContentY };
-      render();
-    } else if (mode.type === 'select' && pageEl) {
-      const rect = pageEl.getBoundingClientRect();
-      const cx = (e.clientX - rect.left) / zoom;
-      const cy = (e.clientY - rect.top) / zoom;
-      selBox = { x: Math.min(mode.startX, cx), y: Math.min(mode.startY, cy), w: Math.abs(cx - mode.startX), h: Math.abs(cy - mode.startY) };
-      render();
-    } else if (mode.type === 'create-component' && pageEl) {
-      const rect = pageEl.getBoundingClientRect();
-      const cx = (e.clientX - rect.left) / zoom;
-      const cy = (e.clientY - rect.top) / zoom;
-      selBox = { x: Math.min(mode.startX, cx), y: Math.min(mode.startY, cy), w: Math.abs(cx - mode.startX), h: Math.abs(cy - mode.startY) };
-      render();
     }
   });
 
   disposables.on(window, 'mouseup', (e: MouseEvent) => {
+    if (pendingRafMove !== null) {
+      window.cancelAnimationFrame(pendingRafMove);
+      pendingRafMove = null;
+    }
+    if (latestMoveEvent) {
+      const pendingEv = latestMoveEvent;
+      latestMoveEvent = null;
+      processMouseMove(pendingEv);
+    }
     if (mode.type === 'idle') return;
     const m = mode;
     mode = { type: 'idle' };
+    clearTableResizeGuide();
     const st = ctx.store.getState();
     const page = getCurrentPage();
     if (page) {
@@ -1252,54 +1782,99 @@ export function createCanvasView(
           }
           visualY += band.height + BAND_HEADER_MM;
         }
-        if (ids.length > 0) st.selectComponents(ids);
+        const finalIds = m.additive ? Array.from(new Set([...m.baseSelectedIds, ...ids])) : ids;
+        if (finalIds.length > 0) {
+          st.selectBand(null);
+          st.selectComponents(finalIds);
+        }
       } else if (m.type === 'create-component') {
         const box = selBox ?? { x: m.startX, y: m.startY, w: 0, h: 0 };
-        const xMm = Math.max(0, pxToMm(box.x - m.marginLeftPx, 1));
-        const yMm = Math.max(0, pxToMm(box.y - m.marginTopPx - m.bandVisualTopPx - mmToPx(BAND_HEADER_MM), 1));
+        const useSnap = st.snapToGrid !== false && !e.altKey;
+        const xMm = Math.max(0, snapMmToGrid(pxToMm(box.x - m.marginLeftPx, 1), st.gridSizeMm, useSnap));
+        const yMm = Math.max(0, snapMmToGrid(pxToMm(box.y - m.marginTopPx - m.bandVisualTopPx - mmToPx(BAND_HEADER_MM), 1), st.gridSizeMm, useSnap));
         const comp = createDefaultComponent(m.compType, xMm, yMm);
         const wMm = pxToMm(box.w, 1);
         const hMm = pxToMm(box.h, 1);
         if (wMm >= 4 && hMm >= 3) {
-          comp.width = wMm;
-          comp.height = hMm;
+          comp.width = snapMmToGrid(wMm, st.gridSizeMm, useSnap);
+          comp.height = snapMmToGrid(hMm, st.gridSizeMm, useSnap);
         }
         st.addComponent(page.id, m.bandId, comp);
         st.selectBand(null);
         st.selectComponents([comp.id]);
         st.cancelComponentInsert();
-      } else if (m.type === 'move' && m.dragStarted) {
-        for (const compId of m.compIds) {
-          const band = page.bands.find(b => b.id === m.bandMap[compId]);
-          const comp = band?.components.find(c => c.id === compId);
-          const orig = m.origPositions[compId];
-          if (comp && orig && (comp.x !== orig.x || comp.y !== orig.y)) {
-            const targetBand = findBandAtComponentCenter(bandLayouts, m.bandMap[compId], comp.y, comp.height);
-            if (targetBand && targetBand.band.id !== m.bandMap[compId]) {
-              const targetY = convertComponentYToBand(bandLayouts, m.bandMap[compId], targetBand.band.id, comp.y);
-              st.moveComponentToBand(page.id, m.bandMap[compId], targetBand.band.id, compId, comp.x, targetY, orig.x, orig.y);
-            } else {
-              st.moveComponent(page.id, m.bandMap[compId], compId, comp.x, comp.y, orig.x, orig.y);
+      } else if (m.type === 'move') {
+        if (!m.dragStarted) {
+          if (m.clickedWithoutModifier && m.clickedCompId) {
+            st.selectBand(null);
+            st.selectTableCell(null);
+            st.selectComponents([m.clickedCompId]);
+          }
+        } else if (m.altClone) {
+          const cloneItems: Array<{ fromBandId: string; toBandId: string; componentId: string; x: number; y: number }> = [];
+          const restoreMoves: Array<{ bandId: string; componentId: string; x: number; y: number }> = [];
+          for (const compId of m.compIds) {
+            const band = page.bands.find(b => b.id === m.bandMap[compId]);
+            const comp = band?.components.find(c => c.id === compId);
+            const orig = m.origPositions[compId];
+            if (comp && orig) {
+              restoreMoves.push({ bandId: m.bandMap[compId], componentId: compId, x: orig.x, y: orig.y });
+              if (comp.x !== orig.x || comp.y !== orig.y) {
+                const targetBand = findBandAtComponentCenter(bandLayouts, m.bandMap[compId], comp.y, comp.height);
+                const toBandId = targetBand ? targetBand.band.id : m.bandMap[compId];
+                const targetY = toBandId !== m.bandMap[compId]
+                  ? convertComponentYToBand(bandLayouts, m.bandMap[compId], toBandId, comp.y)
+                  : comp.y;
+                cloneItems.push({ fromBandId: m.bandMap[compId], toBandId, componentId: compId, x: comp.x, y: targetY });
+              }
             }
+          }
+          if (restoreMoves.length > 0) st.moveComponentsSilent(page.id, restoreMoves);
+          if (cloneItems.length > 0) st.duplicateComponentsAt(page.id, cloneItems);
+        } else {
+          const batchMoves: Array<{ fromBandId: string; toBandId: string; componentId: string; x: number; y: number; prevX: number; prevY: number }> = [];
+          for (const compId of m.compIds) {
+            const band = page.bands.find(b => b.id === m.bandMap[compId]);
+            const comp = band?.components.find(c => c.id === compId);
+            const orig = m.origPositions[compId];
+            if (comp && orig && (comp.x !== orig.x || comp.y !== orig.y)) {
+              const targetBand = findBandAtComponentCenter(bandLayouts, m.bandMap[compId], comp.y, comp.height);
+              const toBandId = targetBand ? targetBand.band.id : m.bandMap[compId];
+              const targetY = toBandId !== m.bandMap[compId]
+                ? convertComponentYToBand(bandLayouts, m.bandMap[compId], toBandId, comp.y)
+                : comp.y;
+              batchMoves.push({
+                fromBandId: m.bandMap[compId],
+                toBandId,
+                componentId: compId,
+                x: comp.x,
+                y: targetY,
+                prevX: orig.x,
+                prevY: orig.y,
+              });
+            }
+          }
+          if (batchMoves.length > 0) {
+            st.moveComponentsBatch(page.id, batchMoves);
           }
         }
       } else if (m.type === 'resize') {
         const band = page.bands.find(b => b.id === m.bandId);
         const comp = band?.components.find(c => c.id === m.compId);
         if (comp) {
-          st.updateComponent(
-            page.id,
-            m.bandId,
-            m.compId,
-            { x: comp.x, y: comp.y, width: comp.width, height: comp.height },
-            { x: m.origX, y: m.origY, width: m.origW, height: m.origH },
-          );
+          const nextUpdates: Record<string, any> = { x: comp.x, y: comp.y, width: comp.width, height: comp.height };
+          const prevUpdates: Record<string, any> = { x: m.origX, y: m.origY, width: m.origW, height: m.origH };
+          if (comp.type === 'line') {
+            nextUpdates.endX = comp.width;
+            prevUpdates.endX = m.origW;
+          }
+          st.updateComponent(page.id, m.bandId, m.compId, nextUpdates, prevUpdates);
         }
       } else if (m.type === 'table-cell-resize') {
         const width = Math.max(3, Math.round((m.origWidth + pxToMm(e.clientX - m.startX, st.zoom)) * 10) / 10);
         st.selectComponents([m.tableId]);
         st.selectTableCell({ tableId: m.tableId, bandId: m.bandId, startRow: m.row, startColumn: m.column, endRow: m.row, endColumn: m.column });
-        st.setSelectedTableCellWidth(m.row, m.column, width);
+        st.setSelectedTableColumnWidth(m.column, width);
       } else if (m.type === 'table-row-resize') {
         const height = Math.max(3, Math.round((m.origHeight + pxToMm(e.clientY - m.startY, st.zoom)) * 10) / 10);
         st.setTableRowHeight(m.tableId, m.bandId, m.row, height);
@@ -1318,13 +1893,20 @@ export function createCanvasView(
         }
       }
     }
+    const shouldSkipRender = (
+      (m.type === 'move' && !m.dragStarted && !m.clickedWithoutModifier)
+      || (m.type === 'table-cell-select' && m.startRow === m.lastRow && m.startColumn === m.lastColumn)
+      || (m.type === 'select' && (!selBox || (selBox.w < 3 && selBox.h < 3)))
+    );
     selBox = null;
     guides = [];
     dragGuidePreview = null;
     bandReorderTarget = null;
     bandDragPreview = null;
     componentMoveTargetBandId = null;
-    render();
+    if (!shouldSkipRender) {
+      render();
+    }
   });
 
   disposables.on(window, 'keyup', (e: KeyboardEvent) => {
@@ -1333,6 +1915,51 @@ export function createCanvasView(
       if (pageEl) pageEl.style.cursor = 'default';
     }
   });
+
+  disposables.on(window, 'blur', () => {
+    if (spacePressed) {
+      spacePressed = false;
+      if (pageEl) pageEl.style.cursor = 'default';
+    }
+  });
+
+  const cancelActiveInteraction = (): boolean => {
+    if (mode.type === 'idle') return false;
+    if (pendingRafMove !== null) {
+      window.cancelAnimationFrame(pendingRafMove);
+      pendingRafMove = null;
+    }
+    latestMoveEvent = null;
+    const m = mode;
+    mode = { type: 'idle' };
+    clearTableResizeGuide();
+    const st = ctx.store.getState();
+    const page = getCurrentPage();
+    if (page) {
+      if (m.type === 'move' && m.dragStarted) {
+        st.moveComponentsSilent(
+          page.id,
+          m.compIds
+            .map(id => (m.origPositions[id] ? { bandId: m.bandMap[id], componentId: id, x: m.origPositions[id].x, y: m.origPositions[id].y } : null))
+            .filter((item): item is { bandId: string; componentId: string; x: number; y: number } => Boolean(item)),
+        );
+      } else if (m.type === 'resize') {
+        st.updateComponentSilent(page.id, m.bandId, m.compId, { x: m.origX, y: m.origY, width: m.origW, height: m.origH });
+      } else if (m.type === 'band-resize') {
+        st.resizeBandSilent(page.id, m.bandId, m.origHeight);
+      } else if (m.type === 'move-guide') {
+        st.updateUserGuide(m.guideId, m.origPositionMm);
+      }
+    }
+    selBox = null;
+    guides = [];
+    dragGuidePreview = null;
+    bandReorderTarget = null;
+    bandDragPreview = null;
+    componentMoveTargetBandId = null;
+    render();
+    return true;
+  };
 
   // Keyboard shortcuts
   disposables.on(window, 'keydown', (e: KeyboardEvent) => {
@@ -1351,6 +1978,7 @@ export function createCanvasView(
     if (isCtrl && e.key === '-') { e.preventDefault(); st.setZoom(Math.max(0.25, Math.round((st.zoom - 0.1) * 100) / 100)); return; }
 
     if (e.key === 'Escape') {
+      if (cancelActiveInteraction()) return;
       if (st.pendingBandInsertType) {
         st.cancelBandInsert();
         return;
@@ -1367,17 +1995,95 @@ export function createCanvasView(
       st.selectBand(null);
       return;
     }
-    if (e.key === 'Delete') {
+
+    if (e.key === 'F2') {
+      const page = getCurrentPage();
+      if (!page) return;
+      if (st.selectedTableCell) {
+        const sel = st.selectedTableCell;
+        const band = page.bands.find(b => b.id === sel.bandId);
+        const table = band?.components.find(c => c.id === sel.tableId && c.type === 'table') as TableComponent | undefined;
+        if (table) {
+          e.preventDefault();
+          const cell = normalizeTable(table).rows?.[sel.startRow]?.cells[sel.startColumn];
+          startTableCellInlineEdit(sel, cell?.text ?? '');
+        }
+        return;
+      }
+      if (st.selectedComponentIds.length === 1) {
+        for (const band of page.bands) {
+          const comp = band.components.find(c => c.id === st.selectedComponentIds[0]);
+          if (comp) {
+            if (comp.type === 'text') {
+              e.preventDefault();
+              startTextInlineEdit(band.id, comp);
+            } else if (comp.type === 'richtext') {
+              e.preventDefault();
+              openRichTextModal(band.id, comp);
+            }
+            return;
+          }
+        }
+      }
+      return;
+    }
+
+    if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
       if (st.selectedTableCell) {
-        st.clearSelectedTableCell(st.selectedTableCell.startRow, st.selectedTableCell.startColumn);
+        st.clearSelectedTableCellRange();
         return;
       }
       st.deleteSelected();
       return;
     }
+
+    if (isCtrl && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      const isEn = ctx.getLocale() === 'en-US';
+      void saveTemplate(st.template, options.onSave, {
+        onSuccess: () => {
+          ctx.store.getState().markSaved();
+          showToast(isEn ? 'Report saved' : '报表已保存', 'success');
+        },
+        onError: (err) => {
+          showToast(isEn ? `Save failed: ${String(err)}` : `保存失败：${String(err)}`, 'error');
+        },
+      });
+      return;
+    }
+
     if (isCtrl && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); st.undo(); return; }
     if (isCtrl && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) { e.preventDefault(); st.redo(); return; }
+
+    // Table cell clipboard shortcuts
+    if (st.selectedTableCell && isCtrl && ['c', 'x', 'v'].includes(e.key.toLowerCase())) {
+      const page = getCurrentPage();
+      const sel = st.selectedTableCell;
+      const band = page?.bands.find(b => b.id === sel.bandId);
+      const table = band?.components.find(c => c.id === sel.tableId && c.type === 'table') as TableComponent | undefined;
+      if (table) {
+        const k = e.key.toLowerCase();
+        const cell = normalizeTable(table).rows?.[sel.startRow]?.cells[sel.startColumn];
+        if (k === 'c') {
+          e.preventDefault();
+          tableCellClipboardText = cell?.text ?? '';
+          return;
+        }
+        if (k === 'x') {
+          e.preventDefault();
+          tableCellClipboardText = cell?.text ?? '';
+          st.clearSelectedTableCellRange();
+          return;
+        }
+        if (k === 'v' && tableCellClipboardText !== null) {
+          e.preventDefault();
+          st.updateSelectedTableCell({ text: tableCellClipboardText });
+          return;
+        }
+      }
+    }
+
     if (isCtrl && e.key.toLowerCase() === 'c') { e.preventDefault(); st.copySelected(); return; }
     if (isCtrl && e.key.toLowerCase() === 'x') { e.preventDefault(); st.cutSelected(); return; }
     if (isCtrl && e.key.toLowerCase() === 'v') { e.preventDefault(); st.pasteClipboard(); return; }
@@ -1389,23 +2095,73 @@ export function createCanvasView(
       return;
     }
     if (e.key === 'F5') { e.preventDefault(); st.setMode('preview'); return; }
-    if (isCtrl && ['b', 'i', 'u', 's'].includes(e.key.toLowerCase())) {
+    if (isCtrl && e.shiftKey && e.key.toLowerCase() === 'x') {
+      e.preventDefault();
+      st.toggleSelectedFontStyle('strikethrough');
+      return;
+    }
+    if (isCtrl && ['b', 'i', 'u'].includes(e.key.toLowerCase())) {
       e.preventDefault();
       const k = e.key.toLowerCase();
       if (k === 'b') st.toggleSelectedFontStyle('bold');
       if (k === 'i') st.toggleSelectedFontStyle('italic');
       if (k === 'u') st.toggleSelectedFontStyle('underline');
-      if (k === 's') st.toggleSelectedFontStyle('strikethrough');
       return;
     }
     if (isCtrl && ['l', 'e', 'r'].includes(e.key.toLowerCase())) {
-      e.preventDefault();
-      const k = e.key.toLowerCase();
-      if (k === 'l') st.setTextAlign('left');
-      if (k === 'e') st.setTextAlign('center');
-      if (k === 'r') st.setTextAlign('right');
+      if (st.selectedComponentIds.length > 0 || st.selectedTableCell) {
+        e.preventDefault();
+        const k = e.key.toLowerCase();
+        if (k === 'l') st.setTextAlign('left');
+        if (k === 'e') st.setTextAlign('center');
+        if (k === 'r') st.setTextAlign('right');
+      }
       return;
     }
+
+    // Table cell keyboard navigation (Tab / Enter / Arrows)
+    if (st.selectedTableCell && !isCtrl && !e.altKey) {
+      const sel = st.selectedTableCell;
+      const page = getCurrentPage();
+      const band = page?.bands.find(b => b.id === sel.bandId);
+      const table = band?.components.find(c => c.id === sel.tableId && c.type === 'table') as TableComponent | undefined;
+      if (table) {
+        const normalized = normalizeTable(table);
+        const rowCount = normalized.rows?.length ?? 1;
+        const colCount = normalized.rows?.[0]?.cells.length ?? 1;
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          const idx = sel.startRow * colCount + sel.startColumn + (e.shiftKey ? -1 : 1);
+          const wrapped = ((idx % (rowCount * colCount)) + rowCount * colCount) % (rowCount * colCount);
+          const nr = Math.floor(wrapped / colCount);
+          const nc = wrapped % colCount;
+          st.selectTableCell({ tableId: sel.tableId, bandId: sel.bandId, startRow: nr, startColumn: nc, endRow: nr, endColumn: nc });
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const cell = normalized.rows?.[sel.startRow]?.cells[sel.startColumn];
+          startTableCellInlineEdit(sel, cell?.text ?? '');
+          return;
+        }
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+          e.preventDefault();
+          const dr = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+          const dc = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+          if (e.shiftKey) {
+            const nr = Math.max(0, Math.min(rowCount - 1, sel.endRow + dr));
+            const nc = Math.max(0, Math.min(colCount - 1, sel.endColumn + dc));
+            st.selectTableCell({ ...sel, endRow: nr, endColumn: nc });
+          } else {
+            const nr = Math.max(0, Math.min(rowCount - 1, sel.startRow + dr));
+            const nc = Math.max(0, Math.min(colCount - 1, sel.startColumn + dc));
+            st.selectTableCell({ tableId: sel.tableId, bandId: sel.bandId, startRow: nr, startColumn: nc, endRow: nr, endColumn: nc });
+          }
+          return;
+        }
+      }
+    }
+
     if (isCtrl && e.shiftKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && st.selectedComponentIds.length >= 2) {
       e.preventDefault();
       if (e.key === 'ArrowLeft') st.alignComponents('left');
@@ -1576,6 +2332,11 @@ export function createCanvasView(
           if (ev.button !== 0) return;
           const target = ev.target as HTMLElement;
 
+          // Commit any active inline edit before switching selection or starting a drag
+          if (editingCompId && !target.closest('textarea, input')) {
+            commitActiveInlineEdit();
+          }
+
           if (st.pendingBandInsertType) {
             const bandEl = target.closest('[data-band-id]') as HTMLElement | null;
             const afterBandId = bandEl?.dataset.bandId ?? page.bands[page.bands.length - 1]?.id ?? '';
@@ -1635,6 +2396,8 @@ export function createCanvasView(
           const cellResize = target.closest('[data-table-cell-resize]') as HTMLElement | null;
           if (cellResize) {
             ev.stopPropagation();
+            const paperRect = paper.getBoundingClientRect();
+            const anchorLeftPx = (ev.clientX - paperRect.left) / zoom;
             mode = {
               type: 'table-cell-resize',
               tableId: cellResize.dataset.tableId!,
@@ -1643,7 +2406,9 @@ export function createCanvasView(
               column: Number(cellResize.dataset.tableColumn),
               startX: ev.clientX,
               origWidth: Number(cellResize.dataset.cellWidth) || 20,
+              anchorLeftPx,
             };
+            updateTableResizeGuide('vertical', anchorLeftPx);
             return;
           }
 
@@ -1651,6 +2416,8 @@ export function createCanvasView(
           const rowResize = target.closest('[data-table-row-resize]') as HTMLElement | null;
           if (rowResize) {
             ev.stopPropagation();
+            const paperRect = paper.getBoundingClientRect();
+            const anchorTopPx = (ev.clientY - paperRect.top) / zoom;
             mode = {
               type: 'table-row-resize',
               tableId: rowResize.dataset.tableId!,
@@ -1658,7 +2425,9 @@ export function createCanvasView(
               row: Number(rowResize.dataset.tableRow),
               startY: ev.clientY,
               origHeight: Number(rowResize.dataset.rowHeight) || 8,
+              anchorTopPx,
             };
+            updateTableResizeGuide('horizontal', anchorTopPx);
             return;
           }
 
@@ -1698,7 +2467,7 @@ export function createCanvasView(
             return;
           }
 
-          // Check table cell click
+          // Check table cell click & drag-select range
           const tableCellEl = target.closest('[data-table-row][data-table-column]') as HTMLElement | null;
           if (tableCellEl) {
             ev.stopPropagation();
@@ -1706,19 +2475,45 @@ export function createCanvasView(
             const bandId = tableCellEl.dataset.bandId!;
             const row = Number(tableCellEl.dataset.tableRow);
             const col = Number(tableCellEl.dataset.tableColumn);
-            st.selectComponents([tableId]);
-            if (ev.shiftKey && st.selectedTableCell && st.selectedTableCell.tableId === tableId) {
-              st.selectTableCell({
-                ...st.selectedTableCell,
-                endRow: row,
-                endColumn: col,
-              });
-            } else {
-              st.selectTableCell({ tableId, bandId, startRow: row, startColumn: col, endRow: row, endColumn: col });
+            const prevSel = st.selectedTableCell;
+            const startRow = ev.shiftKey && prevSel && prevSel.tableId === tableId ? prevSel.startRow : row;
+            const startColumn = ev.shiftKey && prevSel && prevSel.tableId === tableId ? prevSel.startColumn : col;
+            const sameCellSelected = Boolean(
+              prevSel
+              && prevSel.tableId === tableId
+              && prevSel.startRow === startRow
+              && prevSel.startColumn === startColumn
+              && prevSel.endRow === row
+              && prevSel.endColumn === col
+              && st.selectedComponentIds.length === 1
+              && st.selectedComponentIds[0] === tableId,
+            );
+            if (!sameCellSelected) {
+              st.selectComponents([tableId]);
+              st.selectTableCell({ tableId, bandId, startRow, startColumn, endRow: row, endColumn: col });
             }
             if (st.formatPainterStyle) {
               ctx.store.getState().applyFormatPainter();
+              return;
             }
+            if (!ev.shiftKey && ev.detail >= 2) {
+              const tbl = page.bands.find(b => b.id === bandId)?.components.find(c => c.id === tableId && c.type === 'table') as TableComponent | undefined;
+              if (tbl) {
+                ev.preventDefault();
+                const cell = normalizeTable(tbl).rows?.[row]?.cells[col];
+                startTableCellInlineEdit({ tableId, bandId, startRow: row, startColumn: col, endRow: row, endColumn: col }, cell?.text ?? '');
+                return;
+              }
+            }
+            mode = {
+              type: 'table-cell-select',
+              tableId,
+              bandId,
+              startRow,
+              startColumn,
+              lastRow: row,
+              lastColumn: col,
+            };
             return;
           }
 
@@ -1729,21 +2524,49 @@ export function createCanvasView(
             const compId = compEl.dataset.componentId!;
             const bandEl = compEl.closest('[data-band-id]') as HTMLElement | null;
             const bandId = bandEl?.dataset.bandId ?? '';
+            const hasModifier = ev.ctrlKey || ev.metaKey || ev.shiftKey;
+            const wasAlreadyMultiSelected = !hasModifier && st.selectedComponentIds.length > 1 && st.selectedComponentIds.includes(compId);
             let nextSelected = st.selectedComponentIds;
-            if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+            if (hasModifier) {
               nextSelected = nextSelected.includes(compId)
                 ? nextSelected.filter(id => id !== compId)
                 : [...nextSelected, compId];
             } else if (!nextSelected.includes(compId)) {
               nextSelected = [compId];
             }
-            st.selectBand(null);
-            st.selectTableCell(null);
-            st.selectComponents(nextSelected);
+            const selectionUnchanged = (
+              st.selectedBandId === null
+              && st.selectedTableCell === null
+              && st.selectedComponentIds.length === nextSelected.length
+              && st.selectedComponentIds.every((id, i) => id === nextSelected[i])
+            );
+            if (!selectionUnchanged) {
+              st.selectBand(null);
+              st.selectTableCell(null);
+              st.selectComponents(nextSelected);
+            }
 
             if (st.formatPainterStyle) {
               ctx.store.getState().applyFormatPainter();
               return;
+            }
+
+            if (!hasModifier && ev.detail >= 2) {
+              const hitBand = page.bands.find(b => b.id === bandId)
+                ?? page.bands.find(b => b.components.some(c => c.id === compId));
+              const hitComp = hitBand?.components.find(c => c.id === compId);
+              if (hitBand && hitComp) {
+                if (hitComp.type === 'text') {
+                  ev.preventDefault();
+                  startTextInlineEdit(hitBand.id, hitComp);
+                  return;
+                }
+                if (hitComp.type === 'richtext') {
+                  ev.preventDefault();
+                  openRichTextModal(hitBand.id, hitComp);
+                  return;
+                }
+              }
             }
 
             const bandMap: Record<string, string> = {};
@@ -1772,6 +2595,9 @@ export function createCanvasView(
                 startClientX: ev.clientX,
                 startClientY: ev.clientY,
                 dragStarted: false,
+                clickedCompId: compId,
+                clickedWithoutModifier: wasAlreadyMultiSelected,
+                altClone: Boolean(ev.altKey),
               };
             }
             return;
@@ -1779,14 +2605,20 @@ export function createCanvasView(
 
           // Empty page or band click -> start rubber-band marquee select
           const bandEl = target.closest('[data-band-id]') as HTMLElement | null;
-          st.selectComponents([]);
-          st.selectTableCell(null);
-          st.selectBand(bandEl?.dataset.bandId ?? null);
+          const additive = Boolean(ev.shiftKey);
+          const baseSelectedIds = additive ? [...st.selectedComponentIds] : [];
+          if (!additive) {
+            st.selectComponents([]);
+            st.selectTableCell(null);
+            st.selectBand(bandEl?.dataset.bandId ?? null);
+          }
           const rect = paper.getBoundingClientRect();
           mode = {
             type: 'select',
             startX: (ev.clientX - rect.left) / zoom,
             startY: (ev.clientY - rect.top) / zoom,
+            additive,
+            baseSelectedIds,
           };
         },
         contextmenu: (rawEv: Event) => {
@@ -1807,8 +2639,19 @@ export function createCanvasView(
             const bandId = cellEl.dataset.bandId!;
             const row = Number(cellEl.dataset.tableRow);
             const column = Number(cellEl.dataset.tableColumn);
-            st.selectComponents([tableId]);
-            st.selectTableCell({ tableId, bandId, startRow: row, startColumn: column, endRow: row, endColumn: column });
+            const existing = st.selectedTableCell;
+            const inExistingRange = Boolean(
+              existing
+              && existing.tableId === tableId
+              && row >= Math.min(existing.startRow, existing.endRow)
+              && row <= Math.max(existing.startRow, existing.endRow)
+              && column >= Math.min(existing.startColumn, existing.endColumn)
+              && column <= Math.max(existing.startColumn, existing.endColumn),
+            );
+            if (!inExistingRange) {
+              st.selectComponents([tableId]);
+              st.selectTableCell({ tableId, bandId, startRow: row, startColumn: column, endRow: row, endColumn: column });
+            }
             const tableComp = page.bands.find(b => b.id === bandId)?.components.find(c => c.id === tableId);
             openComponentContextMenu(ev.clientX, ev.clientY, tableComp, { row, column }, bandId);
             return;
@@ -1916,7 +2759,7 @@ export function createCanvasView(
     for (const { band, visualY } of bandLayouts) {
       const baseColor = BAND_COLORS[band.type] || '#757575';
       const baseLabel = BAND_LABEL_KEYS[band.type] ? t(BAND_LABEL_KEYS[band.type]) : band.type;
-      const bandTitle = formatBandTitle(baseLabel, bandLabelIndexes[band.id] ?? 1, band);
+      const bandTitle = formatBandTitle(baseLabel, bandLabelIndexes[band.id] ?? 1, band, st.template.dataSources);
       const headerH = mmToPx(BAND_HEADER_MM);
       const bodyH = mmToPx(band.height);
       const isBandSelected = st.selectedBandId === band.id && st.selectedComponentIds.length === 0;
@@ -1976,6 +2819,8 @@ export function createCanvasView(
         },
       });
 
+      const bandLiveResolver = buildLiveDataResolver(band);
+      const bandDsId = band.dataBand?.dataSourceId ?? band.dataSource;
       const sortedComps = band.components.slice().sort((a, b) => (a.zOrder ?? 0) - (b.zOrder ?? 0));
       for (const comp of sortedComps) {
         const isSelected = st.selectedComponentIds.includes(comp.id);
@@ -2014,10 +2859,7 @@ export function createCanvasView(
             dblclick: (ev) => {
               ev.stopPropagation();
               if (comp.type === 'text') {
-                editingCompId = comp.id;
-                editingKind = 'text';
-                editText = (comp as any).text ?? '';
-                render();
+                startTextInlineEdit(band.id, comp);
               } else if (comp.type === 'richtext') {
                 openRichTextModal(band.id, comp);
               }
@@ -2026,47 +2868,81 @@ export function createCanvasView(
         });
 
         if (isEditing && editingKind === 'text') {
-          const input = h('input', {
+          let cancelled = false;
+          const textarea = h('textarea', {
             style: {
               width: '100%',
               height: '100%',
               border: 'none',
               outline: 'none',
-              background: 'transparent',
+              resize: 'none',
+              background: 'rgba(255,255,255,0.92)',
               fontFamily: 'inherit',
               fontSize: 'inherit',
-              color: 'inherit',
+              fontWeight: 'inherit',
+              fontStyle: 'inherit',
+              textAlign: (comp as any).textAlign || 'left',
+              color: (comp as any).font?.color || '#111827',
+              lineHeight: 'inherit',
+              padding: 0,
+              margin: 0,
+              boxSizing: 'border-box',
             },
             on: {
               pointerdown: e => e.stopPropagation(),
               mousedown: e => e.stopPropagation(),
             },
           });
-          input.value = editText;
-          input.addEventListener('input', () => { editText = input.value; });
-          input.addEventListener('keydown', (ev) => {
-            if (ev.key === 'Enter' || ev.key === 'Escape') {
-              finishTextEdit(band.id, comp.id, input.value);
+          textarea.value = editText;
+          textarea.addEventListener('input', () => { editText = textarea.value; });
+          textarea.addEventListener('keydown', (ev) => {
+            if (ev.defaultPrevented) return;
+            if (ev.key === 'Escape') {
+              ev.preventDefault();
+              cancelled = true;
+              cancelInlineEdit();
+            } else if (ev.key === 'Enter' && !ev.shiftKey) {
+              ev.preventDefault();
+              finishTextEdit(band.id, comp.id, textarea.value);
             }
           });
-          input.addEventListener('blur', () => finishTextEdit(band.id, comp.id, input.value));
-          compInner.appendChild(input);
-          window.setTimeout(() => input.focus(), 0);
+          textarea.addEventListener('blur', () => {
+            if (!cancelled && editingCompId === comp.id && editingKind === 'text') {
+              finishTextEdit(band.id, comp.id, textarea.value);
+            }
+          });
+          cleanupInlineAutocomplete();
+          activeInlineDetachAc = attachExpressionAutocomplete(textarea, {
+            getTemplate: () => ctx.store.getState().template,
+            getDataSources: () => ctx.store.getState().dataSources,
+            getLocale: () => ctx.getLocale(),
+            expressionExtensions: options.expressionExtensions,
+            preferredDataSourceId: bandDsId,
+            onValueUpdated: val => { editText = val; },
+          });
+          compInner.appendChild(textarea);
+          window.setTimeout(() => { textarea.focus(); textarea.select(); }, 0);
         } else {
-          const liveResolver = buildLiveDataResolver(band);
+          const liveResolver = buildComponentLiveResolver(bandLiveResolver, comp);
           compInner.appendChild(
             renderComponentCanvasContent(comp, band.id, st.selectedTableCell, labels, {
               editingCell,
               editText,
-              onStartTableCellEdit: (selection, initialText) => {
-                editingCompId = comp.id;
-                editingKind = 'tableCell';
-                editingCell = selection;
-                editText = initialText;
-                render();
-              },
+              onStartTableCellEdit: (selection, initialText) => startTableCellInlineEdit(selection, initialText),
               onEditTextChange: text => { editText = text; },
               onFinishTableCellEdit: text => finishTableCellEdit(text),
+              onCancelTableCellEdit: () => cancelInlineEdit(),
+              attachAutocomplete: el => {
+                cleanupInlineAutocomplete();
+                activeInlineDetachAc = attachExpressionAutocomplete(el, {
+                  getTemplate: () => ctx.store.getState().template,
+                  getDataSources: () => ctx.store.getState().dataSources,
+                  getLocale: () => ctx.getLocale(),
+                  expressionExtensions: options.expressionExtensions,
+                  preferredDataSourceId: bandDsId,
+                  onValueUpdated: val => { editText = val; },
+                });
+              },
             }, liveResolver),
           );
         }
@@ -2126,16 +3002,37 @@ export function createCanvasView(
             compOuter.appendChild(
               h('button', {
                 text: '⊞',
-                title: ctx.getLocale() === 'en-US' ? 'Select Whole Table' : '选择整张表格',
+                title: ctx.getLocale() === 'en-US'
+                  ? 'Click to select whole table, drag to move table'
+                  : '点击选中整张表格，按住拖拽可整体移动表格',
                 attrs: { type: 'button', 'data-testid': 'table-select-all-handle' },
                 className: 'rd-table-select-handle',
                 on: {
-                  mousedown: ev => { ev.preventDefault(); ev.stopPropagation(); },
+                  mousedown: rawEv => {
+                    const ev = rawEv as MouseEvent;
+                    if (ev.button !== 0) return;
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const cur = ctx.store.getState();
+                    cur.selectBand(null);
+                    cur.selectTableCell(null);
+                    cur.selectComponents([comp.id]);
+                    if (!comp.locked) {
+                      mode = {
+                        type: 'move',
+                        compIds: [comp.id],
+                        bandMap: { [comp.id]: band.id },
+                        origPositions: { [comp.id]: { x: comp.x, y: comp.y } },
+                        startClientX: ev.clientX,
+                        startClientY: ev.clientY,
+                        dragStarted: false,
+                        altClone: Boolean(ev.altKey),
+                      };
+                    }
+                  },
                   click: ev => {
                     ev.preventDefault();
                     ev.stopPropagation();
-                    ctx.store.getState().selectTableCell(null);
-                    ctx.store.getState().selectComponents([comp.id]);
                   },
                 },
               }),
@@ -2238,7 +3135,7 @@ export function createCanvasView(
 
     paper.appendChild(contentArea);
 
-    // Persistent user guidelines (dragged from rulers; double-click to remove)
+    // Persistent user guidelines (drag to reposition, double-click or right-click to delete)
     const allUserGuides = [
       ...(st.userGuides ?? []),
       ...(dragGuidePreview ? [{ id: '__preview__', ...dragGuidePreview }] : []),
@@ -2246,27 +3143,80 @@ export function createCanvasView(
     for (const ug of allUserGuides) {
       const isH = ug.orientation === 'horizontal';
       const posPx = mmToPx(ug.positionMm);
+      const isPreview = ug.id === '__preview__';
+      const isEn = ctx.getLocale() === 'en-US';
+      const lineInner = h('div', {
+        style: {
+          position: 'absolute',
+          pointerEvents: 'none',
+          ...(isH
+            ? { left: 0, right: 0, top: 3, height: 1, borderTop: '1px dashed #06b6d4' }
+            : { top: 0, bottom: 0, left: 3, width: 1, borderLeft: '1px dashed #06b6d4' }),
+        },
+      });
       paper.appendChild(
-        h('div', {
-          attrs: { 'data-testid': `designer-user-guide-${ug.orientation}`, 'data-guide-id': ug.id },
-          title: ctx.getLocale() === 'en-US'
-            ? `Guide ${ug.positionMm} mm (double-click to delete)`
-            : `参考线 ${ug.positionMm} mm（双击删除）`,
-          style: {
-            position: 'absolute',
-            zIndex: 9992,
-            ...(isH
-              ? { left: 0, right: 0, top: posPx, height: 1, borderTop: '1px dashed #06b6d4', cursor: 'ns-resize' }
-              : { top: 0, bottom: 0, left: posPx, width: 1, borderLeft: '1px dashed #06b6d4', cursor: 'ew-resize' }),
-            pointerEvents: ug.id === '__preview__' ? 'none' : 'auto',
-          },
-          on: ug.id === '__preview__' ? undefined : {
-            dblclick: (ev: Event) => {
-              ev.stopPropagation();
-              ctx.store.getState().removeUserGuide(ug.id);
+        h(
+          'div',
+          {
+            attrs: { 'data-testid': `designer-user-guide-${ug.orientation}`, 'data-guide-id': ug.id },
+            title: isEn
+              ? `Guide ${ug.positionMm} mm (drag to move, double-click to delete)`
+              : `参考线 ${ug.positionMm} mm（拖拽移动，双击或右键删除）`,
+            style: {
+              position: 'absolute',
+              zIndex: 9992,
+              ...(isH
+                ? { left: 0, right: 0, top: posPx - 3, height: 7, cursor: 'ns-resize' }
+                : { top: 0, bottom: 0, left: posPx - 3, width: 7, cursor: 'ew-resize' }),
+              pointerEvents: isPreview ? 'none' : 'auto',
+            },
+            on: isPreview ? undefined : {
+              mousedown: (rawEv: Event) => {
+                const ev = rawEv as MouseEvent;
+                if (ev.button !== 0) return;
+                ev.preventDefault();
+                ev.stopPropagation();
+                mode = {
+                  type: 'move-guide',
+                  guideId: ug.id,
+                  orientation: ug.orientation,
+                  origPositionMm: ug.positionMm,
+                  positionMm: ug.positionMm,
+                };
+              },
+              dblclick: (ev: Event) => {
+                ev.stopPropagation();
+                ctx.store.getState().removeUserGuide(ug.id);
+              },
+              contextmenu: (rawEv: Event) => {
+                const ev = rawEv as MouseEvent;
+                ev.preventDefault();
+                ev.stopPropagation();
+                openFloatingMenu({
+                  x: ev.clientX,
+                  y: ev.clientY,
+                  items: [
+                    {
+                      key: 'del-guide',
+                      label: isEn ? 'Delete This Guide' : '删除此参考线',
+                      icon: 'delete',
+                      danger: true,
+                      onClick: () => ctx.store.getState().removeUserGuide(ug.id),
+                    },
+                    {
+                      key: 'clear-guides',
+                      label: isEn ? 'Clear All Guides' : '清除所有参考线',
+                      icon: 'clear',
+                      danger: true,
+                      onClick: () => ctx.store.getState().clearUserGuides(),
+                    },
+                  ],
+                });
+              },
             },
           },
-        }),
+          lineInner,
+        ),
       );
     }
 
@@ -2294,6 +3244,7 @@ export function createCanvasView(
 
     // Floating Zoom bar
     const isDarkTheme = st.designerTheme === 'dark';
+    const isEnZoom = ctx.getLocale() === 'en-US';
     const zoomBtn = (label: string, title: string, onClick: () => void, width = 24) => h('button', {
       text: label,
       title,
@@ -2314,6 +3265,18 @@ export function createCanvasView(
       },
       on: { click: onClick },
     });
+
+    const fitWidth = () => {
+      const availW = Math.max(200, root.clientWidth - RULER_SIZE - 80);
+      if (pageW > 0) st.setZoom(Math.max(0.25, Math.min(4, Math.round((availW / pageW) * 100) / 100)));
+    };
+    const fitPage = () => {
+      const availW = Math.max(200, root.clientWidth - RULER_SIZE - 80);
+      const availH = Math.max(200, root.clientHeight - RULER_SIZE - 80);
+      if (pageW > 0 && pageH > 0) {
+        st.setZoom(Math.max(0.25, Math.min(4, Math.round(Math.min(availW / pageW, availH / pageH) * 100) / 100)));
+      }
+    };
 
     const zoomBar = h(
       'div',
@@ -2346,9 +3309,9 @@ export function createCanvasView(
       }),
       zoomBtn('+', t('canvas.zoomIn'), () => st.setZoom(Math.min(4, Math.round((zoom + 0.1) * 100) / 100))),
       h('div', { style: { width: 1, height: 18, backgroundColor: isDarkTheme ? '#334155' : '#d9d9d9', margin: '0 2px' } }),
-      zoomBtn('50%', '50%', () => st.setZoom(0.5), 30),
+      zoomBtn(isEnZoom ? 'Fit W' : '适宽', isEnZoom ? 'Fit Width' : '适应画布宽度', fitWidth, 38),
+      zoomBtn(isEnZoom ? 'Fit P' : '整页', isEnZoom ? 'Fit Whole Page' : '适应整页', fitPage, 36),
       zoomBtn('100%', '100%', () => st.setZoom(1), 36),
-      zoomBtn('200%', '200%', () => st.setZoom(2), 36),
     );
     root.appendChild(zoomBar);
   };
@@ -2362,7 +3325,20 @@ export function createCanvasView(
     update(next) {
       options = { ...options, ...next };
     },
+    scrollToComponent(componentId: string) {
+      const target = root.querySelector(`[data-component-id="${CSS?.escape ? CSS.escape(componentId) : componentId}"]`) as HTMLElement | null;
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+      }
+    },
     destroy() {
+      if (pendingRafMove !== null) {
+        window.cancelAnimationFrame(pendingRafMove);
+        pendingRafMove = null;
+      }
+      cleanupInlineAutocomplete();
+      clearTableResizeGuide();
+      clearDropHighlight();
       activeRichTextEditor?.destroy();
       activeRichTextModalClose?.();
       disposables.dispose();

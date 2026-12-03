@@ -12,13 +12,25 @@ import { openConditionalFormatManager } from '../conditionalFormatManager';
 import { openReportCheckerDialog } from '../dialogs/reportCheckerDialog';
 import { openReportWizardDialog } from '../dialogs/reportWizardDialog';
 import { DisposableStore, h, type DesignerContext } from '../../ui/dom';
-import { createButton, openFloatingMenu, syncOpenPortalThemes, type ContextMenuEntry, type ModalController } from '../../ui/controls';
+import {
+  createButton,
+  openFloatingMenu,
+  openModal,
+  showToast,
+  syncOpenPortalThemes,
+  type ContextMenuEntry,
+  type ModalController,
+} from '../../ui/controls';
 
 type DockMode = 'pinned' | 'auto';
 const LEFT_DOCK_STORAGE_KEY = 'rd-designer-left-panel-dock';
 const PROPERTY_DOCK_STORAGE_KEY = 'rd-designer-property-panel-dock';
-const LEFT_PANEL_WIDTH = '270px';
-const PROPERTY_PANEL_WIDTH = '310px';
+const LEFT_WIDTH_STORAGE_KEY = 'rd-designer-left-panel-width';
+const PROPERTY_WIDTH_STORAGE_KEY = 'rd-designer-property-panel-width';
+const DEFAULT_LEFT_WIDTH = 270;
+const DEFAULT_PROPERTY_WIDTH = 310;
+const MIN_DOCK_WIDTH = 200;
+const MAX_DOCK_WIDTH = 460;
 const DOCK_TAB_WIDTH = '30px';
 
 function readDockMode(storageKey: string): DockMode {
@@ -32,6 +44,26 @@ function readDockMode(storageKey: string): DockMode {
 function writeDockMode(storageKey: string, mode: DockMode): void {
   try {
     window.localStorage.setItem(storageKey, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readDockWidth(storageKey: string, fallback: number): number {
+  try {
+    const raw = Number(window.localStorage.getItem(storageKey));
+    if (Number.isFinite(raw) && raw >= MIN_DOCK_WIDTH && raw <= MAX_DOCK_WIDTH) {
+      return Math.round(raw);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+function writeDockWidth(storageKey: string, width: number): void {
+  try {
+    window.localStorage.setItem(storageKey, String(Math.round(width)));
   } catch {
     // ignore storage errors
   }
@@ -60,11 +92,97 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
   let options: DesignerShellOptions = { showClose: true, ...initialOptions };
   let leftDockMode: DockMode = readDockMode(LEFT_DOCK_STORAGE_KEY);
   let propertyDockMode: DockMode = readDockMode(PROPERTY_DOCK_STORAGE_KEY);
+  let leftWidth = readDockWidth(LEFT_WIDTH_STORAGE_KEY, DEFAULT_LEFT_WIDTH);
+  let propertyWidth = readDockWidth(PROPERTY_WIDTH_STORAGE_KEY, DEFAULT_PROPERTY_WIDTH);
   let leftActiveTab: LeftPanelTabKey = 'tree';
   let leftOpen = false;
   let propertyOpen = false;
   let textStyleModal: ModalController | null = null;
   let conditionalFormatModal: ModalController | null = null;
+
+  const openKeyboardShortcutsModal = () => {
+    const isEn = ctx.getLocale() === 'en-US';
+    const lbl = (zh: string, en: string) => (isEn ? en : zh);
+    const groups: Array<{ title: string; items: Array<[string, string]> }> = [
+      {
+        title: lbl('通用与文件', 'General & File'),
+        items: [
+          ['Ctrl + S', lbl('保存报表模板', 'Save report template')],
+          ['Ctrl + Z / Ctrl + Y', lbl('撤销 / 重做', 'Undo / Redo')],
+          ['F5', lbl('切换设计 / 打印预览模式', 'Toggle Design / Print Preview')],
+          ['Escape', lbl('取消当前拖拽/插入/选择', 'Cancel drag / insert / selection')],
+        ],
+      },
+      {
+        title: lbl('画布与组件操作', 'Canvas & Components'),
+        items: [
+          ['F2 / 双击', lbl('内联编辑文本或单元格（Shift+Enter 换行，Esc 取消）', 'Inline edit text / cell (Shift+Enter newline, Esc cancel)')],
+          ['Ctrl + C / X / V / D', lbl('复制 / 剪切 / 粘贴 / 快速克隆', 'Copy / Cut / Paste / Duplicate')],
+          ['Delete / Backspace', lbl('删除组件或清空选中单元格区域', 'Delete component or clear selected cells')],
+          ['Alt + 拖拽组件', lbl('原地克隆并拖拽放置副本 / 临时跳过吸附', 'Clone on drag / bypass snap')],
+          ['Shift + 拖拽 / 缩放', lbl('水平或垂直轴向锁定 / 等比缩放', 'Axis lock move / Aspect ratio resize')],
+          ['Space + 拖拽 / Ctrl + 滚轮', lbl('抓手平移画布 / 指针居中缩放', 'Pan canvas / Cursor-centered zoom')],
+          ['方向键 / Shift + 方向键', lbl('微调位置 / 微调尺寸（Alt 更精细，Ctrl 按网格）', 'Nudge move / resize (Alt fine, Ctrl grid)')],
+        ],
+      },
+      {
+        title: lbl('表达式与表格', 'Expressions & Tables'),
+        items: [
+          ['{ / / / Ctrl + Space', lbl('任意表达式框触发字段与函数智能补全', 'Trigger field & function autocomplete')],
+          ['Ctrl + Enter', lbl('表达式弹窗中快捷确认应用', 'Confirm in Expression Editor')],
+          ['Tab / Shift + Tab / 方向键', lbl('表格单元格间切换焦点（Shift+方向键框选区域）', 'Navigate table cells (Shift+Arrow range)')],
+          ['拖拽 ⊞ 手柄', lbl('选中并整体拖动表格位置', 'Select & drag whole table')],
+        ],
+      },
+    ];
+
+    const bodyEl = h('div', { style: { display: 'grid', gap: 12, maxHeight: '62vh', overflowY: 'auto' } });
+    for (const grp of groups) {
+      const card = h('div', {
+        style: {
+          border: '1px solid var(--rd-border, #e5e7eb)',
+          borderRadius: 6,
+          padding: '8px 10px',
+          background: 'var(--rd-surface-alt, #fafafa)',
+        },
+      });
+      card.appendChild(h('div', {
+        text: grp.title,
+        style: { fontSize: 12, fontWeight: 600, marginBottom: 6, color: 'var(--rd-text, #1f2937)' },
+      }));
+      for (const [keys, desc] of grp.items) {
+        card.appendChild(
+          h(
+            'div',
+            { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '3px 0', fontSize: 12 } },
+            h('span', { text: desc, style: { color: 'var(--rd-muted, #475569)' } }),
+            h('kbd', {
+              text: keys,
+              style: {
+                padding: '1px 6px',
+                borderRadius: 4,
+                border: '1px solid var(--rd-border, #cbd5e1)',
+                background: 'var(--rd-surface, #ffffff)',
+                color: 'var(--rd-text, #0f172a)',
+                fontFamily: 'Consolas, Monaco, monospace',
+                fontSize: 11,
+                whiteSpace: 'nowrap',
+              },
+            }),
+          ),
+        );
+      }
+      bodyEl.appendChild(card);
+    }
+
+    const modal = openModal({
+      title: lbl('键盘快捷键速查', 'Keyboard Shortcuts'),
+      width: 560,
+      body: bodyEl,
+      onClose: () => modal.close(),
+      footer: [createButton({ label: lbl('知道了', 'Got it'), variant: 'primary', onClick: () => modal.close() })],
+    });
+  };
 
   const resolveExprExtensions = (): ExpressionCatalogExtensions | undefined => {
     const runtime = createRuntimeExpressionCatalogExtensions(options.expressionVariables, options.expressionFunctions);
@@ -72,6 +190,7 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
     return {
       variables: [...(options.expressionExtensions.variables ?? []), ...(runtime?.variables ?? [])],
       functions: [...(options.expressionExtensions.functions ?? []), ...(runtime?.functions ?? [])],
+      formats: options.expressionExtensions.formats,
     };
   };
 
@@ -89,8 +208,21 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
   quickAccess.appendChild(quickTitle);
   quickAccess.appendChild(quickMeta);
 
+  let canvasFrame!: ReturnType<typeof createDesignerCanvasFrame>;
+  const openChecker = () => openReportCheckerDialog(ctx, {
+    onLocate: issue => {
+      if (issue.componentId) {
+        canvasFrame.scrollToComponent(issue.componentId);
+      }
+    },
+  });
+
   // 2. Ribbon
-  const ribbon = createDesignerRibbon(ctx, { onSave: options.onSave, enableCharts: options.enableCharts });
+  const ribbon = createDesignerRibbon(ctx, {
+    onSave: options.onSave,
+    enableCharts: options.enableCharts,
+    onOpenReportChecker: openChecker,
+  });
 
   // 3. Body (Left Dock + Canvas + Property Dock)
   const body = h('div', { className: 'rd-designer-body', attrs: { 'data-testid': 'designer-body' } });
@@ -105,29 +237,66 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
     },
   });
 
-  const canvasFrame = createDesignerCanvasFrame(ctx, {
+  canvasFrame = createDesignerCanvasFrame(ctx, {
     subreports: options.subreports,
     enableCharts: options.enableCharts,
     expressionExtensions: resolveExprExtensions(),
     expressionVariables: options.expressionVariables,
     expressionFunctions: options.expressionFunctions,
+    onSave: options.onSave,
   });
 
   const propertyPanel = createDesignerPropertyPanel(ctx, {
     expressionExtensions: resolveExprExtensions(),
   });
 
+  const bindDockSplitter = (side: 'left' | 'right'): HTMLDivElement => {
+    const splitter = h('div', {
+      className: `rd-dock-splitter rd-dock-splitter-${side}`,
+      attrs: { 'data-testid': `designer-${side}-splitter`, role: 'separator', 'aria-orientation': 'vertical' },
+    });
+    splitter.addEventListener('mousedown', (ev: MouseEvent) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const startX = ev.clientX;
+      const startW = side === 'left' ? leftWidth : propertyWidth;
+      splitter.classList.add('is-dragging');
+      const onMove = (moveEv: MouseEvent) => {
+        const delta = side === 'left' ? (moveEv.clientX - startX) : (startX - moveEv.clientX);
+        const next = Math.max(MIN_DOCK_WIDTH, Math.min(MAX_DOCK_WIDTH, Math.round(startW + delta)));
+        if (side === 'left') leftWidth = next;
+        else propertyWidth = next;
+        syncDockLayout();
+      };
+      const onUp = () => {
+        splitter.classList.remove('is-dragging');
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        if (side === 'left') writeDockWidth(LEFT_WIDTH_STORAGE_KEY, leftWidth);
+        else writeDockWidth(PROPERTY_WIDTH_STORAGE_KEY, propertyWidth);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    });
+    return splitter;
+  };
+
   // Left Dock wrapper
   const leftDock = h('div', { attrs: { 'data-testid': 'designer-left-dock' } });
   const leftStrip = h('div', { className: 'rd-dock-strip', attrs: { 'data-testid': 'designer-left-dock-strip' } });
   const leftContent = h('div', { className: 'rd-dock-content' }, leftPanel.element);
+  const leftSplitter = bindDockSplitter('left');
   leftDock.appendChild(leftStrip);
   leftDock.appendChild(leftContent);
+  leftDock.appendChild(leftSplitter);
 
   // Right Dock wrapper
   const rightDock = h('div', { attrs: { 'data-testid': 'designer-property-dock' } });
   const rightStrip = h('div', { className: 'rd-dock-strip', attrs: { 'data-testid': 'designer-property-dock-strip' } });
   const rightContent = h('div', { className: 'rd-dock-content' }, propertyPanel.element);
+  const rightSplitter = bindDockSplitter('right');
+  rightDock.appendChild(rightSplitter);
   rightDock.appendChild(rightStrip);
   rightDock.appendChild(rightContent);
 
@@ -136,7 +305,7 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
   body.appendChild(rightDock);
 
   // 4. Status Bar
-  const statusBar = createDesignerStatusBar(ctx);
+  const statusBar = createDesignerStatusBar(ctx, { onOpenReportChecker: openChecker });
 
   root.appendChild(quickAccess);
   root.appendChild(ribbon.element);
@@ -153,16 +322,27 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
         title: t('shell.open'),
         icon: 'open',
         variant: 'text',
-        onClick: () => openTemplate(tpl => ctx.store.getState().loadTemplate(tpl), { hasUnsavedChanges: false, t }),
+        onClick: () => openTemplate(tpl => ctx.store.getState().loadTemplate(tpl), { hasUnsavedChanges: ctx.store.getState().isDirty, t }),
       }),
     );
     quickBtns.appendChild(
       createButton({
         ariaLabel: t('shell.save'),
-        title: t('shell.save'),
+        title: `${t('shell.save')} (Ctrl+S)`,
         icon: 'save',
         variant: 'text',
-        onClick: () => saveTemplate(ctx.store.getState().template, options.onSave),
+        onClick: () => {
+          const isEnSave = ctx.getLocale() === 'en-US';
+          void saveTemplate(ctx.store.getState().template, options.onSave, {
+            onSuccess: () => {
+              ctx.store.getState().markSaved();
+              showToast(isEnSave ? 'Report saved' : '报表已保存', 'success');
+            },
+            onError: (err) => {
+              showToast(isEnSave ? `Save failed: ${String(err)}` : `保存失败：${String(err)}`, 'error');
+            },
+          });
+        },
       }),
     );
     quickBtns.appendChild(
@@ -236,7 +416,11 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
       }),
     );
 
-    quickTitle.textContent = st.template.name || t('shell.untitledReport');
+    const baseTitle = st.template.name || t('shell.untitledReport');
+    quickTitle.textContent = st.isDirty ? `● ${baseTitle}` : baseTitle;
+    quickTitle.title = st.isDirty
+      ? (isEn ? `${baseTitle} (Unsaved changes)` : `${baseTitle}（有未保存的更改）`)
+      : baseTitle;
     const activeTheme = st.designerTheme ?? 'light';
     root.dataset.theme = activeTheme;
     syncOpenPortalThemes(activeTheme);
@@ -271,7 +455,17 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
         title: isEn ? 'Report Checker' : '报表体检',
         icon: 'checker',
         variant: 'text',
-        onClick: () => openReportCheckerDialog(ctx),
+        onClick: openChecker,
+      }),
+    );
+    quickMeta.appendChild(
+      createButton({
+        testId: 'designer-shortcuts-btn',
+        ariaLabel: isEn ? 'Keyboard Shortcuts' : '键盘快捷键',
+        title: isEn ? 'Keyboard Shortcuts Cheat Sheet' : '查看键盘快捷键速查表',
+        label: '?',
+        variant: 'text',
+        onClick: openKeyboardShortcutsModal,
       }),
     );
     quickMeta.appendChild(
@@ -325,15 +519,19 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
 
   const syncDockLayout = () => {
     const t = ctx.t;
-    const leftCol = leftDockMode === 'pinned' ? LEFT_PANEL_WIDTH : DOCK_TAB_WIDTH;
-    const propCol = propertyDockMode === 'pinned' ? PROPERTY_PANEL_WIDTH : DOCK_TAB_WIDTH;
+    const leftWidthPx = `${leftWidth}px`;
+    const propWidthPx = `${propertyWidth}px`;
+    const leftCol = leftDockMode === 'pinned' ? leftWidthPx : DOCK_TAB_WIDTH;
+    const propCol = propertyDockMode === 'pinned' ? propWidthPx : DOCK_TAB_WIDTH;
     body.style.gridTemplateColumns = `${leftCol} minmax(360px, 1fr) ${propCol}`;
 
     leftDock.className = `rd-dock-panel rd-dock-panel-left ${leftDockMode === 'pinned' ? 'rd-dock-panel-pinned' : 'rd-dock-panel-auto'}${leftOpen ? ' rd-dock-panel-open' : ''}`;
-    leftDock.style.setProperty('--rd-dock-width', LEFT_PANEL_WIDTH);
+    leftDock.style.setProperty('--rd-dock-width', leftWidthPx);
+    leftSplitter.style.display = leftDockMode === 'pinned' ? '' : 'none';
 
     rightDock.className = `rd-dock-panel rd-dock-panel-right ${propertyDockMode === 'pinned' ? 'rd-dock-panel-pinned' : 'rd-dock-panel-auto'}${propertyOpen ? ' rd-dock-panel-open' : ''}`;
-    rightDock.style.setProperty('--rd-dock-width', PROPERTY_PANEL_WIDTH);
+    rightDock.style.setProperty('--rd-dock-width', propWidthPx);
+    rightSplitter.style.display = propertyDockMode === 'pinned' ? '' : 'none';
 
     // Pin buttons
     leftContent.querySelector('.rd-dock-pin-button')?.remove();
@@ -446,6 +644,30 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
     syncDockLayout();
   };
 
+  // Close unpinned auto-hide docks when clicking outside or pressing Escape
+  disposables.on(document, 'mousedown', (ev: MouseEvent) => {
+    const target = ev.target as Node | null;
+    if (!target) return;
+    let changed = false;
+    if (leftDockMode === 'auto' && leftOpen && !leftDock.contains(target) && !(target instanceof Element && target.closest('.rd-ui-popover, .rd-ui-modal-backdrop, .rd-ui-menu'))) {
+      leftOpen = false;
+      changed = true;
+    }
+    if (propertyDockMode === 'auto' && propertyOpen && !rightDock.contains(target) && !(target instanceof Element && target.closest('.rd-ui-popover, .rd-ui-modal-backdrop, .rd-ui-menu'))) {
+      propertyOpen = false;
+      changed = true;
+    }
+    if (changed) syncDockLayout();
+  }, true);
+
+  disposables.on(document, 'keydown', (ev: KeyboardEvent) => {
+    if (ev.key === 'Escape' && ((leftDockMode === 'auto' && leftOpen) || (propertyDockMode === 'auto' && propertyOpen))) {
+      leftOpen = false;
+      propertyOpen = false;
+      syncDockLayout();
+    }
+  });
+
   disposables.add(ctx.store.subscribe(onStoreUpdate));
   disposables.add(ctx.onLocaleChange(onLocaleUpdate));
   renderQuickAccess();
@@ -458,7 +680,7 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
       options = { ...options, ...next };
       root.className = options.className ? `rd-designer-shell ${options.className}` : 'rd-designer-shell';
       const exprExt = resolveExprExtensions();
-      ribbon.update({ onSave: options.onSave, enableCharts: options.enableCharts });
+      ribbon.update({ onSave: options.onSave, enableCharts: options.enableCharts, onOpenReportChecker: openChecker });
       leftPanel.update({ expressionExtensions: exprExt, enableCharts: options.enableCharts });
       propertyPanel.update({ expressionExtensions: exprExt });
       canvasFrame.update({
@@ -467,6 +689,7 @@ export function createDesignerShell(ctx: DesignerContext, initialOptions: Design
         expressionExtensions: exprExt,
         expressionVariables: options.expressionVariables,
         expressionFunctions: options.expressionFunctions,
+        onSave: options.onSave,
       });
       renderQuickAccess();
     },

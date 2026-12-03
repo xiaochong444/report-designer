@@ -244,7 +244,8 @@ reg('FORMAT', (args, ctx) => {
   const pattern = toString(args[0]);
   const value = args[1];
   if (pattern.toUpperCase().startsWith('N')) {
-    const decimals = parseInt(pattern.substring(1), 10) || 2;
+    const parsed = parseInt(pattern.substring(1), 10);
+    const decimals = Number.isNaN(parsed) ? 2 : Math.max(0, parsed);
     return Number(value).toFixed(decimals);
   }
   if (pattern.toUpperCase() === 'C') {
@@ -530,9 +531,18 @@ function aggregateArgValue(arg: ASTNode, ctx: EvalContext): any {
   return evalArg(arg, ctx);
 }
 
+function isNonNumericString(val: unknown): boolean {
+  return typeof val === 'string' && val.trim() !== '' && Number.isNaN(Number(val));
+}
+
 function evalBinaryOp(op: string, left: any, right: any): any {
-  // Arithmetic operators
-  if (op === '+') return toNumber(left) + toNumber(right);
+  // Arithmetic / string concatenation operators
+  if (op === '+') {
+    if (isNonNumericString(left) || isNonNumericString(right)) {
+      return `${left ?? ''}${right ?? ''}`;
+    }
+    return toNumber(left) + toNumber(right);
+  }
   if (op === '-') return toNumber(left) - toNumber(right);
   if (op === '*') return toNumber(left) * toNumber(right);
   if (op === '/') {

@@ -1,5 +1,12 @@
 export { createDesigner, mountDesigner } from './designer';
 export type { DesignerInstance, DesignerOptions } from './designer';
+export { applyDataFieldDescriptions, extractDataFieldDescriptions } from '@report-designer/core';
+export type {
+  ApplyDataFieldDescriptionsOptions,
+  DataFieldDescriptionEntry,
+  DataFieldDescriptions,
+  DataGroupMeta,
+} from '@report-designer/core';
 export { createDesignerShell } from './components/shell/designerShell';
 export type { DesignerShellInstance, DesignerShellOptions } from './components/shell/designerShell';
 export { createDesignerStatusBar } from './components/shell/designerStatusBar';
@@ -8,6 +15,11 @@ export { createCanvasView } from './components/canvas/canvasView';
 export { createLeftPanel } from './components/leftPanel';
 export { createDesignerPropertyPanel } from './components/panels/designerPropertyPanel';
 export { openJsonDataSourceDialog } from './components/dialogs/jsonDataSourceDialog';
+export {
+  openDataSourceDescriptionsDialog,
+  openDataFieldMetaDialog,
+  openDataGroupMetaDialog,
+} from './components/dialogs/dataSourceDescriptionsDialog';
 export { openPageSetupDialog } from './components/dialogs/pageSetupDialog';
 export { openReportCheckerDialog } from './components/dialogs/reportCheckerDialog';
 export { openReportWizardDialog, buildWizardReportTemplate } from './components/dialogs/reportWizardDialog';

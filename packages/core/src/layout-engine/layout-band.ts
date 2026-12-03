@@ -10,6 +10,7 @@ import type {
   Band,
   BarcodeComponent,
   ChartComponent,
+  ConditionalFormat,
   CrossTabComponent,
   GaugeComponent,
   CheckboxComponent,
@@ -85,7 +86,10 @@ export function createLayoutEventState(): LayoutEventState {
   };
 }
 
-export function layoutBand(band: Band, options: LayoutBandOptions): RenderBandBox {
+export function layoutBand(band: Band, rawOptions: LayoutBandOptions): RenderBandBox {
+  const options: LayoutBandOptions = rawOptions.rowsByBand && !rawOptions.context.rowsByBand
+    ? { ...rawOptions, context: { ...rawOptions.context, rowsByBand: rawOptions.rowsByBand } }
+    : rawOptions;
   const behavior = band.behavior ?? {
     enabled: true,
     printOn: 'allPages' as const,
@@ -292,8 +296,9 @@ function isComponentRenderable(component: ReportComponent, options: LayoutBandOp
   return true;
 }
 
-function resolveOptionalBoolean(value: string | undefined, options: LayoutBandOptions): boolean {
-  if (!value || value.trim() === '') return true;
+function resolveOptionalBoolean(value: string | boolean | undefined, options: LayoutBandOptions): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value !== 'string' || value.trim() === '') return true;
   return resolveTemplateBoolean(
     value,
     options.context,
@@ -315,7 +320,7 @@ function layoutComponent(
     if (style.enabled === false) {
       return undefined;
     }
-    const text = resolveText(effective, options.context, options.rowsByBand ?? {}, options.pageRowsByBand ?? {}, execution);
+    const text = resolveText(effective, options.context, options.rowsByBand ?? {}, options.pageRowsByBand ?? {}, execution, options.conditionalFormats);
     let activeFont = { ...(style.font ?? effective.font) };
     let measured = measureTextBox({ ...effective, ...style, font: activeFont, backgroundColor: style.background }, text);
     if (textComponent.shrinkFontToFit && measured.overflow && activeFont.size && activeFont.size > 5) {
@@ -1409,14 +1414,48 @@ function tableCellContent(options: {
   return formatValue(value, options.cell?.format);
 }
 
+const PAGE_TOKEN_SENTINELS: Array<[string, string]> = [
+  ['{PageNumber}', '__RD_PAGE_NUMBER_TOKEN__'],
+  ['{TotalPages}', '__RD_TOTAL_PAGES_TOKEN__'],
+  ['{TotalPageCount}', '__RD_TOTAL_PAGE_COUNT_TOKEN__'],
+];
+
+function containsPageToken(text: string): boolean {
+  return text.includes('{PageNumber}') || text.includes('{TotalPages}') || text.includes('{TotalPageCount}');
+}
+
+function resolveWithPageTokensPreserved(
+  text: string,
+  context: RenderContext,
+  rowsByBand: Record<string, Record<string, unknown>[]>,
+  pageRowsByBand: Record<string, Record<string, unknown>[]>,
+): string {
+  let masked = text;
+  for (const [token, sentinel] of PAGE_TOKEN_SENTINELS) {
+    if (masked.includes(token)) {
+      masked = masked.replaceAll(token, sentinel);
+    }
+  }
+  const resolved = (masked.includes('{') || masked.includes('(') || masked.includes('='))
+    ? resolveTemplateValue(masked, context, rowsByBand, pageRowsByBand)
+    : masked;
+  let restored = resolved;
+  for (const [token, sentinel] of PAGE_TOKEN_SENTINELS) {
+    if (restored.includes(sentinel)) {
+      restored = restored.replaceAll(sentinel, token);
+    }
+  }
+  return restored;
+}
+
 function resolveTableCellText(
   text: string,
   context: RenderContext,
   rowsByBand: Record<string, Record<string, unknown>[]>,
   pageRowsByBand: Record<string, Record<string, unknown>[]>,
 ): unknown {
-  if (text.includes('{PageNumber}') || text.includes('{TotalPages}')) {
-    return text;
+  if (containsPageToken(text)) {
+    return resolveWithPageTokensPreserved(text, context, rowsByBand, pageRowsByBand);
   }
 
   if (!text.includes('{') && !text.includes('(') && !text.includes('=')) {
@@ -1481,14 +1520,15 @@ function resolveText(
   rowsByBand: Record<string, Record<string, unknown>[]>,
   pageRowsByBand: Record<string, Record<string, unknown>[]>,
   execution?: EventExecutionState,
+  conditionalFormats?: ConditionalFormat[],
 ): string {
   // 事件覆盖优先级最高
   if (execution?.hasValue) {
     return formatValue(execution.value, component.format);
   }
 
-  if (component.text.includes('{PageNumber}') || component.text.includes('{TotalPages}')) {
-    return component.text;
+  if (containsPageToken(component.text)) {
+    return resolveWithPageTokensPreserved(component.text, context, rowsByBand, pageRowsByBand);
   }
 
   if (!component.text.includes('{') && !component.text.includes('(') && !component.text.includes('=') && !component.text.startsWith('"')) {
@@ -1503,7 +1543,7 @@ function resolveText(
         pageRowsByBand,
         defaultDataSourceId: context.dataSourceId,
       }),
-    });
+    }, conditionalFormats);
     if (conditionalText !== undefined) {
       return conditionalText;
     }
@@ -1524,7 +1564,7 @@ function resolveText(
     };
 
     // 检查条件文本替换
-    const conditionalText = evaluateConditionalText(component, evalCtx);
+    const conditionalText = evaluateConditionalText(component, evalCtx, conditionalFormats);
     if (conditionalText !== undefined) {
       return formatValue(conditionalText, component.format);
     }
@@ -1592,6 +1632,10 @@ function resolveTemplateValue(
 
   if (!isSinglePlaceholder && placeholderPattern.test(value)) {
     return value.replace(/\{([^{}]+)\}/g, (match, expressionBody) => {
+      const trimmedBody = String(expressionBody).trim();
+      if (trimmedBody === 'PageNumber' || trimmedBody === 'TotalPages' || trimmedBody === 'TotalPageCount') {
+        return match;
+      }
       try {
         return evaluateTextExpression(`{${expressionBody}}`);
       } catch {
@@ -1761,7 +1805,29 @@ function applyTextConditionalFormats(component: TextComponent, sourceComponent: 
 
 function resolveOptionalString(expr: string | undefined, options: LayoutBandOptions): string | undefined {
   if (!expr || !expr.trim()) return undefined;
-  const val = resolveTemplateValue(expr, options.context, options.rowsByBand ?? {}, options.pageRowsByBand ?? {});
+  const rowsByBand = options.rowsByBand ?? {};
+  const pageRowsByBand = options.pageRowsByBand ?? {};
+  try {
+    const runtime = new AggregateRuntime({
+      rowsByBand: options.context.rowsByBand ?? rowsByBand,
+      pageRowsByBand,
+      defaultDataSourceId: options.context.dataSourceId,
+    });
+    const evaluated = evalExpression(
+      expr,
+      (source, field) => resolveField(options.context, source, field),
+      options.context.rowIndex,
+      expressionVariables(options.context),
+      runtime,
+      options.context.expressionFunctions,
+    );
+    if (evaluated !== undefined && evaluated !== null && String(evaluated).trim() !== '') {
+      return String(evaluated);
+    }
+  } catch {
+    // Fall back to mixed template interpolation (e.g. "https://example.com/{orderNo}")
+  }
+  const val = resolveTemplateValue(expr, options.context, rowsByBand, pageRowsByBand);
   return val ? String(val) : undefined;
 }
 
@@ -1775,20 +1841,29 @@ function resolveInteraction(component: ReportComponent, options: LayoutBandOptio
       drillDownParameters[k] = resolveTemplateValue(expr, options.context, options.rowsByBand ?? {}, options.pageRowsByBand ?? {});
     }
   }
-  if (!inter.sortField && !inter.drillDownPageId && !drillDownParameters) return undefined;
+  const hyperlink = resolveOptionalString(inter.hyperlinkExpression, options);
+  if (!inter.sortField && !inter.drillDownPageId && !drillDownParameters && !hyperlink) return undefined;
   return {
     sortField: inter.sortField,
     drillDownPageId: inter.drillDownPageId,
     drillDownParameters,
+    hyperlink,
   };
 }
 
 function expressionVariables(context: RenderContext, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const now = new Date();
   return {
     row: context.row,
     parentRow: context.parentRow,
     groupValues: context.groupValues,
     parameters: context.parameters,
+    Today: formatDateTime(now, 'yyyy-MM-dd'),
+    Now: formatDateTime(now, 'yyyy-MM-dd HH:mm:ss'),
+    RowIndex: context.rowIndex,
+    RowNumber: context.rowIndex + 1,
+    ReportName: '',
+    UserName: '',
     Line: context.line ?? (context.rowIndex + 1),
     LineThrough: context.lineThrough ?? (context.rowIndex + 1),
     GroupLine: context.groupLine ?? (context.rowIndex + 1),
@@ -1802,9 +1877,17 @@ function resolveField(context: RenderContext, source: string, field: string): un
     return context.parameters?.[field];
   }
 
-  if (!source && field === 'Line') return context.line ?? (context.rowIndex + 1);
-  if (!source && field === 'LineThrough') return context.lineThrough ?? (context.rowIndex + 1);
-  if (!source && field === 'GroupLine') return context.groupLine ?? (context.rowIndex + 1);
+  if (!source) {
+    if (field === 'Line') return context.line ?? (context.rowIndex + 1);
+    if (field === 'LineThrough') return context.lineThrough ?? (context.rowIndex + 1);
+    if (field === 'GroupLine') return context.groupLine ?? (context.rowIndex + 1);
+    if (field === 'RowIndex') return context.expressionVariables?.RowIndex ?? context.rowIndex;
+    if (field === 'RowNumber') return context.expressionVariables?.RowNumber ?? (context.rowIndex + 1);
+    if (field === 'Today') return context.expressionVariables?.Today ?? formatDateTime(new Date(), 'yyyy-MM-dd');
+    if (field === 'Now') return context.expressionVariables?.Now ?? formatDateTime(new Date(), 'yyyy-MM-dd HH:mm:ss');
+    if (field === 'ReportName') return context.expressionVariables?.ReportName ?? '';
+    if (field === 'UserName') return context.expressionVariables?.UserName ?? '';
+  }
 
   if (!source && context.parameters && field in context.parameters) {
     return context.parameters[field];
@@ -1844,6 +1927,21 @@ function resolveField(context: RenderContext, source: string, field: string): un
   }
   if (!source && context.expressionVariables && field in context.expressionVariables) {
     return context.expressionVariables[field];
+  }
+  if (source && context.rowsByBand?.[source]?.[0]) {
+    const srcRow = context.rowsByBand[source][0];
+    if (Object.prototype.hasOwnProperty.call(srcRow, field)) {
+      return srcRow[field];
+    }
+  }
+  const rootRow = context.rowsByBand?.root?.[0];
+  if (rootRow) {
+    if (Object.prototype.hasOwnProperty.call(rootRow, field)) {
+      return rootRow[field];
+    }
+    if (source && Object.prototype.hasOwnProperty.call(rootRow, dottedField)) {
+      return rootRow[dottedField];
+    }
   }
 
   return undefined;

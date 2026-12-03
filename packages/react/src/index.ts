@@ -43,6 +43,8 @@ export {
   createDesigner,
   mountDesigner,
   createDesignerStore,
+  applyDataFieldDescriptions,
+  extractDataFieldDescriptions,
   saveTemplate,
   saveTemplateAsJson,
   openTemplate,
@@ -53,6 +55,10 @@ export {
   hasMonacoLoader,
 } from '@report-designer/designer';
 export type {
+  ApplyDataFieldDescriptionsOptions,
+  DataFieldDescriptionEntry,
+  DataFieldDescriptions,
+  DataGroupMeta,
   DesignerInstance,
   DesignerOptions,
   DesignerLocale,

@@ -12,12 +12,12 @@ import { BARCODE_FORMATS, QR_CODE_FORMATS } from '@report-designer/viewer';
 import { formatUnitValue, getUnitStep, parseUnitValue } from '../page-settings';
 import { normalizeTable } from '../table/table-structure';
 import { isTextStylePropertyLocked } from '../text-style-application';
-import { createArrayPathOptions } from '../data-source-paths';
+import { createArrayPathOptions, getFieldsForPath } from '../data-source-paths';
 import { isComponentNameAvailable, normalizeComponentName } from '../report-structure';
 import type { ExpressionCatalogExtensions } from '../expression/expression-catalog';
 import { buildEventEditorDataContext } from './events/event-editor-utils';
 import { openEventEditorDialog } from './events/eventEditorDialog';
-import { openExpressionEditorDialog } from './expressionEditorDialog';
+import { createExpressionFieldControl } from './expression/expressionFieldControl';
 import { createBorderEditor, createPaddingEditor } from './properties/boxStyleEditors';
 import { createFontEditor } from './properties/fontEditor';
 import { createTextFormatEditor } from './textFormatEditor';
@@ -140,23 +140,54 @@ function renderMultiSelectPropertyEditor(
       label('可见', 'Visible'),
       createSwitch({
         ariaLabel: label('可见', 'Visible'),
-        checked: sameVal(c => c.visible !== false) !== false,
-        onChange: visible => batchUpdate({ visible }),
+        checked: sameVal(c => c.visible !== 'false' && (c.visible as unknown) !== false) !== false,
+        onChange: visible => batchUpdate({ visible: visible ? undefined : 'false' }),
       }),
     ),
   );
 
+  const initialFont = {
+    family: sameVal(c => c.font?.family) ?? 'Microsoft YaHei',
+    size: sameVal(c => c.font?.size) ?? 10,
+    bold: Boolean(sameVal(c => c.font?.bold)),
+    italic: Boolean(sameVal(c => c.font?.italic)),
+    underline: Boolean(sameVal(c => c.font?.underline)),
+    strikethrough: Boolean(sameVal(c => c.font?.strikethrough)),
+    color: sameVal(c => c.font?.color) ?? '#111827',
+  };
   const fontForm = createFontEditor({
-    value: {
-      family: sameVal(c => c.font?.family) ?? 'Microsoft YaHei',
-      size: sameVal(c => c.font?.size) ?? 10,
-      bold: Boolean(sameVal(c => c.font?.bold)),
-      italic: Boolean(sameVal(c => c.font?.italic)),
-      underline: Boolean(sameVal(c => c.font?.underline)),
-      strikethrough: Boolean(sameVal(c => c.font?.strikethrough)),
-      color: sameVal(c => c.font?.color) ?? '#111827',
+    value: { ...initialFont },
+    onChange: nextFont => {
+      const diff: Record<string, unknown> = {};
+      for (const k of ['family', 'size', 'bold', 'italic', 'underline', 'strikethrough', 'color'] as const) {
+        if (nextFont[k] !== initialFont[k]) {
+          diff[k] = nextFont[k];
+        }
+      }
+      if (Object.keys(diff).length === 0) return;
+      const st = ctx.store.getState();
+      const page = st.template.pages.find(p => p.id === st.currentPageId);
+      if (!page) return;
+      const selSet = new Set(st.selectedComponentIds);
+      const nextTemplate = {
+        ...st.template,
+        pages: st.template.pages.map(p => (
+          p.id !== st.currentPageId
+            ? p
+            : {
+                ...p,
+                bands: p.bands.map(b => ({
+                  ...b,
+                  components: b.components.map(c => {
+                    if (!selSet.has(c.id)) return c;
+                    return { ...c, font: { ...((c as any).font ?? {}), ...diff } } as ReportComponent;
+                  }),
+                })),
+              }
+        )),
+      };
+      st.updateTemplate(() => nextTemplate);
     },
-    onChange: nextFont => batchUpdate({ font: nextFont }),
     reportFontOptions,
     labels: {
       fontFamily: t('styleLibrary.fontFamily'),
@@ -297,43 +328,53 @@ export function renderComponentPropertyEditor(
 
   const isLocked = (path: string) => comp.type === 'text' && isTextStylePropertyLocked(comp as TextComponent, path);
 
-  const exprInput = (fieldLabel: string, value: string, onConfirm: (v: string) => void) => {
-    const group = h('div', { className: 'rd-ui-input-group' });
-    group.appendChild(createInput({ ariaLabel: fieldLabel, value, onChange: onConfirm }));
-    group.appendChild(
-      createButton({
-        ariaLabel: t('bandProperties.openExpressionEditorFor', { field: fieldLabel }),
-        icon: 'edit',
-        onClick: () => openExpressionEditorDialog({ ctx, title: fieldLabel, value, expressionExtensions, onConfirm }),
-      }),
-    );
-    return createFormItem(fieldLabel, group);
-  };
+  const ownerBand = page.bands.find(b => b.id === bandId);
+  const ownerBandDataSourceId = ownerBand?.dataBand?.dataSourceId ?? ownerBand?.dataSource;
+  const ownerFields = getFieldsForPath(st.template.dataSources, ownerBandDataSourceId);
+
+  const exprInput = (
+    fieldLabel: string,
+    value: string,
+    onConfirm: (v: string) => void,
+    mode: 'auto' | 'expression' | 'template' = 'auto',
+  ) => createFormItem(
+    fieldLabel,
+    createExpressionFieldControl({
+      ctx,
+      ariaLabel: fieldLabel,
+      title: `${t('expressionEditor.title')} - ${fieldLabel}`,
+      value,
+      mode,
+      preferredDataSourceId: ownerBandDataSourceId,
+      expressionExtensions,
+      onChange: onConfirm,
+    }),
+  );
 
   const sections: CollapseSection[] = [];
 
   // 1. General & Layout
   const layoutForm = h('div', { className: 'rd-ui-form' });
-  let nameError: string | null = null;
-  layoutForm.appendChild(
-    createFormItem(
-      label('名称', 'Name'),
-      createInput({
-        ariaLabel: label('名称', 'Name'),
-        value: comp.name ?? '',
-        onChange: raw => {
-          const normalized = normalizeComponentName(raw);
-          if (!normalized || isComponentNameAvailable(ctx.store.getState().template, normalized, comp.id)) {
-            nameError = null;
-            updateField('name', normalized || undefined);
-          } else {
-            nameError = label('组件名称已存在', 'Duplicate component name');
-          }
-        },
-      }),
-      { error: nameError },
-    ),
+  const nameErrorEl = h('div', { className: 'rd-ui-form-error', style: { display: 'none', fontSize: '11px', color: '#dc2626', marginTop: '2px' } });
+  const nameFieldWrap = h('div', { style: { display: 'flex', flexDirection: 'column', width: '100%' } },
+    createInput({
+      ariaLabel: label('名称', 'Name'),
+      value: comp.name ?? '',
+      onChange: raw => {
+        const normalized = normalizeComponentName(raw);
+        if (!normalized || isComponentNameAvailable(ctx.store.getState().template, normalized, comp.id)) {
+          nameErrorEl.textContent = '';
+          nameErrorEl.style.display = 'none';
+          updateField('name', normalized || undefined);
+        } else {
+          nameErrorEl.textContent = label('组件名称已存在', 'Duplicate component name');
+          nameErrorEl.style.display = 'block';
+        }
+      },
+    }),
+    nameErrorEl,
   );
+  layoutForm.appendChild(createFormItem(label('名称', 'Name'), nameFieldWrap));
   const compactPairCell = (tagText: string, control: HTMLElement) => h(
     'div',
     { className: 'rd-prop-compact-cell' },
@@ -435,7 +476,11 @@ export function renderComponentPropertyEditor(
     ),
   );
   layoutForm.appendChild(
-    exprInput(label('可见条件', 'Visible Expr'), comp.visible ?? '', v => updateField('visible', v || undefined)),
+    exprInput(
+      label('可见条件', 'Visible Expr'),
+      typeof comp.visible === 'boolean' ? (comp.visible ? '' : 'false') : (comp.visible ?? ''),
+      v => updateField('visible', v || undefined),
+    ),
   );
   sections.push({ key: 'layout', label: label('位置与尺寸', 'Layout'), content: layoutForm });
 
@@ -797,33 +842,13 @@ export function renderComponentPropertyEditor(
     );
     tblForm.appendChild(
       createFormItem(
-        label('绑定模式', 'Binding Mode'),
-        createSelect<'fixed' | 'detail'>({
-          ariaLabel: label('绑定模式', 'Binding Mode'),
-          value: tbl.binding?.mode ?? 'fixed',
-          searchable: false,
-          options: [
-            { value: 'fixed', label: label('固定表格', 'Fixed') },
-            { value: 'detail', label: label('明细数据绑定', 'Detail Rows') },
-          ],
-          onChange: mode => updateField('binding', { ...(tbl.binding ?? {}), mode: mode ?? 'fixed' }),
+        label('数据行循环', 'Row Repeat'),
+        h('div', {
+          style: { fontSize: '11px', color: 'var(--rd-muted)', lineHeight: '1.4' },
+          text: label('表格放入数据带（DataBand）后将自动按数据行循环展开', 'Place table inside a DataBand to repeat rows automatically'),
         }),
       ),
     );
-    if (tbl.binding?.mode === 'detail') {
-      tblForm.appendChild(
-        createFormItem(
-          label('明细数据源', 'Detail Data Source'),
-          createSelect({
-            ariaLabel: label('明细数据源', 'Detail Data Source'),
-            value: tbl.binding.dataSourceId || undefined,
-            allowClear: true,
-            options: dataSourceOptions,
-            onChange: dataSourceId => updateField('binding', { ...tbl.binding, mode: 'detail', dataSourceId }),
-          }),
-        ),
-      );
-    }
     tblForm.appendChild(
       createFormItem(
         label('显示边框', 'Show Border'),
@@ -921,9 +946,22 @@ export function renderComponentPropertyEditor(
     });
   } else if (comp.type === 'crosstab') {
     const ct = comp as CrossTabComponent;
+    const ctFields = getFieldsForPath(st.template.dataSources, ct.dataSourceId || undefined);
+    const ctFieldOpts = ctFields.map(f => ({ value: f.name, label: f.label ? `${f.label} (${f.name})` : f.name }));
     const rowField = ct.rowFields?.[0] ?? { field: 'category', label: '分类' };
     const colField = ct.columnFields?.[0] ?? { field: 'period', label: '周期' };
     const summary = ct.summaries?.[0] ?? { field: 'amount', label: '金额', aggregation: 'sum' as const };
+    const makeFieldPicker = (aria: string, val: string, onPick: (field: string) => void) => (
+      ctFieldOpts.length > 0
+        ? createSelect({
+            ariaLabel: aria,
+            value: val || undefined,
+            allowClear: true,
+            options: ctFieldOpts.some(o => o.value === val) || !val ? ctFieldOpts : [{ value: val, label: val }, ...ctFieldOpts],
+            onChange: next => onPick(next ?? ''),
+          })
+        : createInput({ ariaLabel: aria, value: val, onChange: onPick })
+    );
     const ctForm = h('div', { className: 'rd-ui-form' });
     ctForm.appendChild(
       createFormItem(
@@ -938,9 +976,9 @@ export function renderComponentPropertyEditor(
       ),
     );
     ctForm.appendChild(createFormItem(label('左上角标题', 'Corner Text'), createInput({ ariaLabel: label('左上角标题', 'Corner Text'), value: ct.cornerText ?? '', onChange: cornerText => updateField('cornerText', cornerText || undefined) })));
-    ctForm.appendChild(createFormItem(label('行维度字段', 'Row Field'), createInput({ ariaLabel: label('行维度字段', 'Row Field'), value: rowField.field, onChange: field => updateField('rowFields', [{ ...rowField, field }]) })));
-    ctForm.appendChild(createFormItem(label('列维度字段', 'Column Field'), createInput({ ariaLabel: label('列维度字段', 'Column Field'), value: colField.field, onChange: field => updateField('columnFields', [{ ...colField, field }]) })));
-    ctForm.appendChild(createFormItem(label('汇总字段', 'Summary Field'), createInput({ ariaLabel: label('汇总字段', 'Summary Field'), value: summary.field, onChange: field => updateField('summaries', [{ ...summary, field }]) })));
+    ctForm.appendChild(createFormItem(label('行维度字段', 'Row Field'), makeFieldPicker(label('行维度字段', 'Row Field'), rowField.field, field => updateField('rowFields', [{ ...rowField, field }]))));
+    ctForm.appendChild(createFormItem(label('列维度字段', 'Column Field'), makeFieldPicker(label('列维度字段', 'Column Field'), colField.field, field => updateField('columnFields', [{ ...colField, field }]))));
+    ctForm.appendChild(createFormItem(label('汇总字段', 'Summary Field'), makeFieldPicker(label('汇总字段', 'Summary Field'), summary.field, field => updateField('summaries', [{ ...summary, field }]))));
     ctForm.appendChild(
       createFormItem(
         label('汇总方式', 'Aggregation'),
@@ -964,10 +1002,12 @@ export function renderComponentPropertyEditor(
     ctForm.appendChild(createFormItem(label('显示总计', 'Grand Total'), createSwitch({ ariaLabel: label('显示总计', 'Grand Total'), checked: ct.showGrandTotal !== false, onChange: showGrandTotal => updateField('showGrandTotal', showGrandTotal) })));
     ctForm.appendChild(createFormItem(label('表头背景', 'Header Bg'), createColorPicker({ ariaLabel: label('表头背景', 'Header Bg'), value: ct.headerBackgroundColor ?? '#eff6ff', onChange: headerBackgroundColor => updateField('headerBackgroundColor', headerBackgroundColor || undefined) })));
     ctForm.appendChild(createFormItem(label('合计背景', 'Total Bg'), createColorPicker({ ariaLabel: label('合计背景', 'Total Bg'), value: ct.totalBackgroundColor ?? '#f8fafc', onChange: totalBackgroundColor => updateField('totalBackgroundColor', totalBackgroundColor || undefined) })));
-    ctForm.appendChild(createFormItem(label('行高 (mm)', 'Row Height'), createNumberInput({ ariaLabel: label('行高', 'Row Height'), value: ct.rowHeight ?? 7.5, min: 4, max: 30, step: 0.5, onChange: rowHeight => updateField('rowHeight', rowHeight ?? 7.5) })));
+    ctForm.appendChild(createFormItem(label(`行高 (${reportUnit})`, `Row Height (${reportUnit})`), createNumberInput({ ariaLabel: label('行高', 'Row Height'), value: formatUnitValue(ct.rowHeight ?? 7.5, reportUnit), min: formatUnitValue(4, reportUnit), max: formatUnitValue(30, reportUnit), step: unitStep, onChange: rowHeight => updateField('rowHeight', parseUnitValue(rowHeight, reportUnit, ct.rowHeight ?? 7.5)) })));
     sections.push({ key: 'crosstab', label: label('交叉表配置', 'Cross-Tab'), content: ctForm });
   } else if (comp.type === 'sparkline') {
     const sp = comp as SparklineComponent;
+    const spFields = getFieldsForPath(st.template.dataSources, sp.dataSourceId || undefined);
+    const spFieldOpts = spFields.map(f => ({ value: f.name, label: f.label ? `${f.label} (${f.name})` : f.name }));
     const spForm = h('div', { className: 'rd-ui-form' });
     spForm.appendChild(
       createFormItem(
@@ -987,17 +1027,20 @@ export function renderComponentPropertyEditor(
       ),
     );
     spForm.appendChild(
-      createFormItem(
-        label('静态序列', 'Values'),
-        createInput({
-          ariaLabel: label('静态序列', 'Values'),
-          value: Array.isArray(sp.values) ? sp.values.join(', ') : '',
-          placeholder: '12, 26, 18, 38, 30, 46',
-          onChange: raw => {
-            const parsed = raw.split(/[,，\s]+/).map(Number).filter(Number.isFinite);
+      exprInput(
+        label('数据序列/表达式', 'Values / Expr'),
+        Array.isArray(sp.values) ? sp.values.join(', ') : (typeof sp.values === 'string' ? sp.values : ''),
+        raw => {
+          const trimmed = raw.trim();
+          if (!trimmed) {
+            updateField('values', []);
+          } else if (trimmed.includes('{') || /^[A-Z_][A-Z0-9_]*\s*\(/i.test(trimmed)) {
+            updateField('values', trimmed);
+          } else {
+            const parsed = trimmed.split(/[,，\s]+/).map(Number).filter(Number.isFinite);
             updateField('values', parsed);
-          },
-        }),
+          }
+        },
       ),
     );
     spForm.appendChild(
@@ -1012,7 +1055,18 @@ export function renderComponentPropertyEditor(
         }),
       ),
     );
-    spForm.appendChild(createFormItem(label('数值字段', 'Value Field'), createInput({ ariaLabel: label('数值字段', 'Value Field'), value: sp.valueField ?? '', onChange: valueField => updateField('valueField', valueField || undefined) })));
+    spForm.appendChild(createFormItem(
+      label('数值字段', 'Value Field'),
+      spFieldOpts.length > 0
+        ? createSelect({
+            ariaLabel: label('数值字段', 'Value Field'),
+            value: sp.valueField || undefined,
+            allowClear: true,
+            options: spFieldOpts.some(o => o.value === sp.valueField) || !sp.valueField ? spFieldOpts : [{ value: sp.valueField, label: sp.valueField }, ...spFieldOpts],
+            onChange: valueField => updateField('valueField', valueField || undefined),
+          })
+        : createInput({ ariaLabel: label('数值字段', 'Value Field'), value: sp.valueField ?? '', onChange: valueField => updateField('valueField', valueField || undefined) }),
+    ));
     spForm.appendChild(createFormItem(label('线条颜色', 'Line Color'), createColorPicker({ ariaLabel: label('线条颜色', 'Line Color'), value: sp.lineColor ?? '#1677ff', onChange: lineColor => updateField('lineColor', lineColor || '#1677ff') })));
     spForm.appendChild(createFormItem(label('填充颜色', 'Fill Color'), createColorPicker({ ariaLabel: label('填充颜色', 'Fill Color'), value: sp.fillColor ?? '', onChange: fillColor => updateField('fillColor', fillColor || undefined) })));
     spForm.appendChild(createFormItem(label('显示数据点', 'Show Points'), createSwitch({ ariaLabel: label('显示数据点', 'Show Points'), checked: Boolean(sp.showPoints), onChange: showPoints => updateField('showPoints', showPoints) })));
@@ -1042,12 +1096,32 @@ export function renderComponentPropertyEditor(
     }));
     gForm.appendChild(createFormItem(label('最小值', 'Min'), createNumberInput({ ariaLabel: label('最小值', 'Min'), value: g.min ?? 0, onChange: min => updateField('min', min ?? 0) })));
     gForm.appendChild(createFormItem(label('最大值', 'Max'), createNumberInput({ ariaLabel: label('最大值', 'Max'), value: g.max ?? 100, onChange: max => updateField('max', max ?? 100) })));
-    gForm.appendChild(createFormItem(label('目标值', 'Target'), createNumberInput({ ariaLabel: label('目标值', 'Target'), value: g.target, onChange: target => updateField('target', target ?? undefined) })));
-    gForm.appendChild(createFormItem(label('标题', 'Label'), createInput({ ariaLabel: label('标题', 'Label'), value: g.label ?? '', onChange: val => updateField('label', val || undefined) })));
+    gForm.appendChild(exprInput(label('目标值', 'Target'), g.target == null ? '' : String(g.target), v => {
+      if (!v.trim()) { updateField('target', undefined); return; }
+      const n = Number(v);
+      updateField('target', Number.isFinite(n) ? n : v);
+    }));
+    gForm.appendChild(exprInput(label('标题', 'Label'), g.label ?? '', val => updateField('label', val || undefined), 'template'));
     gForm.appendChild(createFormItem(label('单位', 'Unit'), createInput({ ariaLabel: label('单位', 'Unit'), value: g.unit ?? '', onChange: unit => updateField('unit', unit || undefined) })));
     gForm.appendChild(createFormItem(label('主色', 'Accent Color'), createColorPicker({ ariaLabel: label('主色', 'Accent Color'), value: g.accentColor ?? '#1677ff', onChange: accentColor => updateField('accentColor', accentColor || '#1677ff') })));
     gForm.appendChild(createFormItem(label('轨道色', 'Track Color'), createColorPicker({ ariaLabel: label('轨道色', 'Track Color'), value: g.trackColor ?? '#e2e8f0', onChange: trackColor => updateField('trackColor', trackColor || '#e2e8f0') })));
     sections.push({ key: 'gauge', label: label('仪表盘配置', 'Gauge'), content: gForm });
+  } else if (comp.type === 'richtext') {
+    const rtForm = h('div', { className: 'rd-ui-form' });
+    rtForm.appendChild(exprInput(label('HTML 模板', 'HTML Template'), anyComp.html ?? '', html => updateField('html', html), 'template'));
+    rtForm.appendChild(createFormItem(
+      label('提示', 'Tip'),
+      h('div', { style: { fontSize: '11px', color: 'var(--rd-muted)', lineHeight: '1.4' }, text: label('在画布双击富文本组件可使用可视化编辑器并插入动态字段。', 'Double-click on canvas to open visual rich-text editor with field picker.') }),
+    ));
+    sections.push({ key: 'richtext', label: label('富文本内容', 'Rich Text'), content: rtForm });
+  } else if (comp.type === 'panel') {
+    const panelChildren: ReportComponent[] = Array.isArray(anyComp.components) ? anyComp.components : [];
+    const panelForm = h('div', { className: 'rd-ui-form' });
+    panelForm.appendChild(createFormItem(
+      label('内部组件数', 'Child Count'),
+      h('div', { style: { fontSize: '12px', color: 'var(--rd-text)' }, text: `${panelChildren.length}` }),
+    ));
+    sections.push({ key: 'panel', label: label('容器面板', 'Panel'), content: panelForm });
   } else if (comp.type === 'chart') {
     const locale = ctx.getLocale();
     const chartT = (key: string) => {
@@ -1086,6 +1160,57 @@ export function renderComponentPropertyEditor(
         createInput({ ariaLabel: label('子报表模板', 'Template Key'), value: anyComp.templateUrl ?? '', onChange: templateUrl => updateField('templateUrl', templateUrl) }),
       ),
     );
+    const subParams: Record<string, string> = { ...(anyComp.parameters ?? {}) };
+    const subParamsList = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } });
+    for (const [pKey, pExpr] of Object.entries(subParams)) {
+      const row = h('div', { style: { display: 'flex', gap: '4px', alignItems: 'flex-start' } },
+        createInput({
+          ariaLabel: label('参数名', 'Param Key'),
+          value: pKey,
+          style: { width: '78px', flex: 'none' },
+          onChange: nextKey => {
+            const trimmed = nextKey.trim();
+            if (!trimmed || trimmed === pKey) return;
+            const next = { ...subParams };
+            delete next[pKey];
+            next[trimmed] = pExpr;
+            updateField('parameters', next);
+          },
+        }),
+        h('div', { style: { flex: '1', minWidth: '0' } },
+          createExpressionFieldControl({
+            ctx,
+            ariaLabel: pKey,
+            value: String(pExpr ?? ''),
+            preferredDataSourceId: ownerBandDataSourceId,
+            expressionExtensions,
+            showInlinePreview: false,
+            onChange: nextExpr => updateField('parameters', { ...subParams, [pKey]: nextExpr }),
+          }),
+        ),
+        createButton({
+          icon: 'close',
+          size: 'small',
+          ariaLabel: label('删除参数', 'Remove Param'),
+          onClick: () => {
+            const next = { ...subParams };
+            delete next[pKey];
+            updateField('parameters', Object.keys(next).length > 0 ? next : undefined);
+          },
+        }),
+      );
+      subParamsList.appendChild(row);
+    }
+    subParamsList.appendChild(createButton({
+      label: label('+ 添加传递参数', '+ Add Parameter'),
+      size: 'small',
+      block: true,
+      onClick: () => {
+        const nextKey = `param${Object.keys(subParams).length + 1}`;
+        updateField('parameters', { ...subParams, [nextKey]: '' });
+      },
+    }));
+    subForm.appendChild(createFormItem(label('传递参数', 'Parameters'), subParamsList, { vertical: true }));
     sections.push({ key: 'subreport', label: label('子报表', 'Subreport'), content: subForm });
   }
 
@@ -1160,12 +1285,90 @@ export function renderComponentPropertyEditor(
     sections.push({ key: 'appearance', label: label('外观与边框', 'Appearance'), content: appearanceForm });
   }
 
-  // 4. Interaction & Advanced (Bookmark, Sort, Hyperlink, Printable Expression)
+  // 4. Interaction & Advanced (Enabled, Printable, Bookmark, Hyperlink, Sort, Drill-Down)
   const interactionForm = h('div', { className: 'rd-ui-form' });
-  interactionForm.appendChild(exprInput(label('打印条件表达式', 'Printable Expr'), comp.printableExpression ?? '', v => updateField('printableExpression', v || undefined)));
-  interactionForm.appendChild(exprInput(label('目录书签表达式', 'Bookmark Expr'), comp.interaction?.bookmarkExpression ?? '', v => updateField('interaction', { ...(comp.interaction ?? {}), bookmarkExpression: v || undefined })));
-  interactionForm.appendChild(createFormItem(label('点击排序字段', 'Interactive Sort Field'), createInput({ ariaLabel: label('点击排序字段', 'Interactive Sort Field'), value: comp.interaction?.sortField ?? '', onChange: v => updateField('interaction', { ...(comp.interaction ?? {}), sortField: v || undefined }) })));
-  interactionForm.appendChild(createFormItem(label('下钻目标页 ID', 'Drill-Down Page ID'), createInput({ ariaLabel: label('下钻目标页 ID', 'Drill-Down Page ID'), value: comp.interaction?.drillDownPageId ?? '', onChange: v => updateField('interaction', { ...(comp.interaction ?? {}), drillDownPageId: v || undefined }) })));
+  interactionForm.appendChild(exprInput(label('启用条件表达式', 'Enabled Expr'), comp.enabledExpression ?? '', v => updateField('enabledExpression', v || undefined), 'expression'));
+  interactionForm.appendChild(exprInput(label('打印条件表达式', 'Printable Expr'), comp.printableExpression ?? '', v => updateField('printableExpression', v || undefined), 'expression'));
+  interactionForm.appendChild(exprInput(label('目录书签表达式', 'Bookmark Expr'), comp.interaction?.bookmarkExpression ?? '', v => updateField('interaction', { ...(comp.interaction ?? {}), bookmarkExpression: v || undefined }), 'template'));
+  interactionForm.appendChild(exprInput(label('超链接表达式', 'Hyperlink Expr'), comp.interaction?.hyperlinkExpression ?? '', v => updateField('interaction', { ...(comp.interaction ?? {}), hyperlinkExpression: v || undefined }), 'template'));
+  interactionForm.appendChild(createFormItem(
+    label('点击排序字段', 'Interactive Sort Field'),
+    ownerFields.length > 0
+      ? createSelect({
+          ariaLabel: label('点击排序字段', 'Interactive Sort Field'),
+          value: comp.interaction?.sortField || undefined,
+          allowClear: true,
+          options: ownerFields.map(f => ({ value: f.name, label: f.label ? `${f.label} (${f.name})` : f.name })),
+          onChange: v => updateField('interaction', { ...(comp.interaction ?? {}), sortField: v || undefined }),
+        })
+      : createInput({ ariaLabel: label('点击排序字段', 'Interactive Sort Field'), value: comp.interaction?.sortField ?? '', onChange: v => updateField('interaction', { ...(comp.interaction ?? {}), sortField: v || undefined }) }),
+  ));
+  const pageOptions = st.template.pages.map((p, idx) => ({
+    value: p.id,
+    label: p.name || `${label('页面', 'Page')} ${idx + 1}`,
+  }));
+  interactionForm.appendChild(createFormItem(
+    label('下钻目标页', 'Drill-Down Page'),
+    createSelect({
+      ariaLabel: label('下钻目标页', 'Drill-Down Page'),
+      value: comp.interaction?.drillDownPageId || undefined,
+      allowClear: true,
+      options: pageOptions,
+      onChange: v => updateField('interaction', { ...(comp.interaction ?? {}), drillDownPageId: v || undefined }),
+    }),
+  ));
+  if (comp.interaction?.drillDownPageId) {
+    const ddParams: Record<string, string> = { ...(comp.interaction.drillDownParameters ?? {}) };
+    const ddWrap = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } });
+    for (const [k, expr] of Object.entries(ddParams)) {
+      ddWrap.appendChild(h('div', { style: { display: 'flex', gap: '4px', alignItems: 'flex-start' } },
+        createInput({
+          ariaLabel: label('下钻参数名', 'Drill Param'),
+          value: k,
+          style: { width: '74px', flex: 'none' },
+          onChange: nextK => {
+            const trimmed = nextK.trim();
+            if (!trimmed || trimmed === k) return;
+            const next = { ...ddParams };
+            delete next[k];
+            next[trimmed] = expr;
+            updateField('interaction', { ...(comp.interaction ?? {}), drillDownParameters: next });
+          },
+        }),
+        h('div', { style: { flex: '1', minWidth: '0' } },
+          createExpressionFieldControl({
+            ctx,
+            ariaLabel: k,
+            value: String(expr ?? ''),
+            preferredDataSourceId: ownerBandDataSourceId,
+            expressionExtensions,
+            showInlinePreview: false,
+            onChange: nextExpr => updateField('interaction', { ...(comp.interaction ?? {}), drillDownParameters: { ...ddParams, [k]: nextExpr } }),
+          }),
+        ),
+        createButton({
+          icon: 'close',
+          size: 'small',
+          ariaLabel: label('删除下钻参数', 'Remove Drill Param'),
+          onClick: () => {
+            const next = { ...ddParams };
+            delete next[k];
+            updateField('interaction', { ...(comp.interaction ?? {}), drillDownParameters: Object.keys(next).length > 0 ? next : undefined });
+          },
+        }),
+      ));
+    }
+    ddWrap.appendChild(createButton({
+      label: label('+ 添加下钻参数', '+ Add Drill Param'),
+      size: 'small',
+      block: true,
+      onClick: () => {
+        const nextK = `p${Object.keys(ddParams).length + 1}`;
+        updateField('interaction', { ...(comp.interaction ?? {}), drillDownParameters: { ...ddParams, [nextK]: '' } });
+      },
+    }));
+    interactionForm.appendChild(createFormItem(label('下钻参数映射', 'Drill Parameters'), ddWrap, { vertical: true }));
+  }
   sections.push({ key: 'interaction', label: label('交互与条件', 'Interaction & Conditions'), content: interactionForm });
 
   // 5. Events

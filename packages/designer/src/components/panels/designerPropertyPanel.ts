@@ -16,7 +16,7 @@ import { normalizeTable, resolveInheritedBorder, resolveTableCellStyle } from '.
 import type { PropertyGridLevel, PropertyGridMode } from '../../store/designer-store';
 import { buildEventEditorDataContext } from '../events/event-editor-utils';
 import { openEventEditorDialog } from '../events/eventEditorDialog';
-import { openExpressionEditorDialog } from '../expressionEditorDialog';
+import { createExpressionFieldControl } from '../expression/expressionFieldControl';
 import { createBorderEditor, createPaddingEditor } from '../properties/boxStyleEditors';
 import { createFontEditor } from '../properties/fontEditor';
 import { renderBandPropertyGrid } from '../properties/bandPropertyGrid';
@@ -51,9 +51,7 @@ const BASIC_ONLY_HIDDEN_SECTIONS = new Set([
   'events', 'interaction', 'watermark', 'pageBorder', 'format', 'behavior', 'chartTitle', 'chartTheme',
 ]);
 
-const STANDARD_HIDDEN_SECTIONS = new Set([
-  'interaction',
-]);
+const STANDARD_HIDDEN_SECTIONS = new Set<string>([]);
 
 const COMPONENT_TYPE_LABELS: Record<string, [string, string]> = {
   text: ['文本框', 'Text'],
@@ -179,21 +177,41 @@ export function createDesignerPropertyPanel(
   searchInput.dataset.testid = 'property-search-input';
   searchHost.appendChild(searchInput);
 
+  const azHomeMap = new WeakMap<HTMLElement, { parent: Node; nextSibling: Node | null }>();
+
+  const restoreAzNodes = () => {
+    const prevAz = bodyEl.querySelector('.rd-property-az-list');
+    if (!prevAz) return;
+    Array.from(prevAz.querySelectorAll<HTMLElement>('.rd-ui-form-item, .rd-ui-form-item-vertical')).forEach(node => {
+      const home = azHomeMap.get(node);
+      if (home && home.parent.isConnected) {
+        if (home.nextSibling && home.nextSibling.parentNode === home.parent) {
+          home.parent.insertBefore(node, home.nextSibling);
+        } else {
+          home.parent.appendChild(node);
+        }
+      }
+      azHomeMap.delete(node);
+    });
+    prevAz.remove();
+  };
+
   const applyPropertyGridFilterAndMode = () => {
     const st = ctx.store.getState();
     const query = (st.propertyGridSearch ?? '').trim().toLowerCase();
     const level = st.propertyGridLevel ?? 'standard';
     const mode = st.propertyGridMode ?? 'categorized';
 
-    // Remove previous alphabetical container if any
-    bodyEl.querySelector('.rd-property-az-list')?.remove();
+    // Always restore moved nodes back to their collapse sections before rebuilding A-Z view
+    restoreAzNodes();
     const collapseList = bodyEl.querySelectorAll<HTMLElement>('.rd-ui-collapse');
+    const rowSelector = '.rd-ui-form-item, .rd-ui-form-item-vertical';
 
     if (mode === 'alphabetical') {
       const items: Array<{ label: string; node: HTMLElement }> = [];
       collapseList.forEach(collapse => {
         collapse.style.display = 'none';
-        collapse.querySelectorAll<HTMLElement>('.rd-ui-form-item').forEach(item => {
+        collapse.querySelectorAll<HTMLElement>(rowSelector).forEach(item => {
           const labelText = (item.querySelector('.rd-ui-form-label')?.textContent ?? '').trim();
           if (query && !labelText.toLowerCase().includes(query)) return;
           items.push({ label: labelText, node: item });
@@ -202,6 +220,9 @@ export function createDesignerPropertyPanel(
       items.sort((a, b) => a.label.localeCompare(b.label, ctx.getLocale()));
       const azBox = h('div', { className: 'rd-property-az-list rd-ui-form', attrs: { 'data-testid': 'property-az-list' } });
       for (const entry of items) {
+        if (entry.node.parentNode) {
+          azHomeMap.set(entry.node, { parent: entry.node.parentNode, nextSibling: entry.node.nextSibling });
+        }
         entry.node.style.display = '';
         azBox.appendChild(entry.node);
       }
@@ -227,11 +248,11 @@ export function createDesignerPropertyPanel(
         }
         if (!query) {
           section.style.display = '';
-          section.querySelectorAll<HTMLElement>('.rd-ui-form-item').forEach(row => { row.style.display = ''; });
+          section.querySelectorAll<HTMLElement>(rowSelector).forEach(row => { row.style.display = ''; });
           return;
         }
         const headerText = (section.querySelector('.rd-ui-collapse-header')?.textContent ?? '').toLowerCase();
-        const rows = Array.from(section.querySelectorAll<HTMLElement>('.rd-ui-form-item'));
+        const rows = Array.from(section.querySelectorAll<HTMLElement>(rowSelector));
         let anyVisible = headerText.includes(query);
         if (rows.length > 0) {
           for (const row of rows) {
@@ -242,6 +263,12 @@ export function createDesignerPropertyPanel(
           }
         }
         section.style.display = anyVisible ? '' : 'none';
+        if (anyVisible) {
+          const body = section.querySelector<HTMLElement>('.rd-ui-collapse-body');
+          if (body && body.style.display === 'none') {
+            section.querySelector<HTMLButtonElement>('.rd-ui-collapse-header')?.click();
+          }
+        }
       });
     });
   };
@@ -273,13 +300,25 @@ export function createDesignerPropertyPanel(
       });
     }
 
-    const currentObjValue = st.selectedComponentIds.length === 1
-      ? `comp:${st.selectedComponentIds[0]}`
-      : st.selectedBandId
-        ? `band:${st.selectedBandId}`
-        : page
-          ? `page:${page.id}`
-          : undefined;
+    const isMulti = st.selectedComponentIds.length > 1;
+    if (isMulti) {
+      objOptions.unshift({
+        value: 'multi',
+        label: isEn
+          ? `Multiple · ${st.selectedComponentIds.length} components`
+          : `多选 · 已选中 ${st.selectedComponentIds.length} 个组件`,
+      });
+    }
+
+    const currentObjValue = isMulti
+      ? 'multi'
+      : st.selectedComponentIds.length === 1
+        ? `comp:${st.selectedComponentIds[0]}`
+        : st.selectedBandId
+          ? `band:${st.selectedBandId}`
+          : page
+            ? `page:${page.id}`
+            : undefined;
 
     objectSelectorHost.textContent = '';
     const selector = createSelect<string>({
@@ -370,22 +409,23 @@ export function createDesignerPropertyPanel(
     cellForm.appendChild(scopeSwitchRow);
     cellForm.appendChild(createFormItem(t('tableCell.range'), createInput({ ariaLabel: t('tableCell.range'), value: selectionText, disabled: true })));
 
-    const textGroup = h('div', { className: 'rd-ui-input-group' });
-    textGroup.appendChild(createInput({ ariaLabel: t('tableCell.text'), value: cell?.text ?? '', onChange: text => updateCell({ text }) }));
-    textGroup.appendChild(
-      createButton({
-        ariaLabel: t('bandProperties.openExpressionEditorFor', { field: t('tableCell.text') }),
-        icon: 'edit',
-        onClick: () => openExpressionEditorDialog({
+    const ownerBand = page?.bands.find(b => b.id === sel.bandId);
+    const ownerDsId = ownerBand?.dataBand?.dataSourceId ?? ownerBand?.dataSource;
+    cellForm.appendChild(
+      createFormItem(
+        t('tableCell.text'),
+        createExpressionFieldControl({
           ctx,
+          ariaLabel: t('tableCell.text'),
           title: t('tableCell.text'),
           value: cell?.text ?? '',
+          mode: 'template',
+          preferredDataSourceId: ownerDsId,
           expressionExtensions: options.expressionExtensions,
-          onConfirm: text => updateCell({ text }),
+          onChange: text => updateCell({ text }),
         }),
-      }),
+      ),
     );
-    cellForm.appendChild(createFormItem(t('tableCell.text'), textGroup));
 
     cellForm.appendChild(
       createFormItem(
@@ -731,7 +771,18 @@ export function createDesignerPropertyPanel(
 
     const wmForm = h('div', { className: 'rd-ui-form' });
     wmForm.appendChild(createFormItem(t('pageSettings.watermarkEnabled'), createSwitch({ ariaLabel: t('pageSettings.watermarkEnabled'), checked: watermark.enabled, onChange: enabled => updatePage({ watermark: { ...watermark, enabled } }) })));
-    wmForm.appendChild(createFormItem(t('pageSettings.watermarkText'), createInput({ ariaLabel: t('pageSettings.watermarkText'), value: watermark.text, onChange: text => updatePage({ watermark: { ...watermark, text } }) })));
+    wmForm.appendChild(createFormItem(
+      t('pageSettings.watermarkText'),
+      createExpressionFieldControl({
+        ctx,
+        ariaLabel: t('pageSettings.watermarkText'),
+        title: t('pageSettings.watermarkText'),
+        value: watermark.text,
+        mode: 'template',
+        expressionExtensions: options.expressionExtensions,
+        onChange: text => updatePage({ watermark: { ...watermark, text } }),
+      }),
+    ));
     wmForm.appendChild(
       createFormItem(
         t('styleLibrary.fontFamily'),

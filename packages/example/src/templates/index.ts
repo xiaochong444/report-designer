@@ -1,4 +1,5 @@
-import type { ReportTemplate } from '@report-designer/core';
+import type { DataFieldDescriptions, ReportTemplate } from '@report-designer/core';
+import { sampleDataDescriptions } from './data-descriptions';
 import { businessDashboardTemplate } from './business-dashboard';
 import { clothingOrderDynamicSizeData, clothingOrderDynamicSizeTemplate } from './clothing-order-dynamic-size';
 import { clothingOrderGroupedSizeData, clothingOrderGroupedSizeTemplate } from './clothing-order-grouped-size';
@@ -50,6 +51,7 @@ type SampleReport = {
   label: string;
   template: ReportTemplate;
   data: unknown;
+  dataDescriptions?: DataFieldDescriptions;
 };
 
 export const sampleGroups = [
@@ -97,7 +99,10 @@ const sampleReportMap: Record<string, SampleReport> = {
 };
 
 export const sampleReports = sampleGroups.flatMap(group => (
-  group.samples.map(key => sampleReportMap[key])
+  group.samples.map(key => ({
+    ...sampleReportMap[key],
+    dataDescriptions: sampleDataDescriptions[key],
+  }))
 ));
 
 export const sampleSelectOptions = sampleGroups.map(group => ({

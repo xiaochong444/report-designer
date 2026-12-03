@@ -56,8 +56,23 @@ function isFormatApplicable(format: ConditionalFormat, component: ReportComponen
   return !component.conditionalFormat && (!format.applyTo || format.applyTo.length === 0);
 }
 
+function resolveRuleField(value: unknown, ctx: EvalContext) {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  // Allow bare field names like "amount" or "items.amount" without braces
+  if (/^[A-Za-z_][A-Za-z0-9_.]*$/.test(trimmed)) {
+    try {
+      return evalExpression(`{${trimmed}}`, ctx.resolveField.bind(ctx), ctx.rowIndex, ctx.variables, ctx.reportRuntime, ctx.functions);
+    } catch {
+      // Fall through to standard evaluation
+    }
+  }
+  return resolveRuleValue(trimmed, ctx);
+}
+
 function evaluateValueCondition(rule: ConditionRule, ctx: EvalContext) {
-  const left = resolveRuleValue(rule.field ?? rule.expression, ctx);
+  const left = resolveRuleField(rule.field ?? rule.expression, ctx);
   const rightRaw = rule.dataType === 'expression' ? resolveRuleValue(rule.value, ctx) : rule.value;
   const rightToRaw = rule.dataType === 'expression' ? resolveRuleValue(rule.valueTo, ctx) : rule.valueTo;
   const right = coerceByType(rightRaw, rule.dataType);
@@ -192,28 +207,49 @@ function cloneStyle<TStyle extends ConditionalRenderedStyle>(style: TStyle): TSt
 export function evaluateConditionalText(
   component: ReportComponent,
   ctx: EvalContext,
+  templateFormats?: ConditionalFormat[],
 ): string | undefined {
-  const rules = component.conditions ?? [];
+  const rules: ConditionRule[] = [
+    ...(component.conditions ?? []),
+    ...(templateFormats ?? [])
+      .filter(format => isFormatApplicable(format, component))
+      .flatMap(format => format.rules ?? []),
+  ];
   let result: string | undefined;
 
   for (const rule of rules) {
     if (rule.enabled === false) continue;
 
-    const textExpr = rule.overrides?.textExpression;
-    if (!textExpr || textExpr === '') continue;
+    const rawTextExpr = rule.overrides?.textExpression ?? rule.overrides?.text;
+    if (typeof rawTextExpr !== 'string' || rawTextExpr === '') continue;
 
     if (!evaluateConditionRule(rule, ctx)) continue;
 
     try {
-      const value = evalExpression(
-        textExpr,
-        ctx.resolveField,
-        ctx.rowIndex,
-        ctx.variables,
-        ctx.reportRuntime,
-        ctx.functions,
-      );
-      result = value != null ? String(value) : undefined;
+      const trimmed = rawTextExpr.trim();
+      const looksLikeExpr = trimmed.startsWith('{') || trimmed.startsWith('"') || trimmed.startsWith("'") || /^[A-Z_][A-Z0-9_]*\s*\(/i.test(trimmed);
+      if (looksLikeExpr) {
+        const value = evalExpression(
+          rawTextExpr,
+          ctx.resolveField.bind(ctx),
+          ctx.rowIndex,
+          ctx.variables,
+          ctx.reportRuntime,
+          ctx.functions,
+        );
+        result = value != null ? String(value) : undefined;
+      } else if (rawTextExpr.includes('{')) {
+        result = rawTextExpr.replace(/\{([^{}]+)\}/g, (match, body) => {
+          try {
+            const v = evalExpression(`{${body}}`, ctx.resolveField.bind(ctx), ctx.rowIndex, ctx.variables, ctx.reportRuntime, ctx.functions);
+            return v == null ? '' : String(v);
+          } catch {
+            return match;
+          }
+        });
+      } else {
+        result = rawTextExpr;
+      }
     } catch {
       // Expression evaluation failed — skip this rule, don't break rendering
     }

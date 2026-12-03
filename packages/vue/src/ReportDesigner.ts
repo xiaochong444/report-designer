@@ -8,7 +8,7 @@ import {
   watch,
   type PropType,
 } from 'vue';
-import type { RenderReportOptions, ReportTemplate } from '@report-designer/core';
+import type { DataFieldDescriptions, RenderReportOptions, ReportTemplate } from '@report-designer/core';
 import {
   createDesigner,
   type DesignerEventNavigationTarget,
@@ -28,6 +28,10 @@ export const ReportDesigner = defineComponent({
     },
     data: {
       type: null as unknown as PropType<unknown>,
+      default: undefined,
+    },
+    dataDescriptions: {
+      type: Object as PropType<DataFieldDescriptions>,
       default: undefined,
     },
     subreports: {
@@ -107,6 +111,7 @@ export const ReportDesigner = defineComponent({
       instance = createDesigner(container, {
         template: props.template,
         data: props.data,
+        dataDescriptions: props.dataDescriptions,
         subreports: props.subreports,
         showClose: props.showClose,
         enableCharts: props.enableCharts,
@@ -131,6 +136,7 @@ export const ReportDesigner = defineComponent({
       () => [
         props.template,
         props.data,
+        props.dataDescriptions,
         props.subreports,
         props.showClose,
         props.enableCharts,
@@ -148,6 +154,7 @@ export const ReportDesigner = defineComponent({
         instance.update({
           template: props.template === current ? undefined : props.template,
           data: props.data,
+          dataDescriptions: props.dataDescriptions,
           subreports: props.subreports,
           showClose: props.showClose,
           enableCharts: props.enableCharts,
@@ -173,6 +180,7 @@ export const ReportDesigner = defineComponent({
       setTemplate: (template: ReportTemplate) => instance?.setTemplate(template),
       getTemplate: () => instance?.getTemplate() ?? null,
       setData: (data: unknown) => instance?.setData(data),
+      setDataDescriptions: (descriptions: DataFieldDescriptions | undefined) => instance?.setDataDescriptions(descriptions),
       setLocale: (locale: DesignerLocale) => instance?.setLocale(locale),
       setMode: (mode: 'design' | 'preview') => instance?.setMode(mode),
       navigateToEvent: (target: DesignerEventNavigationTarget) => instance?.navigateToEvent(target),

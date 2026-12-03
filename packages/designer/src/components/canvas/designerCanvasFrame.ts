@@ -1,5 +1,5 @@
 import { createViewer, type ViewerInstance } from '@report-designer/viewer';
-import type { RenderReportOptions, ReportTemplate } from '@report-designer/core';
+import type { EventLogEntry, RenderReportOptions, ReportTemplate } from '@report-designer/core';
 import { resolveExpressionCatalog, type ExpressionCatalogExtensions } from '../../expression/expression-catalog';
 import { openFloatingMenu } from '../../ui/controls';
 import { DisposableStore, h, type DesignerContext } from '../../ui/dom';
@@ -11,10 +11,13 @@ export interface DesignerCanvasFrameOptions {
   expressionExtensions?: ExpressionCatalogExtensions;
   expressionVariables?: RenderReportOptions['expressionVariables'];
   expressionFunctions?: RenderReportOptions['expressionFunctions'];
+  onSave?: (template: ReportTemplate) => void | Promise<void>;
+  onEventLogSelect?: (entry: EventLogEntry) => void;
 }
 
 export interface DesignerCanvasFrameInstance {
   readonly element: HTMLElement;
+  scrollToComponent: (componentId: string) => void;
   update: (options: DesignerCanvasFrameOptions) => void;
   destroy: () => void;
 }
@@ -30,6 +33,7 @@ export function createDesignerCanvasFrame(
   let viewerInstance: ViewerInstance | null = null;
   let pageTabsEl: HTMLDivElement | null = null;
   let renamingPageId: string | null = null;
+  let savedCanvasScroll = { left: 0, top: 0 };
 
   const main = h('main', {
     className: 'rd-canvas-frame',
@@ -42,6 +46,12 @@ export function createDesignerCanvasFrame(
   });
 
   const cleanupView = () => {
+    if (canvasInstance) {
+      savedCanvasScroll = {
+        left: canvasInstance.element.scrollLeft,
+        top: canvasInstance.element.scrollTop,
+      };
+    }
     canvasInstance?.destroy();
     canvasInstance = null;
     viewerInstance?.destroy();
@@ -50,8 +60,17 @@ export function createDesignerCanvasFrame(
     main.textContent = '';
   };
 
+  // Global F5 shortcut to toggle back from Preview to Design
+  disposables.on(window, 'keydown', (e: KeyboardEvent) => {
+    if (e.key === 'F5' && activeMode === 'preview') {
+      e.preventDefault();
+      ctx.store.getState().setMode('design');
+    }
+  });
+
   const renderPageTabs = () => {
     if (!pageTabsEl) return;
+    if (renamingPageId && pageTabsEl.querySelector('.rd-page-tab-input')) return;
     const isEn = ctx.getLocale() === 'en-US';
     const st = ctx.store.getState();
     pageTabsEl.textContent = '';
@@ -144,6 +163,24 @@ export function createDesignerCanvasFrame(
     );
   };
 
+  const handleViewerEventLogSelect = (entry: EventLogEntry) => {
+    if (options.onEventLogSelect) {
+      options.onEventLogSelect(entry);
+      return;
+    }
+    const st = ctx.store.getState();
+    st.setMode('design');
+    if (entry.ownerType && entry.ownerId && entry.eventName) {
+      st.openEventEditorTarget({
+        ownerType: entry.ownerType,
+        ownerId: entry.ownerId,
+        eventName: entry.eventName,
+        line: entry.line,
+        column: entry.column,
+      });
+    }
+  };
+
   const sync = () => {
     const st = ctx.store.getState();
     const mode = st.mode;
@@ -162,6 +199,7 @@ export function createDesignerCanvasFrame(
           subreports: options.subreports,
           expressionVariables: options.expressionVariables,
           expressionFunctions: getRuntimeFunctions(),
+          onEventLogSelect: handleViewerEventLogSelect,
         });
       } else {
         main.className = 'rd-canvas-frame';
@@ -169,8 +207,14 @@ export function createDesignerCanvasFrame(
         pageTabsEl = h('div', { className: 'rd-page-tabs', attrs: { 'data-testid': 'designer-page-tabs' } });
         main.appendChild(workspace);
         main.appendChild(pageTabsEl);
-        canvasInstance = createCanvasView(ctx, { enableCharts: options.enableCharts });
+        canvasInstance = createCanvasView(ctx, {
+          enableCharts: options.enableCharts,
+          expressionExtensions: options.expressionExtensions,
+          onSave: options.onSave,
+        });
         workspace.appendChild(canvasInstance.element);
+        canvasInstance.element.scrollLeft = savedCanvasScroll.left;
+        canvasInstance.element.scrollTop = savedCanvasScroll.top;
         renderPageTabs();
       }
       return;
@@ -184,6 +228,7 @@ export function createDesignerCanvasFrame(
         subreports: options.subreports,
         expressionVariables: options.expressionVariables,
         expressionFunctions: getRuntimeFunctions(),
+        onEventLogSelect: handleViewerEventLogSelect,
       });
     } else if (mode === 'design') {
       renderPageTabs();
@@ -196,9 +241,16 @@ export function createDesignerCanvasFrame(
 
   return {
     element: main,
+    scrollToComponent(componentId) {
+      canvasInstance?.scrollToComponent(componentId);
+    },
     update(next) {
       options = { ...options, ...next };
-      canvasInstance?.update({ enableCharts: options.enableCharts });
+      canvasInstance?.update({
+        enableCharts: options.enableCharts,
+        expressionExtensions: options.expressionExtensions,
+        onSave: options.onSave,
+      });
       sync();
     },
     destroy() {

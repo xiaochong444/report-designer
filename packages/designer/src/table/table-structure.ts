@@ -8,6 +8,7 @@ import {
   resolveTableRowHeights as coreResolveTableRowHeights,
   setTableCellText as coreSetTableCellText,
   setTableCellWidth as coreSetTableCellWidth,
+  setTableColumnWidth as coreSetTableColumnWidth,
 } from '@report-designer/core';
 import type { BorderConfig, Padding, TableCell, TableComponent, TableRow, TableRowHeightCell, TableStyle } from '@report-designer/core';
 
@@ -149,6 +150,7 @@ export const insertTableRow = coreInsertTableRow;
 export const mergeTableCellRange = coreMergeTableCellRange;
 export const setTableCellText = coreSetTableCellText;
 export const setTableCellWidth = coreSetTableCellWidth;
+export const setTableColumnWidth = coreSetTableColumnWidth;
 export const equalizeTableColumns = coreEqualizeTableColumns;
 export const resolveTableRowCellWidths = coreResolveTableRowCellWidths;
 
@@ -195,18 +197,58 @@ export function deleteTableColumn(table: TableComponent, columnIndex?: number): 
   const columnCount = normalized.rows![0]?.cells.length ?? MIN_TABLE_COLUMNS;
   if (columnCount <= MIN_TABLE_COLUMNS) return normalized;
   const index = Math.min(Math.max(columnIndex ?? columnCount - 1, 0), columnCount - 1);
-  const rows = normalized.rows!.map(row => ({
-    ...row,
-    cells: row.cells.filter((_, cellIndex) => cellIndex !== index),
-  }));
-  return normalizeTable({ ...normalized, rows, columnCount: columnCount - 1 });
+  const nextColCount = columnCount - 1;
+  const rows = normalized.rows!.map(row => {
+    const adjusted = row.cells.map((cell, cellIndex) => {
+      const span = cell.colSpan ?? 1;
+      if (span > 1 && cellIndex < index && cellIndex + span > index) {
+        return { ...cell, colSpan: Math.max(1, span - 1) };
+      }
+      return cell;
+    });
+    const filtered = adjusted.filter((_, cellIndex) => cellIndex !== index);
+    return {
+      ...row,
+      cells: filtered.map((cell, ci) => (
+        (cell.colSpan ?? 1) > nextColCount - ci
+          ? { ...cell, colSpan: Math.max(1, nextColCount - ci) }
+          : cell
+      )),
+    };
+  });
+  return normalizeTable({ ...normalized, rows, columnCount: nextColCount });
 }
 
 export function deleteTableRow(table: TableComponent, rowIndex?: number): TableComponent {
   const normalized = normalizeTable(table);
   if (normalized.rows!.length <= MIN_TABLE_ROWS) return normalized;
   const index = Math.min(Math.max(rowIndex ?? normalized.rows!.length - 1, 0), normalized.rows!.length - 1);
-  return normalizeTable({ ...normalized, rows: normalized.rows!.filter((_, nextIndex) => nextIndex !== index) });
+  const nextRowCount = normalized.rows!.length - 1;
+  const adjusted = normalized.rows!.map((row, rIdx) => {
+    if (rIdx >= index) return row;
+    return {
+      ...row,
+      cells: row.cells.map(cell => {
+        const span = cell.rowSpan ?? 1;
+        if (span > 1 && rIdx + span > index) {
+          return { ...cell, rowSpan: Math.max(1, span - 1) };
+        }
+        return cell;
+      }),
+    };
+  });
+  const rows = adjusted
+    .filter((_, nextIndex) => nextIndex !== index)
+    .map((row, rIdx) => ({
+      ...row,
+      cells: row.cells.map(cell => (
+        (cell.rowSpan ?? 1) > nextRowCount - rIdx
+          ? { ...cell, rowSpan: Math.max(1, nextRowCount - rIdx) }
+          : cell
+      )),
+    }));
+  const rowsHeight = roundMm(rows.reduce((sum, r) => sum + (r.height ?? DEFAULT_ROW_HEIGHT), 0));
+  return normalizeTable({ ...normalized, rows, rowCount: rows.length, height: rowsHeight });
 }
 
 export function updateTableRow(table: TableComponent, row: number, updates: TableRowUpdate): TableComponent {
@@ -221,7 +263,12 @@ export function updateTableRow(table: TableComponent, row: number, updates: Tabl
         : normalizePositiveMm(updates.height, nextRow.height ?? DEFAULT_ROW_HEIGHT),
     };
   });
-  return normalizeTable({ ...normalized, rows });
+  const rowsHeight = roundMm(rows.reduce((sum, r) => sum + (r.height ?? DEFAULT_ROW_HEIGHT), 0));
+  return normalizeTable({
+    ...normalized,
+    rows,
+    ...(updates.height !== undefined ? { height: rowsHeight } : {}),
+  });
 }
 
 export function mergeTableCellRight(table: TableComponent, row: number, column: number): TableComponent {

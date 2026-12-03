@@ -26,6 +26,7 @@ import {
   type ModalController,
 } from '../../ui/controls';
 import { createFontEditor } from '../properties/fontEditor';
+import { createExpressionFieldControl } from '../expression/expressionFieldControl';
 
 export function openPageSetupDialog(ctx: DesignerContext, onClose?: () => void): ModalController {
   const t = ctx.t;
@@ -112,7 +113,6 @@ export function openPageSetupDialog(ctx: DesignerContext, onClose?: () => void):
           onChange: next => {
             if (!next) return;
             reportUnit = next;
-            ctx.store.getState().setReportUnit(next);
             renderForm();
           },
         }),
@@ -193,7 +193,7 @@ export function openPageSetupDialog(ctx: DesignerContext, onClose?: () => void):
     }
 
     // Watermark section
-    const wmSection = h('section', { className: 'rd-ui-form', style: { borderTop: '1px solid #e5e7eb', paddingTop: 10, marginTop: 8 } });
+    const wmSection = h('section', { className: 'rd-ui-form', style: { borderTop: '1px solid var(--rd-border, #e5e7eb)', paddingTop: 10, marginTop: 8 } });
     wmSection.appendChild(h('div', { text: t('pageSettings.watermark'), style: { fontWeight: 600, marginBottom: 4 } }));
     wmSection.appendChild(
       createFormItem(
@@ -208,9 +208,11 @@ export function openPageSetupDialog(ctx: DesignerContext, onClose?: () => void):
     wmSection.appendChild(
       createFormItem(
         t('pageSettings.watermarkText'),
-        createInput({
+        createExpressionFieldControl({
+          ctx,
           ariaLabel: t('pageSettings.watermarkText'),
           value: watermark.text,
+          mode: 'template',
           onChange: text => { watermark = { ...watermark, text }; },
         }),
       ),
@@ -411,7 +413,11 @@ export function openPageSetupDialog(ctx: DesignerContext, onClose?: () => void):
     variant: 'primary',
     onClick: () => {
       if (page) {
-        ctx.store.getState().setPageSettings(page.id, {
+        const st = ctx.store.getState();
+        if (st.reportUnit !== reportUnit) {
+          st.setReportUnit(reportUnit);
+        }
+        st.setPageSettings(page.id, {
           orientation,
           width,
           height,

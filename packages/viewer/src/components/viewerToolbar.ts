@@ -58,6 +58,10 @@ export function createViewerToolbar(initialOptions: ViewerToolbarOptions): Viewe
     const menu = doc.createElement('div');
     menu.className = 'rd-viewer-select-popover';
     menu.setAttribute('role', 'listbox');
+    const themeHost = anchor.closest('[data-theme]') as HTMLElement | null;
+    if (themeHost?.dataset.theme) {
+      menu.dataset.theme = themeHost.dataset.theme;
+    }
     for (const entry of items) {
       const item = doc.createElement('button');
       item.type = 'button';
