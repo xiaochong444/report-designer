@@ -25,8 +25,9 @@ Run this checklist before returning template JSON.
 - `data` bands have `dataBand.dataSourceId` pointing to a real array path from the JSON.
 - `groupHeader` bands have `group.conditionExpression`.
 - `hierarchicalData` bands have a valid array path and `hierarchical.childrenField`.
-- `twoPass: true` is set if early bands reference final totals or total page count.
-- `dataSources` is `[]` unless persisting custom field labels or `calculatedColumns`.
+- `twoPass: true` is set if early bands reference final totals or total page count (`{TotalPageCount}` / `TOTALPAGES()`).
+- When the user provided Chinese field names or explanations, a single `root` entry in `dataSources` persists `label`, `description`, `groupDescriptions` (for nested objects/arrays), and `fields` (`name`, `type`, `label`, `description`) — or a companion `dataDescriptions` snippet is provided if the user explicitly requested `dataSources: []`.
+- If `dataSources` is non-empty, every `data` / `hierarchicalData` band's `dataBand.dataSourceId` exists as a `<path>.` prefix in declared fields (or as an explicit data source id).
 - `styles`, `conditionalFormats`, and `parameters` arrays exist.
 
 ## Component Validity

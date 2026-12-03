@@ -26,7 +26,32 @@ Core rules:
 
 - `version` is always `"2.0"`.
 - `pages` must contain at least one page.
-- `dataSources` should usually be `[]`; runtime data source inference creates `root` and array rowsets automatically. Populate `dataSources` only when persisting custom field `label`s or `calculatedColumns`.
+- `dataSources`: runtime inference creates `root` and array rowsets automatically, **and preserves** `label`, `description`, `groupDescriptions`, `fields[].label`, `fields[].description`, and `calculatedColumns` declared on the `root` data source. Whenever the user supplies Chinese field names or explanations, populate a single `root` `DataSource` so the Designer displays Chinese names/descriptions out of the box:
+
+```json
+"dataSources": [
+  {
+    "id": "root",
+    "name": "root",
+    "label": "采购入库单",
+    "description": "采购入库主单据与明细行数据",
+    "type": "json",
+    "path": "root",
+    "groupDescriptions": {
+      "supplier": { "label": "供应商信息", "description": "供货商基础资料" },
+      "items": { "label": "入库明细", "description": "本次入库的商品行列表" }
+    },
+    "fields": [
+      { "name": "receiptNo", "type": "string", "label": "入库单号", "description": "采购入库唯一单号" },
+      { "name": "supplier.name", "type": "string", "label": "供应商名称" },
+      { "name": "items.productName", "type": "string", "label": "商品名称", "description": "SKU 对应品名" },
+      { "name": "items.amount", "type": "number", "label": "行金额", "description": "含税小计金额（元）" }
+    ]
+  }
+]
+```
+
+- Note: host applications can also pass `dataDescriptions` (`DataFieldDescriptions`) directly to `createDesigner` / `<ReportDesigner />` or call `applyDataFieldDescriptions(dataSources, descriptions)` from `@report-designer/core`.
 - If `dataSources` is non-empty, `validateTemplate` requires `data` and `hierarchicalData` bands to reference a valid `dataBand.dataSourceId` (an explicit source id or a `<path>.` prefix present in declared fields).
 - Optional root collections:
   - `parameters`: user-promptable runtime parameters (`id`, `name`, `label`, `type`, `defaultValue`, `requestFromUser`, `options`).

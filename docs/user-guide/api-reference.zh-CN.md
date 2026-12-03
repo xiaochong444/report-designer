@@ -14,9 +14,9 @@
 | --- | --- | --- |
 | `ReportTemplate`、`Page`、`Band`、`BandType` | `interface / type` | 根模板（`version: '2.0'`，`twoPass`）、页面（`unlimitedHeight`）、带区（含 `child`、`emptyData`）。 |
 | `ReportComponent`、`TextComponent`、`TableComponent`、`CrossTabComponent`、`ChartComponent`、`SparklineComponent`、`GaugeComponent`、`ImageComponent`、`BarcodeComponent`、`QRCodeComponent`、`CheckboxComponent`、`RichtextComponent`、`SubreportComponent`、`PanelComponent`、`LineComponent`、`ShapeComponent`、`PageNumberComponent`、`DateTimeComponent` | `interface` | 全部组件模型接口，包含交互配置 `ComponentInteractionConfig`。 |
-| `DataSource`、`DataField`、`CalculatedColumn`、`DataRelation`、`ReportVariable`、`ReportParameter`、`ReportStyle`、`ConditionalFormat`、`ConditionRule`、`ReportFont`、`TextFormatConfig`、`BorderConfig`、`FontConfig` | `interface` | 数据字典、计算列、主从关系、变量、参数、样式、条件格式与排版配置。 |
+| `DataSource`、`DataField`、`DataGroupMeta`、`DataFieldDescriptions`、`DataFieldDescriptionEntry`、`CalculatedColumn`、`DataRelation`、`ReportVariable`、`ReportParameter`、`ReportStyle`、`ConditionalFormat`、`ConditionRule`、`ReportFont`、`TextFormatConfig`、`BorderConfig`、`FontConfig` | `interface / type` | 数据字典（含 `label`、`description`、`groupDescriptions`）、计算列、主从关系、变量、参数、样式、条件格式与排版配置。 |
 | `createDefaultTemplate`、`normalizeTemplate`、`validateTemplate` | `function` | 模板创建、默认值补全与结构校验。 |
-| `expandJsonDataBySources`、`mergeInferredDataSources`、`inferDataSourcesFromJson` | `function` | 自动 JSON 数据字典与数组行集推断。 |
+| `inferJsonDictionary`、`expandJsonDataBySources`、`mergeInferredDataSources`、`applyDataFieldDescriptions`、`extractDataFieldDescriptions` | `function` | 自动 JSON 数据字典与数组行集推断，以及字段/分组中文说明的批量应用与提取。 |
 
 ### 渲染、表达式、事件与命令引擎
 
@@ -73,13 +73,14 @@
 
 | 导出 | 类型 | 说明 |
 | --- | --- | --- |
-| `createDesigner`（别名 `mountDesigner`） | `function` | 挂载完整可视化设计器（`DesignerOptions` -> `DesignerInstance`）。 |
+| `createDesigner`（别名 `mountDesigner`） | `function` | 挂载完整可视化设计器（`DesignerOptions` 支持 `dataDescriptions` -> `DesignerInstance` 支持 `setDataDescriptions`）。 |
 | `createDesignerShell`、`createDesignerRibbon`、`createLeftPanel`、`createCanvasView`、`createDesignerPropertyPanel`、`createDesignerStatusBar` | `function` | 可组合纯 JS 外壳区域工厂。 |
 | `openReportWizardDialog`、`buildWizardReportTemplate` | `function` | 一键报表向导弹窗与模板生成函数。 |
+| `openDataSourceDescriptionsDialog`、`openDataFieldMetaDialog`、`openDataGroupMetaDialog` | `function` | 数据源与字段说明批量管理器（含 JSON 导入/导出）及单字段/分组说明编辑弹窗。 |
 | `openReportCheckerDialog`、`openPageSetupDialog`、`openJsonDataSourceDialog`、`openExpressionEditorDialog`、`openEventEditorDialog`、`openTextStyleLibraryDialog`、`openConditionalFormatManager` | `function` | 各类纯 JS 模态弹窗。 |
 | `createInlineExpressionEditor`、`createRichTextInlineEditor` | `function` | 内联表达式编辑器与按需懒加载 Tiptap 富文本编辑器。 |
-| `saveTemplate`、`saveTemplateAsJson`、`openTemplate` | `function` | 模板 JSON 导入/导出辅助函数。 |
-| `createDesignerStore`、`designerStore`、`useDesignerStore` | `function / store` | 零依赖轻量响应式状态库（默认每个设计器实例独立，支持 `liveDataPreview`、`userGuides`、`getHistoryTimeline`、`jumpToHistory`、`applyWizardTemplate`、`designerTheme`）。 |
+| `saveTemplate`、`saveTemplateAsJson`、`openTemplate`、`applyDataFieldDescriptions`、`extractDataFieldDescriptions` | `function` | 模板 JSON 导入/导出与字段说明批量应用/提取辅助函数。 |
+| `createDesignerStore`、`designerStore`、`useDesignerStore` | `function / store` | 零依赖轻量响应式状态库（默认每个设计器实例独立，支持 `liveDataPreview`、`userGuides`、`getHistoryTimeline`、`jumpToHistory`、`applyWizardTemplate`、`designerTheme`、`updateDataSourceMeta`、`updateDataGroupMeta`、`updateDataFieldMeta`、`batchUpdateDataSourceDescriptions`）。 |
 | `registerMonacoLoader`、`unregisterMonacoLoader`、`getMonacoLoader`、`hasMonacoLoader` | `function` | 可选 Monaco 代码编辑器插件注册表（供 `@report-designer/monaco` 使用）。 |
 | `createDesignerI18n`、`designerMessages`、`ensureDesignerStyles`、`resolveExpressionCatalog` | `function` | 国际化（`'zh-CN' \| 'en-US'`）、样式自动注入与表达式目录解析。 |
 

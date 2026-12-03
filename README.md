@@ -19,7 +19,7 @@ Report Designer is an embeddable, **framework-agnostic** report designer, previe
 - **Framework-agnostic pure JS/TS core, viewer, and designer**: zero React, Vue, Ant Design, or Zustand dependencies in `@report-designer/core`, `@report-designer/viewer`, and `@report-designer/designer`.
 - **Modular Optional Plugins & Lazy Loading**: VisActor Charts (`@report-designer/chart`), full industrial `bwip-js` Barcodes (`@report-designer/barcode`), and minimal JS-only Monaco (`@report-designer/monaco`) are standalone optional packages; `pdf-lib`, `@pdf-lib/fontkit`, and `@tiptap/*` load lazily on demand.
 - **Official React & Vue 3 wrappers**: thin, ergonomic packages (`@report-designer/react` and `@report-designer/vue`) with reactive prop syncing, `v-model:template`, hooks/composables, imperative refs/exposed methods, and zero UI library peer dependencies.
-- **Commercial Designer Experience**: live JSON data preview on the canvas, 60fps ruler cursor hairlines & drag-from-ruler guidelines, smooth table row/column drag-resize, undo/redo history timeline, one-click Report Wizard, Space+Drag panning, and Light / Office-Blue / Dark themes.
+- **Commercial Designer Experience**: live JSON data preview on the canvas, **human-readable Data Source & Field Descriptions (`dataDescriptions` + built-in bulk Field Descriptions Manager)**, unified **3-in-1 Expression Control** (`{` / `/` / `Ctrl+Space` autocomplete + `{x}` Field Picker + `fx` Editor with `∑` Aggregate Wizard), 60fps ruler cursor hairlines & drag-from-ruler guidelines, smooth table row/column drag-resize, undo/redo history timeline, one-click Report Wizard, `Space+Drag` panning, and Light / Office-Blue / Dark themes.
 - **Interactive Viewer & Styled Exports**: client-side table sorting, collapsible group bands, clickable drill-down/hyperlinks, styled `.xlsx` (colored borders, currency/percent formats, CJK column widths), auto-embedded CJK vector PDF fonts, Word (`.docx`), async HTML/SVG with chart snapshots, CSV, and Chrome silent printing.
 
 ## Use Cases
@@ -80,6 +80,12 @@ import { createViewer } from '@report-designer/viewer';
 const designer = createDesigner(document.getElementById('designer')!, {
   template,
   data,
+  dataDescriptions: {
+    root: { label: 'Purchase Receipt', description: 'Purchase receipt header and line items' },
+    receiptNo: 'Receipt No',
+    items: 'Line Items',
+    'items.productName': { label: 'Product Name', description: 'SKU display name' },
+  },
   locale: 'en-US',
   onTemplateChange: (next) => {
     viewer.setTemplate(next);
@@ -235,4 +241,4 @@ pnpm --filter @report-designer/example-vanilla dev
 
 ## Release Status
 
-Version `1.0.0` publishes all 8 modular packages (`core`, `viewer`, `designer`, `chart`, `barcode`, `monaco`, `react`, `vue`) to npm.
+Version `1.1.0` publishes all 8 modular packages (`core`, `viewer`, `designer`, `chart`, `barcode`, `monaco`, `react`, `vue`) to npm.

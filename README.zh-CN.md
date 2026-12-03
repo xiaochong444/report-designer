@@ -19,7 +19,7 @@ Report Designer 是一个**平台无关、框架无关**的纯 JS/TS 报表设�
 - **纯原生 JS/TS 底座**：`@report-designer/core`、`@report-designer/viewer`、`@report-designer/designer` 彻底去除 React、Ant Design、Zustand 依赖，可在任意前端技术栈或原生页面直接挂载。
 - **极致按需拆分与懒加载**：图表（`@report-designer/chart`）、全制式条码（`@report-designer/barcode`）、精简版 Monaco 代码编辑器（`@report-designer/monaco`）均独立成可选插件包；PDF 导出库（`pdf-lib`/`@pdf-lib/fontkit`）与富文本编辑器（`@tiptap/*`）按需动态懒加载。
 - **双框架官方封装**：`@report-designer/react`（React 18/19）与 `@report-designer/vue`（Vue 3）均为极薄封装层，支持响应式属性同步、Vue `v-model:template`、Hooks/Composables、命令式 Ref/Expose，且不依赖任何第三方 UI 组件库。
-- **商业级可视化设计体验**：支持画布实时数据预览、60fps 标尺光标跟踪与拖拉自定义参考线、表格行列边框顺滑拖拽、撤销/重做历史时间线、一键报表向导、`Space+拖拽` 平移画布、以及浅色 / Office 蓝 / 深色主题。
+- **商业级可视化设计体验**：支持画布实时数据预览、**数据源与字段中文说明**（支持 `dataDescriptions` 一键传入及设计器内可视化批量编辑与 JSON 导入导出）、**三合一表达式输入体验**（`{` / `/` / `Ctrl+Space` 即时补全 + `{x}` 字段选择器 + `fx` 编辑器与 `∑` 聚合向导）、60fps 标尺光标跟踪与拖拉自定义参考线、表格行列边框顺滑拖拽、撤销/重做历史时间线、一键报表向导、`Space+拖拽` 平移画布、以及浅色 / Office 蓝 / 深色主题。
 - **交互式预览与全格式导出**：支持客户端表格列排序、分组折叠展开、下钻/超链接交互、商业级带样式 Excel（彩色分边边框、货币/百分比数值格式、中文字宽与冻结窗格）、PDF 自动嵌入矢量中文字体、Word (`.docx`)、异步图表快照 HTML/SVG、CSV 与 Chrome 静默打印。
 
 ## 使用场景
@@ -80,6 +80,12 @@ import { createViewer } from '@report-designer/viewer';
 const designer = createDesigner(document.getElementById('designer')!, {
   template,
   data,
+  dataDescriptions: {
+    root: { label: '采购入库单', description: '采购入库主单据与明细行数据' },
+    receiptNo: '入库单号',
+    items: '入库明细',
+    'items.productName': { label: '商品名称', description: 'SKU 对应中文品名' },
+  },
   locale: 'zh-CN',
   onTemplateChange: (next) => {
     viewer.setTemplate(next);
@@ -235,4 +241,4 @@ pnpm --filter @report-designer/example-vanilla dev
 
 ## 发布状态
 
-`1.0.0` 正式版已覆盖全部 8 个模块化可发布包（`core`、`viewer`、`designer`、`chart`、`barcode`、`monaco`、`react`、`vue`）。
+`1.1.0` 正式版已覆盖全部 8 个模块化可发布包（`core`、`viewer`、`designer`、`chart`、`barcode`、`monaco`、`react`、`vue`）。

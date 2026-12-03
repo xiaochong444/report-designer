@@ -14,9 +14,9 @@ Pure TypeScript engine with zero UI or framework dependencies.
 | --- | --- | --- |
 | `ReportTemplate`, `Page`, `Band`, `BandType` | `interface / type` | Root template (`version: '2.0'`), pages (`unlimitedHeight`), bands (`STANDARD_BAND_TYPES` including `child`, `emptyData`). |
 | `ReportComponent`, `TextComponent`, `TableComponent`, `CrossTabComponent`, `ChartComponent`, `SparklineComponent`, `GaugeComponent`, `ImageComponent`, `BarcodeComponent`, `QRCodeComponent`, `CheckboxComponent`, `RichtextComponent`, `SubreportComponent`, `PanelComponent`, `LineComponent`, `ShapeComponent`, `PageNumberComponent`, `DateTimeComponent` | `interface` | Component definitions, including `interaction` (`ComponentInteractionConfig`). |
-| `DataSource`, `DataField`, `CalculatedColumn`, `DataRelation`, `ReportVariable`, `ReportParameter`, `ReportStyle`, `ConditionalFormat`, `ConditionRule`, `ReportFont`, `TextFormatConfig`, `BorderConfig`, `FontConfig` | `interface` | Dictionary, parameters, variables, relations, styles, conditional formats, and formatting types. |
+| `DataSource`, `DataField`, `DataGroupMeta`, `DataFieldDescriptions`, `DataFieldDescriptionEntry`, `CalculatedColumn`, `DataRelation`, `ReportVariable`, `ReportParameter`, `ReportStyle`, `ConditionalFormat`, `ConditionRule`, `ReportFont`, `TextFormatConfig`, `BorderConfig`, `FontConfig` | `interface / type` | Dictionary (including `label`, `description`, `groupDescriptions`), parameters, variables, relations, styles, conditional formats, and formatting types. |
 | `createDefaultTemplate`, `normalizeTemplate`, `validateTemplate` | `function` | Template creation, normalization, and validation. |
-| `expandJsonDataBySources`, `mergeInferredDataSources`, `inferDataSourcesFromJson` | `function` | Automatic JSON dictionary & rowset inference. |
+| `inferJsonDictionary`, `expandJsonDataBySources`, `mergeInferredDataSources`, `applyDataFieldDescriptions`, `extractDataFieldDescriptions` | `function` | Automatic JSON dictionary & rowset inference, plus applying/extracting human-readable field & group descriptions. |
 
 ### Rendering, Expressions, Events & Commands
 
@@ -73,13 +73,14 @@ Framework-agnostic pure JS/TS visual report designer.
 
 | Export | Kind | Description |
 | --- | --- | --- |
-| `createDesigner` (alias `mountDesigner`) | `function` | Mounts the complete visual Designer (`DesignerOptions` -> `DesignerInstance`). |
+| `createDesigner` (alias `mountDesigner`) | `function` | Mounts the complete visual Designer (`DesignerOptions` including `dataDescriptions` -> `DesignerInstance` with `setDataDescriptions`). |
 | `createDesignerShell`, `createDesignerRibbon`, `createLeftPanel`, `createCanvasView`, `createDesignerPropertyPanel`, `createDesignerStatusBar` | `function` | Composable pure JS designer shell region factories. |
 | `openReportWizardDialog`, `buildWizardReportTemplate` | `function` | One-Click Report Wizard dialog and programmatic generator. |
+| `openDataSourceDescriptionsDialog`, `openDataFieldMetaDialog`, `openDataGroupMetaDialog` | `function` | Bulk Field Descriptions Manager (with JSON import/export) and per-field/group label & description editors. |
 | `openReportCheckerDialog`, `openPageSetupDialog`, `openJsonDataSourceDialog`, `openExpressionEditorDialog`, `openEventEditorDialog`, `openTextStyleLibraryDialog`, `openConditionalFormatManager` | `function` | Pure JS modal dialogs. |
 | `createInlineExpressionEditor`, `createRichTextInlineEditor` | `function` | Inline expression and lazy Tiptap rich text editors. |
-| `saveTemplate`, `saveTemplateAsJson`, `openTemplate` | `function` | Template JSON import/export helpers. |
-| `createDesignerStore`, `designerStore`, `useDesignerStore` | `function / store` | Lightweight zero-dep reactive store (isolated per instance by default; supports `liveDataPreview`, `userGuides`, `getHistoryTimeline`, `jumpToHistory`, `applyWizardTemplate`, `designerTheme`). |
+| `saveTemplate`, `saveTemplateAsJson`, `openTemplate`, `applyDataFieldDescriptions`, `extractDataFieldDescriptions` | `function` | Template JSON import/export and data description utilities. |
+| `createDesignerStore`, `designerStore`, `useDesignerStore` | `function / store` | Lightweight zero-dep reactive store (isolated per instance by default; supports `liveDataPreview`, `userGuides`, `getHistoryTimeline`, `jumpToHistory`, `applyWizardTemplate`, `designerTheme`, `updateDataSourceMeta`, `updateDataGroupMeta`, `updateDataFieldMeta`, `batchUpdateDataSourceDescriptions`). |
 | `registerMonacoLoader`, `unregisterMonacoLoader`, `getMonacoLoader`, `hasMonacoLoader` | `function` | Optional Monaco code editor plugin registry (used by `@report-designer/monaco`). |
 | `createDesignerI18n`, `designerMessages`, `ensureDesignerStyles`, `resolveExpressionCatalog` | `function` | i18n (`'zh-CN' \| 'en-US'`), CSS auto-injection, and expression catalog utilities. |
 

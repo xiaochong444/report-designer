@@ -11,8 +11,11 @@ interface ReportTemplate {
   id: string;                        // Unique template identifier
   name: string;                      // Display name
   version: '2.0';                    // Template schema version
+  twoPass?: boolean;                 // Enable two-pass rendering for forward totals/page counts
   pages: Page[];                     // Pages in the report
-  dataSources: DataSource[];         // Data source definitions
+  dataSources: DataSource[];         // Data source definitions (including label, description, groupDescriptions, field labels/descriptions)
+  relations?: DataRelation[];        // Optional master-detail relations
+  variables?: ReportVariable[];      // Optional report variables
   styles: ReportStyle[];             // Text style library
   conditionalFormats: ConditionalFormat[]; // Conditional format rules
   parameters: ReportParameter[];     // Input parameters

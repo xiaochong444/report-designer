@@ -13,6 +13,24 @@ From the user JSON, identify:
 
 Ask the user to explain any unclear property name before generating JSON. For example, `S1` might mean size position 1, not literal size S.
 
+## Data Source & Field Descriptions
+
+Persist the user's Chinese display labels and business descriptions onto the single `root` `DataSource` (using `label`, `description`, `groupDescriptions` for nested object/array folders, and `fields[].label` / `fields[].description`), or provide an accompanying `dataDescriptions: DataFieldDescriptions` object for host apps calling `createDesigner` / `<ReportDesigner />`:
+
+```json
+{
+  "root": { "label": "销售订单", "description": "销售订单主表与明细行数据" },
+  "orderNo": "订单号",
+  "customer": { "label": "客户信息", "description": "客户资料" },
+  "customer.name": "客户名称",
+  "items": { "label": "订单明细", "description": "可循环商品行列表" },
+  "items.product.name": "商品名称",
+  "items.amount": { "label": "行金额", "description": "含税小计金额（元）" }
+}
+```
+
+Both `mergeInferredDataSources` and `normalizeTemplate` preserve `label`, `description`, and `groupDescriptions` across runtime data refreshes.
+
 ## Binding Syntax
 
 Use `{field.path}` inside component text and table cell text:
@@ -74,7 +92,7 @@ Only choose this when the JSON rows really have recursive children.
 ]
 ```
 
-Parameters with `requestFromUser: true` automatically render an interactive parameter bar in Viewer. Reference parameters as `{Region}` in expressions.
+Parameters with `requestFromUser: true` automatically render an interactive parameter bar in Viewer. Reference parameters as `{Parameters.Region}` (or `{Region}`) in expressions.
 
 - **Template Variables (`template.variables`)**:
 
@@ -88,7 +106,7 @@ Parameters with `requestFromUser: true` automatically render an interactive para
 
 ```json
 "calculatedColumns": [
-  { "id": "cc_total", "name": "lineTotal", "label": "行小计", "type": "number", "expression": "{qty} * {unitPrice}" }
+  { "id": "cc_total", "name": "lineTotal", "label": "行小计", "description": "数量乘以单价", "type": "number", "expression": "{qty} * {unitPrice}" }
 ]
 ```
 
@@ -117,9 +135,12 @@ Common expressions:
 - Sum: `FORMAT("N2", SUM({items.amount}))`
 - Amount in Chinese uppercase: `RMBUPPER(SUM({items.amount}))`
 - Row number: `ROWINDEX()`
-- Page number: `PAGE()` and `TOTALPAGES()`
+- Page number: `PAGE()`, `TOTALPAGES()`, or template tokens `{PageNumber}`, `{TotalPages}`, `{TotalPageCount}` (two-pass).
 - Conditional: `IF({status} == "已审核", "已审核", "")`
+- String concatenation: `{customer.name} + " - " + {orderNo}` or `CONCAT({customer.name}, " - ", {orderNo})`
 - Null fallback: `COALESCE({remark}, "")`
+
+Component properties that also evaluate expressions at render time include `visible`, `image.src`, `barcode.value`, `qrcode.value`, `checkbox.checked`, `checkbox.label`, `band.dataBand.filterExpression`, and `conditionRule.expression`.
 
 Use custom functions such as `MASKPHONE` or `DISCOUNT` only after confirming the host app provides them via `expressionFunctions`, or when you are generating for an example app that already registers those functions.
 

@@ -11,8 +11,11 @@ interface ReportTemplate {
   id: string;                        // 唯一模板标识符
   name: string;                      // 显示名称
   version: '2.0';                    // 模板模式版本
+  twoPass?: boolean;                 // 是否开启双遍渲染（支持前置引用总页数/合计）
   pages: Page[];                     // 报表中的页面
-  dataSources: DataSource[];         // 数据源定义
+  dataSources: DataSource[];         // 数据源定义（含数据源/分组/字段的中文名与说明）
+  relations?: DataRelation[];        // 可选主从数据关系
+  variables?: ReportVariable[];      // 可选报表变量
   styles: ReportStyle[];             // 文本样式库
   conditionalFormats: ConditionalFormat[]; // 条件格式规则
   parameters: ReportParameter[];     // 输入参数

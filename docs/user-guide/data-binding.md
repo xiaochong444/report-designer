@@ -37,9 +37,17 @@ A data band bound to an inferred array path such as `items` or `orders.items` ne
 The template stores the inferred dictionary as a single `root` source:
 
 ```ts
+interface DataGroupMeta {
+  label?: string;
+  description?: string;
+}
+
 interface DataSource {
   id: 'root';
   name: 'root';
+  label?: string;       // Human-readable display name (e.g. "Purchase Receipt")
+  description?: string; // Business description of the data source
+  groupDescriptions?: Record<string, DataGroupMeta>; // Labels & descriptions for nested groups/arrays (e.g. "customer", "items")
   type: 'json';
   path?: 'root';
   fields?: DataField[];
@@ -55,10 +63,40 @@ interface DataField {
   name: string; // e.g. "customer.name" or "items.amount"
   path?: string;
   type: 'null' | 'boolean' | 'number' | 'date' | 'string';
-  label?: string;
+  label?: string;       // Display label shown in Dictionary, Autocomplete, Expression Editor, and Wizard
+  description?: string; // Detailed business explanation shown in tooltips and Expression Editor
   nullable?: boolean;
 }
 ```
+
+## Data Source & Field Descriptions (Human-Readable Labels)
+
+To let business users see localized/Chinese names and explanations instead of raw JSON keys across the Dictionary tree, Canvas DataBand headers, `{` / `/` Autocomplete, `{x}` Field Picker, Expression Editor, and Report Wizard, pass `dataDescriptions` to `createDesigner` / `<ReportDesigner />` (or embed `label`, `description`, and `groupDescriptions` directly on `template.dataSources`):
+
+```ts
+import type { DataFieldDescriptions } from '@report-designer/core';
+
+const dataDescriptions: DataFieldDescriptions = {
+  root: { label: 'Purchase Receipt', description: 'Purchase receipt header and detail lines' },
+  orderNo: 'Order No',
+  customer: { label: 'Customer Info', description: 'Buyer contact profile' },
+  'customer.name': 'Customer Name',
+  items: { label: 'Order Items', description: 'Repeatable line item array' },
+  'items.product.name': 'Product Name',
+  'items.amount': { label: 'Line Amount', description: 'Tax-inclusive subtotal' },
+};
+
+// Vanilla JS
+createDesigner(designerEl, { template, data, dataDescriptions });
+// Or update dynamically at runtime:
+designer.setDataDescriptions(dataDescriptions);
+```
+
+You can also apply or extract descriptions programmatically with `applyDataFieldDescriptions(dataSources, descriptions, { overwrite })` and `extractDataFieldDescriptions(dataSources)` from `@report-designer/core`, or edit them visually inside the Designer via:
+
+- **Dictionary Toolbar → Field Descriptions (`Labels`)**: bulk-edit source/group/field display names & descriptions, filter unnamed fields, or batch import/export as JSON.
+- **Per-Node Edit**: hover `✎` or right-click any data source, nested group/array, or field in the Dictionary tree.
+- **JSON Data Dictionary Dialog → Tab 2 (`Field Labels & Descriptions`)**: edit display names and descriptions right alongside the sample JSON.
 
 ## Field Expressions
 
@@ -128,8 +166,9 @@ chartComponent.binding = {
 
 The designer's JSON data dictionary dialog is for inference, not manual multi-source modeling:
 
-1. Paste representative JSON.
-2. The dialog infers the `root` field tree.
-3. Confirm to store the inferred fields in the template and refresh design-time row sets.
+1. Paste or load representative JSON in Tab 1 (**JSON Data & Schema**).
+2. The dialog infers the `root` field tree and array row sets.
+3. Optionally switch to Tab 2 (**Field Labels & Descriptions**) to fill in or edit display labels and descriptions for the data source, nested groups/arrays, and fields (existing labels, descriptions, and calculated columns are preserved automatically).
+4. Confirm to store the inferred fields and descriptions in the template and refresh design-time row sets.
 
 Do not create separate data sources for nested arrays. Nested arrays are handled by their JSON path, for example `items` or `orders.items`.

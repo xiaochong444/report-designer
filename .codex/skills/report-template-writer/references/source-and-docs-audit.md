@@ -8,7 +8,7 @@ Report Designer is a **framework-agnostic pure JS/TS** monorepo with optional pl
 
 - `@report-designer/core`: pure TS template model, data dictionary, expression engine, pagination, layout, rendering, cross-tab, events, command engine.
 - `@report-designer/viewer`: pure JS/TS interactive previewer (`createViewer`), DOM renderer (sorting, collapsible groups, drill-down), built-in zero-dep Code 128B & QR SVG, lazy PDF export (`pdf-lib`/`fontkit`), styled Excel (`.xlsx`), Word (`.docx`), async HTML/SVG, CSV, Chrome silent print.
-- `@report-designer/designer`: pure JS/TS visual designer (`createDesigner`), native UI shell, live data preview, rulers/guides, Report Wizard, lazy Tiptap rich text, Light/Office-Blue/Dark themes.
+- `@report-designer/designer`: pure JS/TS visual designer (`createDesigner` with `dataDescriptions`), native UI shell, live data preview, Dictionary Field Descriptions Manager (`openDataSourceDescriptionsDialog`), unified 3-in-1 expression control (`{`/`/`/`Ctrl+Space` autocomplete + `{x}` field picker + `fx` editor with `∑` Aggregate Wizard), rulers/guides, Report Wizard, lazy Tiptap rich text, Light/Office-Blue/Dark themes.
 - `@report-designer/chart` (**optional**): VisActor VChart/VSeed rendering & snapshot plugin (`import '@report-designer/chart/register'`).
 - `@report-designer/barcode` (**optional**): full-symbology `bwip-js` plugin (`import '@report-designer/barcode/register'`).
 - `@report-designer/monaco` (**optional**): minimal JS-only Monaco code editor plugin (`import '@report-designer/monaco/register'`).
@@ -19,9 +19,11 @@ Report Designer is a **framework-agnostic pure JS/TS** monorepo with optional pl
 For every template:
 
 - `docs/user-guide/templates.zh-CN.md`: root template shape, page setup, serialization, validation.
-- `docs/user-guide/data-binding.zh-CN.md`: automatic `root` data source, array paths, parameters, variables, calculated columns, relations, data bands, table/chart/crosstab binding.
-- `docs/user-guide/expressions.zh-CN.md`: expression syntax and built-in functions.
-- `packages/core/src/template-model/types.ts`: authoritative TypeScript interfaces.
+- `docs/user-guide/data-binding.zh-CN.md`: automatic `root` data source, `dataDescriptions` / `groupDescriptions` / field `label` & `description`, array paths, parameters, variables, calculated columns, relations, data bands, table/chart/crosstab binding.
+- `docs/user-guide/expressions.zh-CN.md`: expression syntax, 3-in-1 expression editor, and built-in functions.
+- `packages/core/src/template-model/types.ts`: authoritative TypeScript interfaces (`DataSource`, `DataField`, `DataGroupMeta`, `DataFieldDescriptions`, components, bands).
+- `packages/core/src/data-dictionary/json-dictionary.ts`: `inferJsonDictionary`, `mergeInferredDataSources`, `applyDataFieldDescriptions`, `extractDataFieldDescriptions`.
+- `packages/example/src/templates/data-descriptions.ts`: canonical Chinese `DataFieldDescriptions` examples.
 - `packages/core/src/template-model/schema.ts`: validation behavior and strict printable-area rules.
 - `packages/core/src/template-model/normalize-template.ts`: defaults and normalization behavior.
 - `packages/core/src/template-model/template.ts`: default page, styles, fonts, band behavior, watermark, page border.

@@ -16,7 +16,7 @@ pnpm add @report-designer/core @report-designer/vue
 <script setup lang="ts">
 import { ref } from 'vue';
 import type { ReportTemplate } from '@report-designer/core';
-import { ReportDesigner, ReportViewer } from '@report-designer/vue';
+import { ReportDesigner, ReportViewer, type DataFieldDescriptions } from '@report-designer/vue';
 // Optional plugins:
 // import '@report-designer/chart/register';
 // import '@report-designer/barcode/register';
@@ -24,10 +24,16 @@ import { ReportDesigner, ReportViewer } from '@report-designer/vue';
 
 const props = defineProps<{ initialTemplate: ReportTemplate; data: unknown }>();
 const template = ref<ReportTemplate>(props.initialTemplate);
+const dataDescriptions: DataFieldDescriptions = {
+  root: '采购入库单',
+  receiptNo: '入库单号',
+  items: '入库明细',
+  'items.productName': { label: '商品名称', description: 'SKU 中文名称' },
+};
 </script>
 
 <template>
-  <ReportDesigner v-model:template="template" :data="data" locale="zh-CN" />
+  <ReportDesigner v-model:template="template" :data="data" :data-descriptions="dataDescriptions" locale="zh-CN" />
   <ReportViewer :template="template" :data="data" locale="zh-CN" />
 </template>
 ```

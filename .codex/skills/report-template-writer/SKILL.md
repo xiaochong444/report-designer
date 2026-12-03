@@ -48,7 +48,7 @@ Load only the reference files needed for the request:
 ## Output Rules
 
 - Output JSON that conforms to `ReportTemplate` version `"2.0"` (works identically across pure JS `@report-designer/designer`/`@report-designer/viewer`, `@report-designer/react`, and `@report-designer/vue`).
-- Prefer `dataSources: []` unless persisting Chinese field labels (`label`), `calculatedColumns`, or `relations`; the runtime auto-infers `root` and array paths from the JSON passed to `createDesigner`, `createViewer`, `<ReportDesigner>`, `<ReportViewer>`, or `renderReport`.
+- **Persist human-readable Data Source & Field Descriptions whenever the user provides Chinese labels or business meanings**: populate a single `root` entry in `dataSources` with `label`, `description`, `groupDescriptions` (for nested objects/arrays like `supplier`, `items`), and `fields` (`name`, `type`, `label`, `description`). That way, opening the template in the Designer immediately displays Chinese names & descriptions across the Dictionary tree, Canvas DataBand headers, `{` / `/` Autocomplete, `{x}` Field Picker, Expression Editor, and Report Wizard. Use `dataSources: []` only when the user explicitly requests omitting schema metadata or plans to supply `dataDescriptions` exclusively at host mount time.
 - Use millimeters for coordinates and sizes. A4 portrait defaults are `width: 210`, `height: 297`, margins around `8-10`; 80mm thermal receipts use `width: 80`, `margins: 4`, `unlimitedHeight: true`.
 - Use stable, readable ids and component `name` values. Event scripts must look up components by `name`, not `id`.
 - Keep generated event scripts idempotent when they mutate structure.

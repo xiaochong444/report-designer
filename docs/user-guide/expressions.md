@@ -141,12 +141,13 @@ These functions are available during rendering (not in the designer):
 | `TOTALPAGES()` | Returns the total number of pages. |
 | `ROWINDEX()` | Returns the current row number within a data band (1-based). |
 
-## Expression Editor
+## Expression Editor & Quick Binding
 
-The designer provides an inline expression editor and a dialog code editor:
+The designer provides a unified **3-in-1 Expression Field Control** across the Property Inspector, plus inline autocomplete directly on canvas texts and table cells:
 
-- **Inline editor** — appears in the property panel for expression fields.
-- **Expression Dialog (Optional Monaco)** — ships with a zero-dependency built-in code editor by default; install and import `@report-designer/monaco/register` to enable minimal JS-only Monaco syntax highlighting and autocomplete.
+- **Inline Autocomplete (`{`, `/`, or `Ctrl+Space`)** — zero-dependency popup listing data fields (showing Chinese/display labels, raw field paths, descriptions, and sample values), calculated columns, parameters, variables, system variables, and functions; supports searching by Chinese display labels, descriptions, or raw field paths.
+- **One-Click `{x}` Field Picker** — grouped searchable popover to insert any field, parameter, variable, or function at the cursor without typing syntax manually.
+- **`fx` Full Expression Editor (Optional Monaco)** — ships with a zero-dependency built-in code editor by default (with quick operator bar, **`∑` Aggregate Wizard**, multi-row live preview, fullscreen toggle, and a bottom description panel displaying field business descriptions and function docs); install and import `@report-designer/monaco/register` to enable minimal JS-only Monaco syntax highlighting and Chinese-searchable autocomplete.
 
 ### Expression Extensions
 

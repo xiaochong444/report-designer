@@ -41,6 +41,7 @@ designer.destroy();
 | --- | --- | --- |
 | `template` | `ReportTemplate` | Initial report template. |
 | `data` | `unknown` | Runtime JSON object or array. Fields and array paths are auto-inferred. |
+| `dataDescriptions` | `DataFieldDescriptions` | Optional display labels and descriptions (e.g. Chinese field names) keyed by dataSource id (`root`), group/array path (`supplier`, `items`), or field path (`receiptNo`, `items.productName`). |
 | `subreports` | `Record<string, ReportTemplate>` | Local subreport templates keyed by `templateUrl`. |
 | `locale` | `'zh-CN' \| 'en-US'` | UI locale (default `'zh-CN'`). |
 | `enableCharts` | `boolean` | Controls Chart entry visibility; defaults to auto-detecting `hasChartRenderer()` (auto-enabled when `@report-designer/chart` is registered). |
@@ -74,7 +75,7 @@ designer.destroy();
 ### Left Dock (Components / Dictionary / Report Tree)
 
 - **Components Palette**: grouped draggable toolbox (`Text`, `Data`, `Visual`, `Layout`, `Advanced`).
-- **Mature Data Dictionary**: displays clean field labels without raw `{}` braces, color-coded type badges (`Abc`, `123`, `Date`, `Bool`, `Arr`), and live sample values from your runtime JSON. Drag onto the canvas to create bound components, or double-click a field to insert/replace the selected component's expression. Also includes CRUD managers for **Parameters**, **Variables**, **Relations**, and **Calculated Columns**.
+- **Mature Data Dictionary & Field Descriptions**: displays human-readable localized labels (for data sources, nested object/array groups, and leaf fields) alongside muted raw field names, color-coded type badges (`Abc`, `123`, `Date`, `Bool`, `Arr`), detailed description tooltips, and live sample previews from your runtime JSON. Search matches Chinese/display labels, descriptions, and raw paths. Click **Field Descriptions** (`Labels`) in the Dictionary toolbar (or the hover `✎` / right-click menu on any node) to edit labels and descriptions individually or in bulk (with JSON import/export). Drag onto the canvas to create bound components, or double-click a field to insert/replace the selected component's expression. Also includes CRUD managers for **Parameters**, **Variables**, **Relations**, and **Calculated Columns**.
 - **Report Tree**: hierarchical page/band/component browser with drag-reorder and right-click context menus.
 - Both left and right docks support **Pin / Auto-Hide** modes.
 
@@ -86,10 +87,11 @@ designer.destroy();
 - **Commercial Right-Click Context Menus**: distinct context menus for components (Edit Expression, Format Painter, Quick Appearance, Layer/Align, Lock, Edit Event), bands (Auto-Fit Height, Band Wizard, Edit Band Event), and empty canvas (Insert at Cursor, Grid/Snap, Page Setup).
 - **Bottom Multi-Page Tab Bar**: add, switch, rename (double-click), duplicate, and delete report pages.
 
-### Property Inspector & Property Help Bar
+### Property Inspector, Unified Expression Control & Help Bar
 
 - **Object Selector** with localized component type & name.
 - **Categorized / A-Z Mode**, **Property Search**, and **Standard / Professional** complexity toggle.
+- **Unified 3-in-1 Expression Field Control**: every expression input (Text content, Table cell, Filter, Group, Visibility, Conditional Format, Calculated Column, Image/Barcode/QR/Checkbox/Gauge bindings) includes zero-dependency **`{` / `/` / `Ctrl+Space` inline autocomplete** (searchable by display label, description, or field path), a one-click **`{x}` Field Picker**, and the **`fx` Full Expression Editor** (with operator shortcuts, **`∑` Aggregate Wizard**, multi-row live preview, and fullscreen toggle). Inline double-click editing on canvas texts and table cells supports the same `{` / `/` / `Ctrl+Space` autocomplete.
 - **Multi-Select Bulk Editing**: selecting multiple components opens batch property editing committed as a single undoable step.
 - **Bottom Property Help Bar**: hover or focus any property row to see contextual documentation and tips.
 

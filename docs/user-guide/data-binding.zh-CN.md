@@ -37,9 +37,17 @@ createViewer(viewerEl, { template, data });
 模板中保存的是自动推断出的单个 `root` 数据源：
 
 ```ts
+interface DataGroupMeta {
+  label?: string;
+  description?: string;
+}
+
 interface DataSource {
   id: 'root';
   name: 'root';
+  label?: string;       // 数据源中文名（例如 "采购入库单"）
+  description?: string; // 数据源业务说明
+  groupDescriptions?: Record<string, DataGroupMeta>; // 嵌套对象/明细数组中文名与说明（例如 "customer"、"items"）
   type: 'json';
   path?: 'root';
   fields?: DataField[];
@@ -55,10 +63,40 @@ interface DataField {
   name: string; // 例如 "customer.name" 或 "items.amount"
   path?: string;
   type: 'null' | 'boolean' | 'number' | 'date' | 'string';
-  label?: string;
+  label?: string;       // 中文显示名（在字典树、自动补全、表达式编辑器、向导中优先显示）
+  description?: string; // 字段详细说明（在悬停提示和表达式编辑器底部说明区展示）
   nullable?: boolean;
 }
 ```
+
+## 数据源与字段中文说明
+
+为了让业务人员在设计器的左侧字典、画布数据带标题（如 `数据源: 订单明细 (items)`）、`{` / `/` 自动补全、`{x}` 字段选择器、`fx` 表达式编辑器和报表向导中直接看到中文字段名与业务说明，只需向 `createDesigner` / `<ReportDesigner />` 传入 `dataDescriptions`（或直接写在 `template.dataSources` 中）：
+
+```ts
+import type { DataFieldDescriptions } from '@report-designer/core';
+
+const dataDescriptions: DataFieldDescriptions = {
+  root: { label: '销售订单', description: '销售订单主表与明细行数据' },
+  orderNo: '订单号',
+  customer: { label: '客户信息', description: '下单客户基础资料' },
+  'customer.name': '客户名称',
+  items: { label: '订单明细', description: '可循环渲染的商品明细列表' },
+  'items.product.name': '商品名称',
+  'items.amount': { label: '行金额', description: '含税小计金额（元）' },
+};
+
+// 纯 JS（React 使用 dataDescriptions={...}，Vue 3 使用 :data-descriptions="..."）
+createDesigner(designerEl, { template, data, dataDescriptions });
+// 运行时动态更新：
+designer.setDataDescriptions(dataDescriptions);
+```
+
+也可以通过 `@report-designer/core` 导出的 `applyDataFieldDescriptions(dataSources, descriptions, { overwrite })` 与 `extractDataFieldDescriptions(dataSources)` 在代码中批量读写说明，或在设计器内直接可视化维护：
+
+- **字典工具栏 →「字段说明」**：集中管理数据源、分组和全部字段的中文名与说明，支持搜索、筛选「仅看未命名」及 **JSON 批量导入/导出**。
+- **单节点快捷编辑**：在字典树任意数据源、嵌套分组/列表或字段上悬停点击 `✎` 或右键选择「编辑中文名与说明...」。
+- **JSON 数据源弹窗 →「2. 字段中文名与说明」**：粘贴 JSON 的同时即可直接编辑字段中文名与说明，保存后自动随模板持久化。
 
 ## 字段表达式
 
@@ -128,9 +166,10 @@ chartComponent.binding = {
 
 设计器中的 JSON 数据字典对话框用于推断字段，不用于手工建模多个数据源：
 
-1. 粘贴有代表性的 JSON。
-2. 对话框自动推断 `root` 字段树。
-3. 确认后把推断字段保存到模板，并刷新设计时行集。
+1. 在标签页 **「1. JSON 数据与结构」** 粘贴、上传或加载有代表性的 JSON。
+2. 对话框自动推断 `root` 字段树和嵌套数组行集。
+3. 可切换到标签页 **「2. 字段中文名与说明」** 直接填写数据源、分组和各字段的中文名称与说明（已有中文标签、说明和计算列会自动保留）。
+4. 确认后把推断字段与中文说明保存到模板，并刷新设计时行集。
 
 不要手动创建父子数据源。嵌套数组通过 JSON 路径处理，例如 `items` 或 `orders.items`。
 
