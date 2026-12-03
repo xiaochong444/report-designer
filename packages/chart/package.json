@@ -1,6 +1,6 @@
 {
   "name": "@report-designer/chart",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Optional VisActor VChart/VSeed chart rendering plugin for Report Designer",
   "type": "module",
   "main": "dist/index.js",
@@ -39,8 +39,8 @@
     "@visactor/vseed": "^0.5.6"
   },
   "peerDependencies": {
-    "@report-designer/core": "^1.0.0",
-    "@report-designer/viewer": "^1.0.0"
+    "@report-designer/core": "^1.1.0",
+    "@report-designer/viewer": "^1.1.0"
   },
   "devDependencies": {
     "@report-designer/core": "workspace:*",

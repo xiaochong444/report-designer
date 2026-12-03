@@ -1,6 +1,6 @@
 {
   "name": "@report-designer/monaco",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Optional lightweight Monaco editor plugin for Report Designer expression and event script editors",
   "type": "module",
   "main": "dist/index.js",
@@ -38,7 +38,7 @@
     "monaco-editor": "^0.55.1"
   },
   "peerDependencies": {
-    "@report-designer/designer": "^1.0.0"
+    "@report-designer/designer": "^1.1.0"
   },
   "devDependencies": {
     "@report-designer/designer": "workspace:*",

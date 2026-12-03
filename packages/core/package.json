@@ -1,6 +1,6 @@
 {
   "name": "@report-designer/core",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Framework-agnostic pure TypeScript report template model, expression engine, pagination, layout, and rendering core",
   "type": "module",
   "main": "dist/index.js",
